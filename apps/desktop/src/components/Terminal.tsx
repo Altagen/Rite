@@ -11,13 +11,15 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { transport, Unlisten } from '../utils/transport';
 import '@xterm/xterm/css/xterm.css';
-import { terminalPool } from '../utils/terminalPool';
+import { terminalPool, getTerminalThemeName } from '../utils/terminalPool';
 import { Backend } from '../utils/backend';
 import { errorHandler, ErrorSeverity, ErrorCategory } from '../utils/errorHandler';
 import { useLayouts } from '../store/layouts';
 import { broadcastTargets } from '../store/broadcast';
 import { attachImeGuard } from '../utils/imeGuard';
 import { attachTerminalClipboard, DEFAULT_CLIPBOARD_MODE } from '../utils/terminalClipboard';
+import { attachTerminalDiagnostics, TERMINAL_DIAG_PREF } from '../utils/terminalDiagnostics';
+import { deviceStore } from '../utils/deviceStore';
 import { useAutoReconnect } from '../store/autoReconnect';
 import { useTranslation } from '../i18n/i18n';
 import { useShortcut, useBindingText } from '../shortcuts/useShortcut';
@@ -114,6 +116,7 @@ export function Terminal({
   /** Detaches the accented-input guard; replaced on every (re)attach, called on unmount. */
   const imeGuardRef = useRef<(() => void) | null>(null);
   const clipboardRef = useRef<(() => void) | null>(null);
+  const diagRef = useRef<(() => void) | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const [status, setStatus] = useState<'connecting' | 'connected' | 'disconnected' | 'error'>(
     'connecting',
@@ -404,6 +407,28 @@ export function Terminal({
           })
         : null;
 
+      // And the capture chord, which registers nothing unless the preference is set
+      // (utils/terminalDiagnostics.ts). Same container and same capture phase as the two
+      // above, so the chord is taken before xterm can send it to the shell.
+      diagRef.current?.();
+      diagRef.current = terminalRef.current
+        ? attachTerminalDiagnostics(terminalRef.current, {
+            enabled: () => deviceStore.getItem(TERMINAL_DIAG_PREF) === '1',
+            term: () => xtermRef.current,
+            themeName: () => getTerminalThemeName(),
+            deliver: async (text) => {
+              try {
+                await navigator.clipboard.writeText(text);
+                return true;
+              } catch {
+                // A clipboard the engine refuses is not a failed capture: the console
+                // already has it, which is the copy that matters.
+                return false;
+              }
+            },
+          })
+        : null;
+
       // Handle terminal input (both text and binary data)
       const onDataDisposable = term.onData((data) => sendTerminalInput(data));
       const onBinaryDisposable = term.onBinary((data) => sendTerminalInput(data));
@@ -599,6 +624,8 @@ export function Terminal({
         imeGuardRef.current = null;
         clipboardRef.current?.();
         clipboardRef.current = null;
+        diagRef.current?.();
+        diagRef.current = null;
       });
       // I/O disposables stay with the terminal pool, disposed when the next mount
       // re-registers them.
