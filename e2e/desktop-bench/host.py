@@ -655,6 +655,22 @@ def hide_overlays(on):
     time.sleep(0.3)
 
 
+def dom_geometry():
+    """Where the row elements sit, not what they say: the diagnostic compares text, and a
+    row with the right text at the wrong height would pass it. Taken before shot A and
+    after the repaint — the repaint (hide, show) can make xterm itself re-render, so if
+    the geometry moved between them the stale screen was the DOM's, not WebKit's."""
+    return js(
+        f"(() => {{ const b = {term_expr()}; const c = b.i.container;"
+        " const rows = c.querySelector('.xterm-rows'); const scr = c.querySelector('.xterm-screen');"
+        " const r0 = scr.getBoundingClientRect(); const kids = Array.from(rows.children);"
+        " const tops = kids.map(k => Math.round((k.getBoundingClientRect().top - r0.top) * 100) / 100);"
+        " const chain = []; for (let n = rows; n && n !== c.parentElement; n = n.parentElement) {"
+        "   const cs = getComputedStyle(n); chain.push([n.className.toString().slice(0, 40), cs.transform, n.scrollTop, cs.top]); }"
+        " return { screenTop: Math.round(r0.top * 100) / 100, tops, chain, ydisp: b.i.term.buffer.active.viewportY }; })()"
+    )
+
+
 def repaint():
     """Make WebKit repaint every pixel of the terminal from the DOM, changing nothing."""
     js(
@@ -682,9 +698,11 @@ def checkpoint(label):
     rows_before = quiet()
     cap = capture_text() or ""
     g = geometry()
+    geo_a = dom_geometry()
     a = screenshot(os.path.join(OUT, f"{label}.a.png"), g)
     rows_mid = buffer_rows()
     repaint()
+    geo_b = dom_geometry()
     b = screenshot(os.path.join(OUT, f"{label}.b.png"), g)
     rows_after = buffer_rows()
     ov = overlay_state()
@@ -710,11 +728,14 @@ def checkpoint(label):
         found.append(f"LAYER3({px}px)")
     if opx > 0:
         found.append(f"OVERLAY({opx}px)")
+    if geo_a != geo_b:
+        found.append("GEOM")  # the DOM's own layout changed across the repaint
     if moved:
         verdict = "UNSTABLE"  # the terminal changed under the screenshots; nothing to judge
     else:
         verdict = "+".join(found) or "clean"
     cap += "\n--- overlays ---\n" + json.dumps(ov) + "\n"
+    cap += "--- dom geometry: before A | after repaint ---\n" + json.dumps(geo_a) + "\n" + json.dumps(geo_b) + "\n"
     if moved:  # what changed under the screenshots, so an UNSTABLE can be read
         end = buffer_rows() or []
         cap += "--- moved: row | before | after ---\n" + "".join(
@@ -764,6 +785,11 @@ def launch():
         "RITE_APP_ID": APP_ID,
         "RUST_LOG": "warn",
     })
+    # Candidate fixes that are settings, not code: K=V pairs for the binary alone.
+    for pair in filter(None, os.environ.get("RITE_PROBE_APPENV", "").split(",")):
+        k, _, v = pair.partition("=")
+        env[k] = v
+        print(f"appenv {k}={v}", flush=True)
     binary = os.environ.get("RITE_PROBE_BIN") or os.path.join(REPO, "target", "debug", "rite")
     APP = subprocess.Popen([binary], env=env, stdout=open(os.path.join(WORK, "rite.log"), "w"),
                            stderr=subprocess.STDOUT)
@@ -775,10 +801,16 @@ def launch():
         time.sleep(0.2)
     else:
         raise RuntimeError("no __RITE_DIAG__: the preference did not reach the page")
+    # A candidate fix, tried without a rebuild: CSS put into the page before any terminal.
+    if os.environ.get("RITE_PROBE_CSS"):
+        js("(() => { const s = document.createElement('style'); s.id = 'rite-probe-css';"
+           f" s.textContent = {json.dumps(os.environ['RITE_PROBE_CSS'])}; document.head.appendChild(s); return 1; }})()")
+        print(f"css {os.environ['RITE_PROBE_CSS']}", flush=True)
 
 
 def stop():
     _uinput_close()
+    _pointer_close()
     if APP and APP.poll() is None:
         APP.send_signal(signal.SIGTERM)
         try:
@@ -1180,6 +1212,583 @@ def scenario_glyphs():
             checkpoint(f"glyphs-{name}-{phase}")
 
 
+# ── soak: a long, seeded, mixed session ──────────────────────────────────────────
+# Hours of what a person does, not minutes of one gesture: a real conversation in
+# Claude's TUI, shells side by side in split panes, a second tab to leave and come back
+# to, the wheel and a selection with a real pointer, the window resized — sometimes
+# while Claude is still answering. Every step ends on a checkpoint. The seed and each
+# step go to soak.log, so a finding can be replayed.
+import random
+
+EV_REL, EV_ABS = 2, 3
+BTN_LEFT, REL_WHEEL, ABS_X, ABS_Y = 0x110, 0x08, 0x00, 0x01
+ABS_MAX = 65535
+_PTR = None
+_OFFSET = None  # screen minus page coordinates, measured, not assumed
+
+
+def _pointer():
+    """A uinput absolute pointer with a wheel and a left button — the shape of a VM's
+    USB tablet, which libinput maps onto the whole output."""
+    global _PTR
+    if _PTR is not None:
+        return _PTR
+    fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+    for ev in (EV_KEY, EV_REL, EV_ABS):
+        fcntl.ioctl(fd, 0x40045564, ev)              # UI_SET_EVBIT
+    fcntl.ioctl(fd, 0x40045565, BTN_LEFT)            # UI_SET_KEYBIT
+    fcntl.ioctl(fd, 0x40045566, REL_WHEEL)           # UI_SET_RELBIT
+    for code in (ABS_X, ABS_Y):
+        fcntl.ioctl(fd, 0x40045567, code)            # UI_SET_ABSBIT
+        fcntl.ioctl(fd, 0x401C5504, struct.pack("Hxxiiiiii", code, 0, 0, ABS_MAX, 0, 0, 0))  # UI_ABS_SETUP
+    setup = struct.pack("HHHH80sI", 0x03, 0x1209, 0x7270, 1, b"rite-probe-pointer", 0)
+    fcntl.ioctl(fd, 0x405C5503, setup)               # UI_DEV_SETUP
+    fcntl.ioctl(fd, 0x5501)                          # UI_DEV_CREATE
+    time.sleep(1.0)
+    _PTR = fd
+    return fd
+
+
+def _pointer_close():
+    global _PTR
+    if _PTR is not None:
+        fcntl.ioctl(_PTR, 0x5502)
+        os.close(_PTR)
+        _PTR = None
+
+
+def _pev(etype, code, value):
+    os.write(_pointer(), struct.pack("llHHi", 0, 0, etype, code, value))
+
+
+def _psyn():
+    _pev(EV_SYN, 0, 0)
+
+
+SCREEN = (1920, 1080)
+
+
+def _move_screen(x, y):
+    _pev(EV_ABS, ABS_X, round(x / SCREEN[0] * ABS_MAX))
+    _pev(EV_ABS, ABS_Y, round(y / SCREEN[1] * ABS_MAX))
+    _psyn()
+    time.sleep(0.05)
+
+
+def calibrate():
+    """Where the page sits on the screen: the pointer is put at a known screen point and
+    the page says where it saw it. Redone after every window change."""
+    global _OFFSET
+    js("(() => { if (!window.__probePtr) { window.__probePtr = {x: -1, y: -1};"
+       " window.addEventListener('mousemove', e => { window.__probePtr = {x: e.clientX, y: e.clientY}; }, true); }"
+       " window.__probePtr = {x: -1, y: -1}; return 1; })()")
+    for sx, sy in ((400, 400), (420, 410)):  # two points: a move, then a measured move
+        _move_screen(sx, sy)
+        time.sleep(0.15)
+    p = js("window.__probePtr")
+    if not p or p["x"] < 0:
+        raise RuntimeError("the pointer does not reach the probe's page")
+    _OFFSET = (420 - p["x"], 410 - p["y"])
+
+
+def move_page(x, y):
+    if _OFFSET is None:
+        calibrate()
+    _move_screen(x + _OFFSET[0], y + _OFFSET[1])
+
+
+def click_page(x, y):
+    move_page(x, y)
+    _pev(EV_KEY, BTN_LEFT, 1); _psyn(); time.sleep(0.04)
+    _pev(EV_KEY, BTN_LEFT, 0); _psyn(); time.sleep(0.2)
+
+
+def wheel(notches):
+    """Positive scrolls back (up), negative toward the bottom."""
+    for _ in range(abs(notches)):
+        _pev(EV_REL, REL_WHEEL, 1 if notches > 0 else -1); _psyn()
+        time.sleep(0.04)
+    time.sleep(0.3)
+
+
+def drag_page(x0, y0, x1, y1, steps=12):
+    move_page(x0, y0)
+    _pev(EV_KEY, BTN_LEFT, 1); _psyn(); time.sleep(0.05)
+    for i in range(1, steps + 1):
+        move_page(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps)
+    _pev(EV_KEY, BTN_LEFT, 0); _psyn(); time.sleep(0.3)
+
+
+def rect_of(expr):
+    return js(f"(() => {{ const e = {expr}; if (!e) return null; const r = e.getBoundingClientRect();"
+              " return {x: r.left, y: r.top, w: r.width, h: r.height}; })()")
+
+
+def click_el(expr):
+    r = rect_of(expr)
+    if not r or r["w"] <= 0:
+        return False
+    click_page(r["x"] + r["w"] / 2, r["y"] + r["h"] / 2)
+    return True
+
+
+def pane_rect(sid):
+    return rect_of(f"(() => {{ const i = {ACTIVE}.get({json.dumps(sid)});"
+                   " return i && i.container && i.container.isConnected ? i.container.querySelector('.xterm-screen') : null; })()")
+
+
+def bottom_rows(sid=None):
+    """The last screenful of the buffer, wherever the viewport is scrolled to."""
+    who = f"{ACTIVE}.get({json.dumps(sid)})" if sid else f"({term_expr()}).i"
+    return js(
+        f"(() => {{ const i = {who}; if (!i) return null; const t = i.term; const buf = t.buffer.active;"
+        " const out = []; for (let y = 0; y < t.rows; y++) { const l = buf.getLine(buf.baseY + y);"
+        " out.push(l ? l.translateToString(true) : ''); } return out; })()"
+    )
+
+
+class Soak:
+    def __init__(self, minutes, seed):
+        self.deadline = time.time() + minutes * 60
+        self.rng = random.Random(seed)
+        self.seed = seed
+        self.log = open(os.path.join(OUT, "soak.log"), "a")
+        self.panes = {}      # sid -> "claude" | shell name
+        self.claude = None
+        self.tab_b = None
+        self.step = 0
+        self.turn = 0
+        self.shells = [s for s in ("bash", "fish", "zsh", "dash") if shutil.which(s)]
+
+    def note(self, what):
+        line = f"{time.strftime('%H:%M:%S')} #{self.step} {what}"
+        self.log.write(line + "\n")
+        self.log.flush()
+        print(f"  · {what}", flush=True)
+
+    def pin(self, sid):
+        js(f"(() => {{ window.__probeSid = {json.dumps(sid)}; return 1; }})()")
+
+    def focus(self, sid):
+        """Focus a pane the way a person does: a click inside it, with the real pointer."""
+        self.pin(sid)
+        r = pane_rect(sid)
+        if not r:
+            return False
+        click_page(r["x"] + r["w"] - 12, r["y"] + 6)  # top-right cell: a click, not a selection
+        return True
+
+    def check(self, what):
+        self.step += 1
+        label = f"soak-{self.step:04d}-{re.sub(r'[^a-z0-9]+', '-', what.lower())[:40].strip('-')}"
+        v = checkpoint(label)
+        self.log.write(f"    -> {v} {label}\n")
+        self.log.flush()
+        return v
+
+    # ── panes ──
+    def new_sid(self, before):
+        for _ in range(60):
+            new = [i for i in js(f"{ACTIVE}.getAllSessionIds()") if i not in before]
+            if new and pane_rect(new[0]):
+                return new[0]
+            time.sleep(0.25)
+        return None
+
+    def split(self):
+        if not self.claude or len([p for p in self.panes if pane_rect(p)]) >= 3:
+            return
+        src = self.rng.choice([p for p in self.panes if pane_rect(p)])
+        self.pin(src)
+        kind = self.rng.choice(["vertical", "horizontal"])
+        before = js(f"{ACTIVE}.getAllSessionIds()")
+        title = "Split vertical" if kind == "vertical" else "Split horizontal"
+        ok = click_el(f"(() => {{ const i = {ACTIVE}.get({json.dumps(src)}); let n = i.container;"
+                      " while (n && !n.querySelector('[title^=\"" + title + "\"]')) n = n.parentElement;"
+                      " return n ? n.querySelector('[title^=\"" + title + "\"]') : null; })()")
+        sid = self.new_sid(before) if ok else None
+        if not sid:
+            self.note(f"split {kind}: no new pane")
+            return
+        self.pin(sid)
+        shell = self.rng.choice(self.shells)
+        into_shell(shell)
+        self.panes[sid] = shell
+        self.note(f"split {kind} -> {shell}")
+        self.check(f"split-{kind}-{shell}")
+
+    def close_one(self):
+        shells = [p for p, k in self.panes.items() if k != "claude" and p != self.tab_b and pane_rect(p)]
+        if len(shells) < 2:
+            return
+        sid = self.rng.choice(shells)
+        self.pin(sid)
+        send("exit\r")
+        time.sleep(1.5)
+        self.panes.pop(sid, None)
+        self.pin(self.claude)
+        self.note("closed a shell pane")
+        self.check("closed-pane")
+
+    def tabs(self):
+        return js("(() => Array.from(document.querySelectorAll('*')).filter(e => {"
+                  " const r = e.getBoundingClientRect(); return r.top > 50 && r.top < 110 && r.height < 40"
+                  " && e.children.length <= 3 && /^Local Terminal/.test(e.textContent.trim()); })"
+                  ".map(e => { const r = e.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width}; })"
+                  ".sort((a, b) => a.x - b.x))()")
+
+    def tab_swap(self):
+        """Leave the conversation's tab and come back: the pool detaches and re-attaches
+        an xterm that kept running — the remount it exists to survive."""
+        if self.tab_b is None:
+            before = js(f"{ACTIVE}.getAllSessionIds()")
+            if not click_text("Terminal"):
+                return
+            sid = self.new_sid(before)
+            if not sid:
+                return
+            self.tab_b = sid
+            self.pin(sid)
+            into_shell(self.rng.choice(self.shells))
+            self.panes[sid] = "tab-b"
+            self.note("opened tab B")
+        else:
+            tabs = [t for t in self.tabs() if t["w"] > 40]
+            if len(tabs) < 2:
+                self.note("tab swap: tabs not found")
+                return
+            click_page(tabs[-1]["x"], tabs[-1]["y"])
+            self.pin(self.tab_b)
+        self.shell_action(self.tab_b, self.panes.get(self.tab_b, "bash"))
+        tabs = [t for t in self.tabs() if t["w"] > 40]
+        click_page(tabs[0]["x"], tabs[0]["y"])
+        time.sleep(0.8)
+        self.pin(self.claude)
+        self.note("back to the conversation's tab")
+        self.check("back-from-tab-b")
+
+    # ── window ──
+    def resize(self, during=False):
+        if self.rng.random() < 0.5:
+            name, mode, w, h = self.rng.choice(SIZES)
+        else:
+            name, mode, w, h = "rand", "normal", self.rng.randrange(700, 1800, 10), self.rng.randrange(500, 1000, 10)
+        set_window(mode, w, h)
+        calibrate()
+        self.note(f"window {mode} {w or ''}x{h or ''}" + (" (while drawing)" if during else ""))
+
+    # ── the conversation ──
+    PROMPTS = [
+        "liste les fichiers de apps/desktop/src/utils et dis en une phrase ce que fait chacun",
+        "fais un tableau markdown des cinq plus gros fichiers de docs avec leur nombre de lignes",
+        "ecris dans /home/runner/soak/sapin.py un script python d'une trentaine de lignes qui dessine un sapin en ascii, puis execute-le",
+        "modifie /home/runner/soak/sapin.py pour qu'il prenne la hauteur en argument, puis lance-le avec 12",
+        "explique en detail, avec des titres et des blocs de code, comment terminalPool.ts garde les instances xterm",
+        "cherche toutes les occurrences de letterSpacing dans apps/desktop/src et resume ce que tu trouves",
+        "fais une todo list de six etapes pour ajouter un theme au terminal, sans rien coder",
+        "montre dans un bloc de code les caracteres etoile a huit branches, coin de crochet, cercle plein, traits de boite, et deux emojis fusee et fete, puis explique leur largeur en colonnes",
+        "reponds en une ligne : quelle date donne la commande date ?",
+        "lance seq 1 300 et donne seulement la somme",
+        "resume README.md en cinq puces",
+        "compare en un tableau bash, fish, zsh et dash : syntaxe des variables, des boucles, de la completion",
+        "ecris un long paragraphe sur l'histoire des terminaux, du teletype a xterm",
+        "lis apps/desktop/src/utils/imeGuard.ts et explique son role en trois phrases",
+    ]
+
+    def ensure_claude(self):
+        if self.claude and box_text_of(self.claude) is not None:
+            return True
+        if self.claude is None:
+            sid = js("window.__probeSid")
+            self.claude = sid
+            self.panes[sid] = "claude"
+        self.pin(self.claude)
+        send(f"cd {REPO} && claude\r")
+        ok = False
+        for _ in range(40):
+            if box_text_of(self.claude) is not None:
+                ok = True
+                break
+            time.sleep(1)
+        self.note("claude (re)started" if ok else "claude did not start")
+        return ok
+
+    def converse(self):
+        if not self.ensure_claude():
+            return
+        sid = self.claude
+        self.focus(sid)
+        if box_text_of(sid) != "":
+            keys("<ctrl+u>", "<ctrl+u>", delay=0.1)
+            if box_text_of(sid) != "":
+                self.note(f"box not empty ({box_text_of(sid)!r}); turn skipped")
+                return
+        prompt = self.PROMPTS[self.turn % len(self.PROMPTS)]
+        self.turn += 1
+        keys(prompt, delay=0.02)
+        if box_text_of(sid) != prompt:
+            self.note(f"box holds {box_text_of(sid)!r}, not the prompt; nothing sent")
+            keys("<ctrl+u>", "<ctrl+u>", delay=0.1)
+            return
+        keys("<Return>")
+        self.note(f"turn {self.turn}: {prompt[:60]}")
+        # While it draws: perhaps disturb it, the way a person does.
+        time.sleep(self.rng.uniform(1.5, 5))
+        r = self.rng.random()
+        if r < 0.2:
+            self.resize(during=True)
+        elif r < 0.35:
+            self.focus(sid)
+            wheel(self.rng.randint(3, 15))
+            self.note("wheel up while drawing")
+        elif r < 0.42 and any("esc to interrupt" in x for x in (bottom_rows(sid) or [])):
+            keys("<Escape>")
+            self.note("interrupted with Escape")
+        deadline = time.time() + 240
+        while time.time() < deadline:
+            rows = bottom_rows(sid) or []
+            if not any("esc to interrupt" in x for x in rows) and box_text_of(sid) is not None:
+                break
+            if not any(x.startswith("❯") for x in rows) and any("Esc to cancel" in x or "Do you want" in x for x in rows):
+                keys("<Escape>")  # a question or a permission dialog: declined
+                self.note("declined a dialog")
+            time.sleep(1.0)
+        else:
+            self.note("turn still drawing after 240s; interrupted")
+            keys("<Escape>")
+            time.sleep(2)
+        quiet(2.0, 30)
+        self.check(f"turn-{self.turn}")
+        if self.rng.random() < 0.3:  # read back through the answer, then return
+            self.focus(sid)
+            wheel(self.rng.randint(5, 30))
+            self.check(f"turn-{self.turn}-scrolled-back")
+            wheel(-60)
+            self.check(f"turn-{self.turn}-scrolled-down")
+
+    def compose(self):
+        """Typing in the box without sending: multi-line, accents, erase."""
+        if not self.ensure_claude():
+            return
+        self.focus(self.claude)
+        keys("une ligne de brouillon", "<ctrl+j>", "<ctrl+j>", "d", "<eacute>", "j", "<agrave>", " ",
+             "<dead_circumflex>", "etre", delay=0.03)
+        quiet(6.0, 30)
+        self.check("compose-multiline")
+        keys(*["<BackSpace>"] * 12, delay=0.02)
+        keys("<ctrl+u>", "<ctrl+u>", "<ctrl+u>", delay=0.1)
+        keys(*["<BackSpace>"] * 30, delay=0.01)
+        quiet(6.0, 30)
+        self.check("compose-erased")
+
+    # ── shells ──
+    SHELL_CMDS = [
+        "ls -la --color=always /usr/bin | head -80",
+        "seq 1 2000",
+        "printf '%s\\n' 'accents : deja ete ou' && printf '\\033[31mrouge\\033[0m \\033[1mgras\\033[0m \\033[7minverse\\033[0m\\n'",
+        "cat /home/runner/rite/README.md",
+        "head -c 6000 /home/runner/rite/apps/desktop/dist/index.html",
+        "for i in 1 2 3 4 5; do echo ligne $i; sleep 0.2; done",
+        "df -h; free -h; uptime",
+    ]
+
+    def shell_action(self, sid, shell):
+        self.pin(sid)
+        self.focus(sid)
+        r = self.rng.random()
+        glyphs = os.path.join(BENCH, "tui-glyphs.py")
+        if r < 0.45:
+            cmd = self.rng.choice(self.SHELL_CMDS)
+            keys(cmd, "<Return>", delay=0.01)
+            what = cmd[:40]
+        elif r < 0.6:
+            phase = self.rng.choice(["spinner", "tools", "frame", "region", "overwrite"])
+            keys(f"python3 {glyphs} {phase}", "<Return>", delay=0.01)
+            time.sleep(3)
+            what = f"glyphs {phase}"
+        elif r < 0.7:
+            keys("less /home/runner/rite/README.md", "<Return>", delay=0.01)
+            time.sleep(1)
+            keys(" ", " ", "b", " ", delay=0.3)
+            self.check(f"{shell}-less")
+            keys("q")
+            what = "less"
+        elif r < 0.78:
+            keys("man ls", "<Return>", delay=0.01)
+            time.sleep(1.5)
+            keys(" ", " ", delay=0.3)
+            self.check(f"{shell}-man")
+            keys("q")
+            what = "man"
+        elif r < 0.86:
+            keys("vi /tmp/soak-vi.txt", "<Return>", delay=0.01)
+            time.sleep(1)
+            keys("i", "une ligne dans vi ", "d", "<eacute>", "j", "<agrave>", "<Escape>", delay=0.03)
+            self.check(f"{shell}-vi")
+            keys(":q!", "<Return>", delay=0.05)
+            what = "vi"
+        elif r < 0.92:
+            keys("top -d 0.5", "<Return>", delay=0.01)
+            time.sleep(3)
+            keys("q")
+            what = "top"
+        else:
+            keys("echo une commande longue " + "x" * self.rng.randint(80, 300), delay=0.005)
+            keys(*["<BackSpace>"] * self.rng.randint(5, 60), delay=0.005)
+            keys("<ctrl+u>")
+            what = "long line typed and erased"
+        time.sleep(0.5)
+        self.note(f"{shell}: {what}")
+        self.check(f"{shell}-{what}")
+
+    def select_text(self):
+        sid = self.rng.choice([p for p in self.panes if pane_rect(p)])
+        self.pin(sid)
+        r = pane_rect(sid)
+        y0 = r["y"] + self.rng.uniform(0.2, 0.5) * r["h"]
+        y1 = y0 + self.rng.uniform(0.05, 0.3) * r["h"]
+        drag_page(r["x"] + 10, y0, r["x"] + r["w"] * self.rng.uniform(0.3, 0.9), y1)
+        self.note("selected text with the pointer")
+        self.check("selection")
+        click_page(r["x"] + r["w"] - 12, r["y"] + 6)
+
+    def run(self):
+        self.note(f"soak seed={self.seed} until {time.strftime('%H:%M', time.localtime(self.deadline))} shells={self.shells}")
+        open_terminal()
+        sid = js("window.__probeSid")
+        into_shell("bash")
+        self.claude = sid
+        self.panes[sid] = "claude"
+        calibrate()
+        if not self.ensure_claude():
+            RESULTS.append(("soak", "NO-TUI", ""))
+            return
+        actions = [(self.converse, 30), (self.compose, 8), (self.split, 8), (self.close_one, 4),
+                   (self.tab_swap, 8), (self.resize, 8), (self.select_text, 6), (self._shell_step, 28)]
+        while time.time() < self.deadline:
+            fn = self.rng.choices([a for a, _ in actions], [w for _, w in actions])[0]
+            try:
+                fn()
+                if fn == self.resize:
+                    self.check("resized")
+            except Exception as e:
+                self.note(f"step failed: {e}")
+                if "focus" in str(e) or "window" in str(e):
+                    time.sleep(2)
+        claude_quit()
+
+    def _shell_step(self):
+        shells = [p for p, k in self.panes.items() if k not in ("claude",) and pane_rect(p)]
+        if not shells:
+            return self.split()
+        sid = self.rng.choice(shells)
+        self.shell_action(sid, self.panes[sid])
+
+
+def box_text_of(sid):
+    """Claude's input box in pane `sid`, without what Claude greys in itself: the
+    placeholder, and the next prompt it suggests — dim cells, which nobody typed."""
+    t = js(
+        f"(() => {{ const i = {ACTIVE}.get({json.dumps(sid)}); if (!i) return null; const t = i.term;"
+        " const buf = t.buffer.active; let found = null;"
+        " for (let y = 0; y < t.rows; y++) { const l = buf.getLine(buf.baseY + y); if (!l) continue;"
+        "   if (!l.translateToString(true).startsWith('\\u276f')) continue;"
+        "   let s = ''; for (let x = 1; x < l.length; x++) { const c = l.getCell(x); if (!c) break;"
+        "     if (!c.isDim()) s += c.getChars() || ' '; } found = s; }"
+        " return found; })()"
+    )
+    if t is None:
+        return None
+    t = t.replace("\xa0", " ").strip()
+    return "" if t.startswith('Try "') else t
+
+
+def scenario_soak():
+    minutes = float(os.environ.get("RITE_SOAK_MINUTES", "60"))
+    seed = int(os.environ.get("RITE_SOAK_SEED") or random.randrange(1 << 30))
+    Soak(minutes, seed).run()
+
+
+def wheel_cycles(tag, sid, reps=3):
+    """Wheel up k notches, judge; wheel back to the bottom, judge — the gesture after which
+    the soak saw the whole pane painted one row low (the last notch never painted)."""
+    r = pane_rect(sid)
+    move_page(r["x"] + r["w"] / 2, r["y"] + r["h"] / 2)
+    reps = int(os.environ.get("RITE_WHEEL_REPS", reps))
+    for rep in range(reps):
+        for k, back in ((1, 6), (3, 8), (10, 15), (20, 60)):  # the last: the soak's overshoot
+            wheel(k)
+            checkpoint(f"{tag}-r{rep}-up{k}")
+            wheel(-back)
+            checkpoint(f"{tag}-r{rep}-down{k}")
+
+
+def scenario_wheel():
+    """The real wheel over a shell's scrollback, at every size."""
+    open_terminal()
+    sid = js("window.__probeSid")
+    send("seq 1 3000\r")
+    quiet(1.0)
+    for name, mode, w, h in SIZES:
+        set_window(mode, w, h)
+        calibrate()
+        wheel_cycles(f"wheel-{name}", sid)
+
+
+def scenario_wheel_claude():
+    """The same over Claude's conversation: one real prompt for a long answer, then the
+    wheel through it at every size."""
+    if not claude_box("bash"):
+        RESULTS.append(("wheel-claude", "NO-TUI", ""))
+        return
+    sid = js("window.__probeSid")
+    calibrate()
+    # Every byte Claude writes from here, kept: a replay of it in a plain shell would make
+    # this finding reproducible without a prompt.
+    js(f"(() => {{ const t = {ACTIVE}.get({json.dumps(sid)}).term; const w = t.write.bind(t); window.__rec = [];"
+       " t.write = (d, cb) => { window.__rec.push(typeof d === 'string' ? d : new TextDecoder().decode(d)); return w(d, cb); };"
+       " return 1; })()")
+    prompt = "ecris un long paragraphe sur l'histoire des terminaux, du teletype a xterm"
+    assert_box_empty("wheel-claude")
+    keys(prompt, delay=0.02)
+    if box_text_of(sid) != prompt:
+        raise RuntimeError(f"wheel-claude: box holds {box_text_of(sid)!r}; nothing sent")
+    keys("<Return>")
+    time.sleep(5)
+    deadline = time.time() + 180
+    while time.time() < deadline and (any("esc to interrupt" in x for x in (bottom_rows(sid) or []))
+                                      or box_text_of(sid) is None):
+        time.sleep(1)
+    quiet(2.0, 30)
+    for name, mode, w, h in SIZES:
+        set_window(mode, w, h)
+        calibrate()
+        quiet(1.5, 30)
+        wheel_cycles(f"wheel-claude-{name}", sid)
+    with open(os.path.join(OUT, "claude-stream.txt"), "w") as f:
+        f.write(js("window.__rec.join('')", timeout=30) or "")
+    claude_quit()
+
+
+def scenario_wheel_replay():
+    """The wheel over a replay of what Claude wrote (RITE_REPLAY, recorded by wheel-claude
+    in claude-stream.txt), catted into a plain shell — the same screen with no prompt sent.
+    If this reproduces the stale paint, the finding no longer needs an account."""
+    src = os.environ.get("RITE_REPLAY") or os.path.join(REPO, "replay.txt")
+    if not os.path.exists(src):
+        RESULTS.append(("wheel-replay", "ERROR no replay file", ""))
+        return
+    open_terminal()
+    sid = js("window.__probeSid")
+    send(f"clear; cat {src}; printf '\\033[?2026l\\033[?25h'\r")
+    quiet(2.0, 30)
+    for name, mode, w, h in SIZES:
+        set_window(mode, w, h)
+        calibrate()
+        quiet(1.5, 30)
+        wheel_cycles(f"wheel-replay-{name}", sid)
+
+
 SCENARIOS = {
     "smoke": scenario_smoke,
     "glyphs": scenario_glyphs,
@@ -1197,6 +1806,10 @@ SCENARIOS = {
     "answer-bash": lambda: scenario_claude_answer("bash"),
     "answer-fish": lambda: scenario_claude_answer("fish"),
     "paste": scenario_paste,
+    "soak": scenario_soak,
+    "wheel": scenario_wheel,
+    "wheel-claude": scenario_wheel_claude,
+    "wheel-replay": scenario_wheel_replay,
 }
 
 
@@ -1206,7 +1819,7 @@ def main():
         print("\n".join(SCENARIOS))
         return 0
     wanted = args or ["selftest"] + [n for n in SCENARIOS if n not in ("smoke", "selftest", "peek", "window")
-                                and n not in ("answer-bash", "answer-fish")  # prompts: by name only
+                                and n not in ("answer-bash", "answer-fish", "soak", "wheel-claude")  # prompts: by name only
                                 and (BACKEND == "kde" or not n.startswith(("claude-", "ckeys-", "paste")))]
     os.makedirs(OUT, exist_ok=True)
     print(f"backend {BACKEND}")

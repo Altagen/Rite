@@ -6,7 +6,10 @@
 #
 #   RITE_RUNNER       ssh destination; required — no runner is assumed
 #   RITE_RUNNER_KEY   key for it (default ~/.ssh/rite_runner), used alone (IdentitiesOnly)
-#   RITE_RUNNER_LIMIT ceiling for the whole run on the runner (default 3h, timeout(1) syntax)
+#   RITE_RUNNER_LIMIT ceiling for the whole run on the runner (timeout(1) syntax; default
+#                     3h, or the soak's length plus 30 minutes)
+#   RITE_SOAK_MINUTES, RITE_SOAK_SEED   the soak scenario's length (default 60) and seed
+#   RITE_REPLAY_FILE  a terminal stream (wheel-claude's claude-stream.txt) for wheel-replay
 #
 # The runner needs: a logged-in Plasma Wayland session for the ssh user (autologin), its
 # screen locker off, spectacle, qdbus6, ImageMagick 7, python3, fish, WebKitGTK 4.1, and
@@ -38,8 +41,9 @@ if [ "$local_sum" != "$remote_sum" ]; then
 fi
 
 echo "sending the frontend and the probe"
-$SSH "$RITE_RUNNER" "rm -rf $R/apps/desktop/dist $R/e2e && mkdir -p $R"
-tar -C "$REPO" -cf - apps/desktop/dist README.md \
+$SSH "$RITE_RUNNER" "rm -rf $R/apps/desktop/dist $R/apps/desktop/src $R/docs $R/e2e && mkdir -p $R \$HOME/soak"
+# docs/ and the frontend's sources too: the soak's conversation asks Claude to read them.
+tar -C "$REPO" -cf - apps/desktop/dist apps/desktop/src docs README.md \
     e2e/desktop-bench/host.py e2e/desktop-bench/agent.js e2e/desktop-bench/tui-glyphs.py \
   | zstd -q -T0 | $SSH "$RITE_RUNNER" "zstd -dq | tar -C $R -xf -"
 
@@ -48,6 +52,11 @@ tar -C "$REPO" -cf - apps/desktop/dist README.md \
 # the faces alone gave ⎿ another font than here. So this machine's rules go too (links
 # followed), and replace the runner's.
 FONTS_REV=4
+# A recorded terminal stream for wheel-replay (kept out of the repo: it is a real session).
+if [ -n "${RITE_REPLAY_FILE:-}" ]; then
+  $SSH "$RITE_RUNNER" "cat > $R/replay.txt" < "$RITE_REPLAY_FILE"
+fi
+
 if ! $SSH "$RITE_RUNNER" "grep -qx $FONTS_REV \$HOME/rite-fonts/rev 2>/dev/null"; then
   echo "sending this machine's fonts and font rules (once)"
   $SSH "$RITE_RUNNER" 'rm -rf $HOME/rite-fonts && mkdir -p $HOME/rite-fonts'
@@ -78,11 +87,18 @@ mkdir -p "$OUT"
 status=0
 # The session's own Wayland, DBus and runtime dir: what a program started in it would get.
 # shellcheck disable=SC2016
-$SSH "$RITE_RUNNER" RITE_RUNNER_LIMIT="${RITE_RUNNER_LIMIT:-3h}" sh -s -- "$@" <<'RUN' || status=$?
+# A soak runs for RITE_SOAK_MINUTES; the ceiling then leaves it half an hour to finish.
+LIMIT=${RITE_RUNNER_LIMIT:-$(( ${RITE_SOAK_MINUTES:-150} + 30 ))m}
+$SSH "$RITE_RUNNER" RITE_RUNNER_LIMIT="$LIMIT" RITE_SOAK_MINUTES="${RITE_SOAK_MINUTES:-60}" \
+  RITE_SOAK_SEED="${RITE_SOAK_SEED:-}" RITE_PROBE_SIZES="${RITE_PROBE_SIZES:-}" \
+  RITE_WHEEL_REPS="${RITE_WHEEL_REPS:-}" RITE_PROBE_CSS="${RITE_PROBE_CSS:-}" \
+  RITE_PROBE_APPENV="${RITE_PROBE_APPENV:-}" \
+  sh -s -- "$@" <<'RUN' || status=$?
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 export WAYLAND_DISPLAY=wayland-0 DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 export FONTCONFIG_FILE=$HOME/rite-fonts/fonts.conf
-export RITE_PROBE_OUT=$HOME/rite/out RITE_PROBE_BACKEND=kde
+export RITE_PROBE_OUT=$HOME/rite/out RITE_PROBE_BACKEND=kde RITE_SOAK_MINUTES RITE_SOAK_SEED
+for v in RITE_PROBE_SIZES RITE_WHEEL_REPS RITE_PROBE_CSS RITE_PROBE_APPENV; do eval "[ -n \"\${$v}\" ] && export $v || unset $v"; done
 rm -rf "$RITE_PROBE_OUT"
 # A ceiling for the whole run, and TERM (which the probe turns into closing its window
 # and keyboard) rather than a run left behind on the runner if this connection drops.
