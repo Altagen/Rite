@@ -401,7 +401,7 @@ def ukeys(*items, delay=0.05):
                 _chord(mods, pos, delay)
         # The user clicked elsewhere mid-burst: stop typing. Not right after a dead key,
         # which holds the next key — the Shift probe included — for its composition.
-        if not it.startswith("<dead") and not _page_sees_keys():
+        if not it.startswith("<dead") and not (_page_sees_keys() or (time.sleep(0.6) or _page_sees_keys())):
             raise RuntimeError("focus left the probe's window: typing stopped")
     time.sleep(0.3)
 
@@ -1099,7 +1099,7 @@ def scenario_claude_answer(shell):
     set_window("normal", 1200, 800)
     for name, prompt in PROMPTS:
         tag = f"answer-{shell}-{name}"
-        before = len([r for r in (buffer_rows() or []) if r.startswith("\u23fa")])
+        before = len([r for r in (buffer_rows() or []) if r.startswith(("\u23fa", "\u25cf"))])
         assert_box_empty(f"{tag}-before")
         keys(prompt, delay=0.03)
         if box_text() != prompt:
@@ -1108,7 +1108,7 @@ def scenario_claude_answer(shell):
         deadline = time.time() + 120
         while time.time() < deadline:
             rows = buffer_rows() or []
-            if len([r for r in rows if r.startswith("\u23fa")]) > before and not any(
+            if len([r for r in rows if r.startswith(("\u23fa", "\u25cf"))]) > before and not any(
                     "esc to interrupt" in r for r in rows):
                 break
             time.sleep(1.0)
