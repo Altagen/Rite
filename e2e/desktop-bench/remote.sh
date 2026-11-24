@@ -6,6 +6,7 @@
 #
 #   RITE_RUNNER       ssh destination; required — no runner is assumed
 #   RITE_RUNNER_KEY   key for it (default ~/.ssh/rite_runner), used alone (IdentitiesOnly)
+#   RITE_RUNNER_LIMIT ceiling for the whole run on the runner (default 3h, timeout(1) syntax)
 #
 # The runner needs: a logged-in Plasma Wayland session for the ssh user (autologin), its
 # screen locker off, spectacle, qdbus6, ImageMagick 7, python3, fish, WebKitGTK 4.1, and
@@ -77,13 +78,15 @@ mkdir -p "$OUT"
 status=0
 # The session's own Wayland, DBus and runtime dir: what a program started in it would get.
 # shellcheck disable=SC2016
-$SSH "$RITE_RUNNER" sh -s -- "$@" <<'RUN' || status=$?
+$SSH "$RITE_RUNNER" RITE_RUNNER_LIMIT="${RITE_RUNNER_LIMIT:-3h}" sh -s -- "$@" <<'RUN' || status=$?
 export XDG_RUNTIME_DIR=/run/user/$(id -u)
 export WAYLAND_DISPLAY=wayland-0 DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 export FONTCONFIG_FILE=$HOME/rite-fonts/fonts.conf
 export RITE_PROBE_OUT=$HOME/rite/out RITE_PROBE_BACKEND=kde
 rm -rf "$RITE_PROBE_OUT"
-cd "$HOME/rite" && python3 -I e2e/desktop-bench/host.py "$@"
+# A ceiling for the whole run, and TERM (which the probe turns into closing its window
+# and keyboard) rather than a run left behind on the runner if this connection drops.
+cd "$HOME/rite" && exec timeout -s TERM "${RITE_RUNNER_LIMIT:-3h}" python3 -I e2e/desktop-bench/host.py "$@"
 RUN
 $SSH "$RITE_RUNNER" 'tar -C $HOME/rite/out -cf - . 2>/dev/null' | tar -C "$OUT" -xf - || true
 echo "evidence: $OUT"
