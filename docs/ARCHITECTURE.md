@@ -521,9 +521,13 @@ No auto-updater (by design - user manages updates).
 ## Performance Considerations
 
 ### Terminal Rendering
-- **xterm.js**: Handles rendering (GPU-accelerated in browser)
-- **Scrollback**: Limited to 50k-100k lines (configurable)
-- **Throttling**: Backend throttles output to prevent UI freeze
+- **xterm.js 6, DOM renderer**: no renderer addon is loaded (only fit, search,
+  serialize, web-links), so every cell is a positioned span — no canvas, no WebGL. A
+  glyph fault on screen lives in the buffer, the DOM, or the engine's paint;
+  `apps/desktop/src/utils/terminalDiagnostics.ts` says which.
+- **Scrollback**: 10,000 lines, fixed (`utils/terminalPool.ts`)
+- **Output**: forwarded as it arrives — a local PTY in reads of up to 8 KiB, an SSH
+  channel one data message at a time; nothing throttles it
 
 ### Database
 - **SQLite**: Lightweight, embedded
