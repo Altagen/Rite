@@ -1,3 +1,4 @@
 .dist/
 .home/
 out/
+.remote-run.sh
