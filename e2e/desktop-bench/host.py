@@ -28,14 +28,29 @@ THREE LAYERS, THREE CHANNELS, at every checkpoint:
               buffer and DOM did not change between the two and the pixels did, the first
               screenshot was stale: a layer-3 remnant. No screenshot is judged by eye.
 
-Keystrokes go in through `term.input(data, true)`, which is xterm's own entry for typed
-data — it reaches `onData`, and so the PTY, exactly as a keypress does. The input path
-is not under suspicion (the bytes are clean, and 12 tests cover the IME guard); the
-output it provokes is.
+TWO WAYS IN. `term.input(data, true)` is xterm's own entry for typed data: it reaches
+`onData` and the PTY as a keypress does, but skips the hidden textarea and the IME guard.
+REAL keys take that path too: xdotool on the container's X server, and on this desktop a
+uinput virtual keyboard (fr azerty), which types into whatever window is active — so no
+burst starts until a lone Shift has been seen by the probe terminal's own textarea, and
+no Return is pressed in Claude's box until the buffer proves the box holds exactly what
+was meant (empty, or the prompt).
+
+SCENARIOS, each at four window sizes (RITE_PROBE_SIZES narrows them):
+  selftest      plants a remnant in each layer; the run means nothing if one goes unseen
+  bash, fish    typing, erasing, long lines, scrolling, rewriting in place, clear
+  keys-*        the same shells with real keys, dead-key accents included
+  glyphs        tui-glyphs.py: the shapes of a Claude answer, replayed
+  claude-*      Claude's input box through term.input; never submitted
+  ckeys-*       Claude's input box with real keys: newlines in an empty box, accents
+  paste         the real paste chord into a shell and into Claude's box (the user's
+                clipboard text is put back afterwards)
+  answer-*      by name only: two minimal REAL prompts, on the user's account
 
 WINDOW CONTROL is KWin's own scripting over DBus: resize, maximise, fullscreen, activate.
-Screenshots are spectacle's background mode on the active window, without decorations.
-KDE only, on purpose — it is the desktop the fault was reported on.
+Screenshots are spectacle's background mode on the active window, without decorations,
+each proved by a random-colour stamp the page paints first. probe-x11.sh runs the same
+probe on the bench container's Xvfb.
 """
 import json, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -215,9 +230,14 @@ ACTIVE = "window.__RITE_DIAG__.pool"
 
 
 def term_expr():
-    """The terminal whose container is visible and largest — the focused pane."""
+    """The terminal the current scenario opened (open_terminal pins it); failing that, the
+    one whose container is visible and largest. Pinned, because every checkpoint hands
+    the focus back to this terminal, and a guess that picked another pane once sent real
+    keys meant for Claude's box to a shell."""
     return (
-        "(() => { const p = window.__RITE_DIAG__.pool; let best = null, area = -1;"
+        "(() => { const p = window.__RITE_DIAG__.pool; const pin = window.__probeSid;"
+        " if (pin) { const i = p.get(pin); if (i && i.container && i.container.isConnected) return { id: pin, i }; }"
+        " let best = null, area = -1;"
         " for (const id of p.getAllSessionIds()) { const i = p.get(id);"
         "   if (!i || !i.container || !i.container.isConnected) continue;"
         "   const r = i.container.getBoundingClientRect(); const a = r.width * r.height;"
@@ -238,12 +258,12 @@ def send(data, per_char=0.0):
 
 
 def keys(*items, delay=0.05):
-    """REAL keystrokes (X11 backend only): each item is literal text for `xdotool type`, or
+    """REAL keystrokes: each item is literal text for `xdotool type`, or
     `<keysym>` for one key — `<dead_circumflex>`, `<shift+Return>`, `<BackSpace>`.
     They travel the path a person's do: X, GTK's input method, WebKit, the hidden textarea,
     the IME guard, xterm."""
     if BACKEND != "x11":
-        raise RuntimeError("real keys need the X11 backend")
+        return ukeys(*items, delay=delay)
     activate()
     for it in items:
         if it.startswith("<") and it.endswith(">"):
@@ -251,6 +271,138 @@ def keys(*items, delay=0.05):
         else:
             xdo("type", "--delay", str(int(delay * 1000)), it)
         time.sleep(delay)
+    time.sleep(0.3)
+
+
+# ── real keys on the desktop: a uinput keyboard ──────────────────────────────────
+# KDE gives no way to type into one window only; a virtual keyboard types into whatever
+# window is active. So no burst starts until a lone Shift press has been SEEN by the probe's
+# page (a keydown counter it keeps): a Shift landing anywhere else types nothing. The codes
+# are positions, read through the session's layout — fr azerty here (RITE_PROBE_LAYOUT).
+import fcntl, struct
+
+EV_SYN, EV_KEY = 0, 1
+_K = {"esc": 1, "1": 2, "2": 3, "3": 4, "4": 5, "5": 6, "6": 7, "7": 8, "8": 9, "9": 10, "0": 11,
+      "minus": 12, "equal": 13, "bs": 14, "tab": 15, "lbrace": 26, "rbrace": 27, "enter": 28,
+      "ctrl": 29, "semicolon": 39, "apostrophe": 40, "grave": 41, "shift": 42, "backslash": 43,
+      "comma": 51, "dot": 52, "slash": 53, "space": 57, "less": 86, "altgr": 100}
+for _row, _first in (("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44)):
+    for _n, _c in enumerate(_row):
+        _K["k" + _c] = _first + _n
+# A character on fr azerty: (mods, position). The positions are named after the US label.
+_AZ = {" ": ((), "space"), "é": ((), "2"), "è": ((), "7"), "ç": ((), "9"), "à": ((), "0"),
+       "ù": ((), "apostrophe"), "&": ((), "1"), '"': ((), "3"), "'": ((), "4"), "(": ((), "5"),
+       "-": ((), "6"), "_": ((), "8"), ")": ((), "minus"), "=": ((), "equal"),
+       ",": ((), "km"), ";": ((), "comma"), ":": ((), "dot"), "!": ((), "slash"),
+       "?": (("shift",), "km"), ".": (("shift",), "comma"), "/": (("shift",), "dot"),
+       "*": ((), "backslash"), "$": ((), "rbrace"), "\n": ((), "enter"),
+       "%": (("shift",), "apostrophe"), "<": ((), "less"), ">": (("shift",), "less"),
+       "\\": (("altgr",), "8"), "|": (("altgr",), "6"), "@": (("altgr",), "0"),
+       "#": (("altgr",), "3"), "[": (("altgr",), "5"), "]": (("altgr",), "minus"),
+       "{": (("altgr",), "4"), "}": (("altgr",), "equal")}
+for _n, _d in enumerate("1234567890"):
+    _AZ[_d] = (("shift",), _d)
+_SWAP = {"a": "q", "q": "a", "z": "w", "w": "z", "m": "semicolon"}
+for _c in "abcdefghijklmnopqrstuvwxyz":
+    _pos = _SWAP.get(_c, "k" + _c)
+    _pos = _pos if _pos in _K else "k" + _pos
+    _AZ[_c] = ((), _pos)
+    _AZ[_c.upper()] = (("shift",), _pos)
+_NAMED = {"BackSpace": ((), "bs"), "Return": ((), "enter"), "Escape": ((), "esc"),
+          "Tab": ((), "tab"), "eacute": ((), "2"), "agrave": ((), "0"),
+          "dead_circumflex": ((), "lbrace")}
+
+_UI = None
+
+
+def _uinput():
+    global _UI
+    if _UI is not None:
+        return _UI
+    fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+    fcntl.ioctl(fd, 0x40045564, EV_KEY)          # UI_SET_EVBIT
+    for code in sorted(set(_K.values())):
+        fcntl.ioctl(fd, 0x40045565, code)        # UI_SET_KEYBIT
+    setup = struct.pack("HHHH80sI", 0x06, 0x1209, 0x7269, 1, b"rite-probe-keyboard", 0)
+    fcntl.ioctl(fd, 0x405C5503, setup)           # UI_DEV_SETUP
+    fcntl.ioctl(fd, 0x5501)                      # UI_DEV_CREATE
+    time.sleep(1.0)  # the compositor has to adopt the device before its first key
+    _UI = fd
+    return fd
+
+
+def _uinput_close():
+    global _UI
+    if _UI is not None:
+        fcntl.ioctl(_UI, 0x5502)                 # UI_DEV_DESTROY
+        os.close(_UI)
+        _UI = None
+
+
+def _emit(code, value):
+    fd = _uinput()
+    os.write(fd, struct.pack("llHHi", 0, 0, EV_KEY, code, value))
+    os.write(fd, struct.pack("llHHi", 0, 0, EV_SYN, 0, 0))
+
+
+def _chord(mods, pos, delay):
+    for m in mods:
+        _emit(_K[m], 1)
+    _emit(_K[pos], 1)
+    time.sleep(0.012)
+    _emit(_K[pos], 0)
+    for m in reversed(mods):
+        _emit(_K[m], 0)
+    time.sleep(delay)
+
+
+def _parse_named(spec):
+    *mods, key = spec.split("+")
+    if key in _NAMED:
+        base_mods, pos = _NAMED[key]
+    else:
+        base_mods, pos = _AZ[key.lower()]
+    return tuple(mods) + base_mods, pos
+
+
+def _page_sees_keys():
+    """True when a lone Shift reaches the pinned terminal's textarea — proof that the active
+    window is the probe's (WebKitGTK says no to document.hasFocus() in any case) AND that
+    the key lands in xterm, not on the page's body: a Shift merely seen by the window let
+    a burst of backspaces go nowhere."""
+    js(f"(() => {{ const b = {term_expr()}; b.i.term.focus();"
+       " if (!window.__probeKeys) { window.__probeKeys = { n: 0 };"
+       " window.addEventListener('keydown', e => { if (e.target && e.target.classList"
+       " && e.target.classList.contains('xterm-helper-textarea')) window.__probeKeys.n++; }, true); }"
+       " return 1; })()")
+    before = js("window.__probeKeys.n")
+    _chord((), "shift", 0.15)
+    ok = js("window.__probeKeys.n") > before
+    if ok:  # and the textarea is the pinned terminal's, not another pane's
+        ok = js(f"(() => {{ const b = {term_expr()}; return document.activeElement === b.i.term.textarea; }})()")
+    return ok
+
+
+def ukeys(*items, delay=0.05):
+    """REAL keystrokes on the desktop, same items as keys()."""
+    for attempt in range(3):
+        activate()
+        if _page_sees_keys():
+            break
+        time.sleep(1.0)
+    else:
+        raise RuntimeError("the probe's window does not get the keys: nothing typed")
+    for it in items:
+        if it.startswith("<") and it.endswith(">"):
+            _chord(*_parse_named(it[1:-1]), delay)
+        else:
+            for ch in it:
+                mods, pos = _AZ[ch]
+                _chord(mods, pos, delay)
+        # The user clicked elsewhere mid-burst: stop typing. Not right after a dead key,
+        # which holds the next key — the Shift probe included — for its composition.
+        if not it.startswith("<dead") and not _page_sees_keys():
+            raise RuntimeError("focus left the probe's window: typing stopped")
     time.sleep(0.3)
 
 
@@ -446,7 +598,8 @@ def diff_pixels(a, b, box, out, mask):
     masked = []
     for src in (a, b):
         dst = src + ".crop.png"
-        subprocess.run([MAGICK, src, "-crop", geo, "+repage", "-fill", "black",
+        # spectacle writes RGBA; with alpha left on, the mask's white reads `graya(255,…)`.
+        subprocess.run([MAGICK, src, "-alpha", "off", "-crop", geo, "+repage", "-fill", "black",
                         "-draw", f"rectangle {mx0},{my0} {mx1},{my1}", dst], check=True)
         masked.append(dst)
     subprocess.run([MAGICK, masked[0], masked[1], "-compose", "difference", "-composite",
@@ -471,7 +624,7 @@ def speckless_area(mask_png):
         if not m:
             continue
         area, colour = int(m.group(1)), m.group(2)
-        if colour in ("gray(255)", "srgb(255,255,255)", "white") and area >= SPECK:
+        if re.match(r"(gray|srgb)a?\(255\b|white", colour) and area >= SPECK:
             total += area
     return total
 
@@ -538,6 +691,8 @@ def checkpoint(label):
     hide_overlays(True)
     c = screenshot(os.path.join(OUT, f"{label}.c.png"), g)
     hide_overlays(False)
+    # Hiding xterm's textarea took its focus; a real key sent next would go nowhere.
+    js(f"(() => {{ const b = {term_expr()}; b.i.term.focus(); return 1; }})()")
 
     m = re.search(r"LAYER 2: (\d+) row", cap)
     layer2 = int(m.group(1)) if m else 0
@@ -560,13 +715,17 @@ def checkpoint(label):
     else:
         verdict = "+".join(found) or "clean"
     cap += "\n--- overlays ---\n" + json.dumps(ov) + "\n"
+    if moved:  # what changed under the screenshots, so an UNSTABLE can be read
+        end = buffer_rows() or []
+        cap += "--- moved: row | before | after ---\n" + "".join(
+            f"{i:4} | {x} | {y}\n" for i, (x, y) in enumerate(zip(rows_before or [], end)) if x != y)
     with open(os.path.join(OUT, f"{label}.capture.txt"), "w") as f:
         f.write(cap)
     if verdict in ("clean", "UNSTABLE"):
         # Keep the evidence only where there is something to look at.
         for suffix in (".a.png", ".b.png", ".c.png", ".diff.png", ".overlay.png"):
             p = os.path.join(OUT, label + suffix)
-            if verdict == "clean" and os.path.exists(p):
+            if verdict == "clean" and os.path.exists(p) and not os.environ.get("RITE_PROBE_KEEPPNG"):
                 os.unlink(p)
     RESULTS.append((label, verdict, f"{g['cols']}x{g['rows']} dpr={g['dpr']}"))
     print(f"  {verdict:<16} {label}   {g['cols']}x{g['rows']}  ta={ov['taLen']} cv={ov['cvActive']}", flush=True)
@@ -619,6 +778,7 @@ def launch():
 
 
 def stop():
+    _uinput_close()
     if APP and APP.poll() is None:
         APP.send_signal(signal.SIGTERM)
         try:
@@ -638,15 +798,23 @@ def click_text(label):
 
 
 def open_terminal():
-    before = js(f"{ACTIVE}.getAllSessionIds().length")
+    before = js(f"{ACTIVE}.getAllSessionIds()")
+    js("(() => { window.__probeSid = null; return 1; })()")
     if not click_text("Terminal"):
         raise RuntimeError("no Terminal button")
     for _ in range(60):
-        if js(f"{ACTIVE}.getAllSessionIds().length") > before and js(f"!!({term_expr()})"):
+        new = [i for i in js(f"{ACTIVE}.getAllSessionIds()") if i not in before]
+        if new and js(f"(() => {{ const i = {ACTIVE}.get({json.dumps(new[0])}); return !!(i && i.container && i.container.isConnected); }})()"):
             break
         time.sleep(0.25)
     else:
         raise RuntimeError("the terminal never appeared")
+    # Pin it, and keep the last bytes each terminal sends to its shell: where real keys
+    # went is then a fact, not a guess.
+    js("(() => { window.__probeSid = " + json.dumps(new[0]) + "; window.__probeIn = window.__probeIn || {};"
+       f" const i = {ACTIVE}.get(window.__probeSid);"
+       " i.term.onData(d => { const k = window.__probeSid; window.__probeIn[k] = ((window.__probeIn[k] || '') + d).slice(-200); });"
+       " i.term.focus(); return 1; })()")
     # A blinking cursor is two different screenshots of the same screen.
     js(f"(() => {{ for (const id of {ACTIVE}.getAllSessionIds()) {ACTIVE}.get(id).term.options.cursorBlink = false; return 1; }})()")
     quiet(1.0)
@@ -665,6 +833,8 @@ def into_shell(shell):
 # ── scenarios ────────────────────────────────────────────────────────────────────
 SIZES = [("small", "normal", 820, 600), ("medium", "normal", 1200, 800),
          ("max", "max", None, None), ("full", "fullscreen", None, None)]
+if os.environ.get("RITE_PROBE_SIZES"):  # e.g. "medium,full": a shorter run while iterating
+    SIZES = [z for z in SIZES if z[0] in os.environ["RITE_PROBE_SIZES"].split(",")]
 
 
 def scenario_shell(shell):
@@ -839,6 +1009,164 @@ def scenario_realkeys(shell):
         checkpoint(f"{tag}-cleared")
 
 
+def claude_box(shell):
+    """A pane with claude in `shell`, at its input box; False when the box never came."""
+    open_terminal()
+    into_shell(shell)
+    send(f"cd {REPO} && claude\r")
+    if not wait_text("\u276f", 40):  # the input box's prompt, ❯
+        print("  NO-TUI           claude did not draw its input box", flush=True)
+        return False
+    quiet(2.0)
+    return True
+
+
+def claude_quit():
+    send("\x03")
+    time.sleep(0.4)
+    send("\x03")
+    time.sleep(1.0)
+
+
+def box_text():
+    """What Claude's input box holds: the last row that starts with its prompt, ❯, without
+    the prompt. The placeholder it shows when empty (`Try "…"`) counts as empty."""
+    rows = [r for r in (buffer_rows() or []) if r.startswith("\u276f")]
+    if not rows:
+        return None
+    t = rows[-1][1:].replace("\xa0", " ").strip()
+    return "" if t.startswith('Try "') else t
+
+
+def assert_box_empty(tag):
+    """Raise unless the box is provably empty — the gate in front of every key that would
+    submit. A Return meant for an empty box once landed on typed text and sent it."""
+    t = box_text()
+    if t != "":
+        raise RuntimeError(f"{tag}: box not empty ({t!r}); no Return sent;"
+                           f" last bytes to the shell {js('window.__probeIn')!r}")
+
+
+def scenario_claude_keys(shell):
+    """Claude's input box with REAL keys — the path the user's own keys take, through the
+    hidden textarea and the IME guard, which term.input() skips. Never submitted: newlines
+    are Ctrl+J, and Shift+Return (which sends a plain CR here) only ever hits an EMPTY box,
+    where it submits nothing."""
+    if not claude_box(shell):
+        RESULTS.append((f"ckeys-{shell}", "NO-TUI", ""))
+        return
+    for name, mode, w, h in SIZES:
+        set_window(mode, w, h)
+        tag = f"ckeys-{shell}-{name}"
+        quiet(1.5)
+        keys("explain how the pool keeps each xterm alive")
+        checkpoint(f"{tag}-typed")
+        keys(*["<BackSpace>"] * 44, delay=0.02)
+        checkpoint(f"{tag}-erased")
+        assert_box_empty(f"{tag}-erased")
+        keys("<shift+Return>", delay=0.3)
+        assert_box_empty(f"{tag}-shift-return")
+        keys("<shift+Return>", delay=0.3)
+        checkpoint(f"{tag}-empty-shift-return")
+        keys("<ctrl+j>", "<ctrl+j>", "<ctrl+j>", delay=0.2)
+        quiet(6.0, 30)  # a multi-line box shows "ctrl+g to edit in nano" for a few seconds
+        checkpoint(f"{tag}-empty-ctrl-j")
+        keys(*["<BackSpace>"] * 3, delay=0.1)
+        keys("d", "<eacute>", "j", "<agrave>", " ", "<dead_circumflex>", "etre, ", "<dead_circumflex>", "oter")
+        checkpoint(f"{tag}-accents")
+        keys("<ctrl+j>", "ligne deux", "<ctrl+j>")
+        quiet(6.0, 30)
+        checkpoint(f"{tag}-multiline")
+        keys("<ctrl+u>", "<ctrl+u>", "<ctrl+u>", delay=0.1)
+        keys(*["<BackSpace>"] * 30, delay=0.01)
+        checkpoint(f"{tag}-cleared")
+    claude_quit()
+
+
+PROMPTS = [
+    ("short", "reponds juste le mot ok, sans aucun outil"),
+    ("tool", "lis README.md et donne seulement son titre, en une ligne"),
+]
+
+
+def scenario_claude_answer(shell):
+    """REAL answers: two minimal prompts on the user's account, typed with real keys —
+    the spinner, the ⏺ lines and a tool's ⎿ block are Claude's, not a replay. Each answer
+    is judged where it was drawn, then after the window is resized under it."""
+    if not claude_box(shell):
+        RESULTS.append((f"answer-{shell}", "NO-TUI", ""))
+        return
+    set_window("normal", 1200, 800)
+    for name, prompt in PROMPTS:
+        tag = f"answer-{shell}-{name}"
+        before = len([r for r in (buffer_rows() or []) if r.startswith("\u23fa")])
+        assert_box_empty(f"{tag}-before")
+        keys(prompt, delay=0.03)
+        if box_text() != prompt:
+            raise RuntimeError(f"{tag}: the box holds {box_text()!r}, not the prompt; nothing sent")
+        keys("<Return>")
+        deadline = time.time() + 120
+        while time.time() < deadline:
+            rows = buffer_rows() or []
+            if len([r for r in rows if r.startswith("\u23fa")]) > before and not any(
+                    "esc to interrupt" in r for r in rows):
+                break
+            time.sleep(1.0)
+        else:
+            RESULTS.append((tag, "NO-ANSWER", ""))
+            print(f"  NO-ANSWER        {tag}", flush=True)
+            continue
+        quiet(2.0, 30)
+        checkpoint(f"{tag}-drawn")
+        for size, mode, w, h in SIZES:
+            set_window(mode, w, h)
+            quiet(1.5, 30)
+            checkpoint(f"{tag}-{size}")
+        set_window("normal", 1200, 800)
+        quiet(1.5, 30)
+    claude_quit()
+
+
+PASTE = "première ligne collée — déjà vu ✻ ⎿\nseconde ligne, plus longue que la première : où ça ?"
+
+
+def klipper(method, *args):
+    return subprocess.run(["qdbus6", "org.kde.klipper", "/klipper", f"org.kde.klipper.klipper.{method}", *args],
+                          capture_output=True, text=True).stdout.rstrip("\n")
+
+
+def scenario_paste():
+    """The clipboard, pasted with the real chord into a shell prompt and into Claude's box.
+    The user's clipboard text is put back afterwards (text only: an image held there is
+    not)."""
+    saved = klipper("getClipboardContents")
+    try:
+        klipper("setClipboardContents", PASTE)
+        open_terminal()
+        into_shell("bash")
+        for name, mode, w, h in SIZES[:2] + SIZES[3:]:
+            set_window(mode, w, h)
+            keys("<ctrl+shift+v>")
+            checkpoint(f"paste-bash-{name}")
+            keys("<ctrl+c>")
+        send(f"cd {REPO} && claude\r")
+        if not wait_text("\u276f", 40):
+            RESULTS.append(("paste-claude", "NO-TUI", ""))
+            return
+        quiet(2.0)
+        for name, mode, w, h in SIZES[:2] + SIZES[3:]:
+            set_window(mode, w, h)
+            keys("<ctrl+shift+v>")
+            quiet(1.0)
+            checkpoint(f"paste-claude-{name}")
+            keys("<ctrl+u>", "<ctrl+u>", "<ctrl+u>", delay=0.1)
+            keys(*["<BackSpace>"] * 20, delay=0.01)
+            checkpoint(f"paste-claude-{name}-cleared")
+        claude_quit()
+    finally:
+        klipper("setClipboardContents", saved)
+
+
 def scenario_glyphs():
     """The shapes of a Claude answer (tui-glyphs.py), phase by phase, at every size."""
     open_terminal()
@@ -864,6 +1192,11 @@ SCENARIOS = {
     "fish": lambda: scenario_shell("fish"),
     "claude-bash": lambda: scenario_claude("bash"),
     "claude-fish": lambda: scenario_claude("fish"),
+    "ckeys-bash": lambda: scenario_claude_keys("bash"),
+    "ckeys-fish": lambda: scenario_claude_keys("fish"),
+    "answer-bash": lambda: scenario_claude_answer("bash"),
+    "answer-fish": lambda: scenario_claude_answer("fish"),
+    "paste": scenario_paste,
 }
 
 
@@ -873,8 +1206,8 @@ def main():
         print("\n".join(SCENARIOS))
         return 0
     wanted = args or ["selftest"] + [n for n in SCENARIOS if n not in ("smoke", "selftest", "peek", "window")
-                                and (BACKEND == "x11" or not n.startswith("keys-"))
-                                and (BACKEND == "kde" or not n.startswith("claude-"))]
+                                and n not in ("answer-bash", "answer-fish")  # prompts: by name only
+                                and (BACKEND == "kde" or not n.startswith(("claude-", "ckeys-", "paste")))]
     os.makedirs(OUT, exist_ok=True)
     print(f"backend {BACKEND}")
     if BACKEND == "x11" and not os.environ.get("DISPLAY"):
@@ -884,6 +1217,8 @@ def main():
         time.sleep(2)
     threading.Thread(target=lambda: ThreadingHTTPServer(("127.0.0.1", PORT), Broker).serve_forever(),
                      daemon=True).start()
+    # A killed probe still closes its window and its virtual keyboard.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     launch()
     try:
         set_window("normal", 1200, 800)
@@ -904,7 +1239,7 @@ def main():
         counts[key] = counts.get(key, 0) + 1
     print("  " + "  ".join(f"{k}={v}" for k, v in sorted(counts.items())))
     print(f"  evidence: {OUT}")
-    bad = [r for r in RESULTS if r[1].startswith(("LAYER", "OVERLAY", "ERROR", "NO-TUI"))]
+    bad = [r for r in RESULTS if r[1].startswith(("LAYER", "OVERLAY", "ERROR", "NO-"))]
     return 1 if bad else 0
 
 
