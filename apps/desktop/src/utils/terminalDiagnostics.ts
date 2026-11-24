@@ -97,11 +97,17 @@ export interface TerminalDiagnostic {
   engine: string;
 }
 
-/** Row elements of the DOM renderer, in order. Empty for a canvas renderer. */
+/**
+ * Row elements of the DOM renderer, in order. Empty for a canvas renderer. xterm writes
+ * some spaces as U+00A0 (DomRendererRowFactory: a lone space, a space in a span it
+ * spaces out), so a row reads them back as spaces — the same cell, not a disagreement.
+ */
 const domRows = (container: HTMLElement): string[] => {
   const rows = container.querySelector('.xterm-rows');
   if (!rows) return [];
-  return Array.from(rows.children).map((el) => (el.textContent ?? '').replace(/\s+$/, ''));
+  return Array.from(rows.children).map((el) =>
+    (el.textContent ?? '').replace(/\u00a0/g, ' ').replace(/\s+$/, ''),
+  );
 };
 
 /**

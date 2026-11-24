@@ -105,6 +105,17 @@ check('trailing blanks are not a disagreement', () => {
   assert.equal(d.mismatches.length, 0);
 });
 
+check('a space xterm wrote as U+00A0 is not a disagreement, a real change still is', () => {
+  // Seen on a bold heading in Claude's answer: every space of the row came back as a
+  // no-break space, and every checkpoint after it reported a false layer 2.
+  const d = capture(
+    ['● L’histoire des terminaux', 'two'],
+    ['● L’histoire\u00a0des\u00a0terminaux', 'twX'],
+  );
+  assert.equal(d.mismatches.length, 1, 'only the row that really differs');
+  assert.equal(d.mismatches[0].n, 1);
+});
+
 check('a row the renderer never produced is distinguished from an empty one', () => {
   // `null` means there is no row element at all; '' means there is one and it is blank.
   const d = capture(['one', 'two', 'three'], ['one']);
