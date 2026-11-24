@@ -10,6 +10,11 @@ import { Terminal as XTerm, IDisposable, ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { SearchAddon } from '@xterm/addon-search';
+import {
+  captureTerminalDiagnostic,
+  formatTerminalDiagnostic,
+  TERMINAL_DIAG_PREF,
+} from './terminalDiagnostics';
 
 // Terminal colour themes — a client-side display preference (localStorage, per
 // browser). "dark" matches the design mock (bluish black + periwinkle cursor);
@@ -156,3 +161,26 @@ class TerminalPool {
 
 // Global singleton instance
 export const terminalPool = new TerminalPool();
+
+/**
+ * The same preference that arms the capture chord also puts the pool and the capture on the
+ * page's global scope, for the desktop bench (e2e/desktop-bench). The bench drives the real
+ * binary, where the glyph fault lives, and has nothing else to reach a terminal with: the
+ * webview has no webdriver, and a chord pressed by hand is the thing being automated away.
+ *
+ * Nothing new is exposed. Anything that can run script in this page can already read the
+ * terminals' DOM; the global only spares the bench from reimplementing xterm's buffer from
+ * spans. Off unless the preference is set, read once at load, like the chord.
+ */
+if (typeof window !== 'undefined' && deviceStore.getItem(TERMINAL_DIAG_PREF) === '1') {
+  (window as unknown as { __RITE_DIAG__: unknown }).__RITE_DIAG__ = {
+    pool: terminalPool,
+    capture: (sessionId: string): string | null => {
+      const inst = terminalPool.get(sessionId);
+      if (!inst?.container) return null;
+      return formatTerminalDiagnostic(
+        captureTerminalDiagnostic(inst.term, inst.container, getTerminalThemeName(), ''),
+      );
+    },
+  };
+}
