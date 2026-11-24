@@ -79,11 +79,13 @@ export interface TerminalDiagnostic {
   renderer: 'dom' | 'canvas-or-webgl' | 'unknown';
   paint: {
     devicePixelRatio: number;
-    /** The width xterm measured for one cell; fractional values are the interesting ones. */
+    /** The width the renderer steps by per column; fractional values are the interesting ones. */
     cellWidth: number | null;
     /** Whether that width lands on a whole physical pixel at this ratio. */
     cellOnWholePixel: boolean | null;
     screenWidth: number | null;
+    /** The correction the DOM renderer applies between glyph advance and cell, as set. */
+    letterSpacing: string | null;
   };
   font: { family: string; size: number };
   theme: { name: string | null; allowTransparency: boolean };
@@ -102,12 +104,22 @@ const domRows = (container: HTMLElement): string[] => {
   return Array.from(rows.children).map((el) => (el.textContent ?? '').replace(/\s+$/, ''));
 };
 
-/** The cell width xterm measured, from the element it measures with. */
-const measuredCell = (container: HTMLElement): number | null => {
-  const el = container.querySelector('.xterm-char-measure-element');
-  if (!el) return null;
-  const len = Array.from(el.textContent ?? '').length || 1;
-  const w = el.getBoundingClientRect().width / len;
+/**
+ * The width the renderer steps by, in CSS pixels: the screen element's width over the
+ * column count.
+ *
+ * NOT `.xterm-char-measure-element`, which is what this read first. In xterm 6 the cell is
+ * measured on an OffscreenCanvas wherever one exists, and the elements of that class
+ * belong to the DOM renderer's width cache: each holds whichever character it measured
+ * last, repeated. Its width is a glyph advance, not the cell, and the difference between
+ * the two is exactly the correction under suspicion. xterm sizes the screen element as
+ * `css.cell.width * cols` (DomRenderer._updateDimensions), so this division gives back the
+ * number the renderer positions with.
+ */
+const measuredCell = (container: HTMLElement, cols: number): number | null => {
+  const screen = container.querySelector('.xterm-screen');
+  if (!screen || cols <= 0) return null;
+  const w = screen.getBoundingClientRect().width / cols;
   return Number.isFinite(w) && w > 0 ? w : null;
 };
 
@@ -133,7 +145,7 @@ export function captureTerminalDiagnostic(
     });
   }
 
-  const cellWidth = measuredCell(container);
+  const cellWidth = measuredCell(container, term.cols);
   const ratio = typeof devicePixelRatio === 'number' ? devicePixelRatio : 1;
   const screen = container.querySelector('.xterm-screen');
 
@@ -149,6 +161,8 @@ export function captureTerminalDiagnostic(
       // puts one glyph a fraction to the side of the one it is meant to replace.
       cellOnWholePixel: cellWidth === null ? null : Math.abs((cellWidth * ratio) % 1) < 0.001,
       screenWidth: screen ? screen.getBoundingClientRect().width : null,
+      letterSpacing:
+        (container.querySelector('.xterm-rows') as HTMLElement | null)?.style.letterSpacing || null,
     },
     font: {
       family: String(term.options.fontFamily ?? ''),
@@ -174,7 +188,8 @@ export function formatTerminalDiagnostic(d: TerminalDiagnostic): string {
     `verdict      ${verdict}`,
     `grid         ${d.grid.cols}x${d.grid.rows}   renderer: ${d.renderer}`,
     `paint        dpr=${d.paint.devicePixelRatio} cell=${d.paint.cellWidth ?? '?'} ` +
-      `onWholePixel=${d.paint.cellOnWholePixel ?? '?'} screen=${d.paint.screenWidth ?? '?'}`,
+      `onWholePixel=${d.paint.cellOnWholePixel ?? '?'} screen=${d.paint.screenWidth ?? '?'} ` +
+      `letterSpacing=${d.paint.letterSpacing ?? '?'}`,
     `font         ${d.font.family} @ ${d.font.size}`,
     `theme        ${d.theme.name ?? '(default)'}  allowTransparency=${d.theme.allowTransparency}`,
     `engine       ${d.engine}`,

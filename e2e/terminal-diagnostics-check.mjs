@@ -6,8 +6,8 @@
 // which is worse than no instrument, because it carries authority.
 //
 // So the arithmetic is tested against the shipped module, not a copy of it. Node strips
-// TypeScript types natively, and this file now imports only types plus `deviceStore`,
-// which imports nothing — `@xterm/addon-serialize` is loaded dynamically inside the chord
+// TypeScript types natively, and the module imports nothing but types —
+// `@xterm/addon-serialize` is loaded dynamically inside the chord
 // handler and never reached from here.
 //
 // Run from the repo root: `node e2e/terminal-diagnostics-check.mjs`
@@ -48,15 +48,22 @@ const fakeTerm = (bufferLines, { cols = 80, rows = 3, options = {} } = {}) => ({
   },
 });
 
-const fakeContainer = (domLines, { cellWidth = 8, screenWidth = 640 } = {}) => {
+/* The screen element is sized by xterm as cell width x columns, which is where the
+   capture reads the cell from. The `.xterm-char-measure-element` here is a decoy holding
+   a different width, because that is what xterm 6 leaves there: the DOM renderer's glyph
+   cache, the last character it measured. Reading it was this module's first bug. */
+const fakeContainer = (
+  domLines,
+  { cellWidth = 8, cols = 80, screenWidth = cellWidth * cols, letterSpacing = '' } = {},
+) => {
   const rowEls = domLines.map((text) => ({ textContent: text }));
   return {
     querySelector: (sel) => {
-      if (sel === '.xterm-rows') return { children: rowEls };
+      if (sel === '.xterm-rows') return { children: rowEls, style: { letterSpacing } };
       if (sel === '.xterm-char-measure-element')
         return {
-          textContent: 'W',
-          getBoundingClientRect: () => ({ width: cellWidth }),
+          textContent: 'iiii',
+          getBoundingClientRect: () => ({ width: 4 * (cellWidth + 0.37) }),
         };
       if (sel === '.xterm-screen') return { getBoundingClientRect: () => ({ width: screenWidth }) };
       if (sel === 'canvas') return null;
@@ -155,8 +162,24 @@ check('a cell width off the physical pixel grid is flagged', () => {
   );
 
   const d = at(1.25, 8.4);
-  assert.equal(d.paint.cellWidth, 8.4, 'the measured width is reported as measured');
+  assert.ok(Math.abs(d.paint.cellWidth - 8.4) < 1e-9, 'the cell is the screen over the columns');
   assert.equal(d.paint.devicePixelRatio, 1.25, 'and the ratio it was judged against');
+});
+
+check('the cell is what the renderer steps by, not a glyph from its width cache', () => {
+  // 1.25 x 8.8 = 11 physical pixels: aligned. The decoy measure element says 9.17, which
+  // would flag it. A capture that read the decoy reports the wrong layer-3 verdict on every
+  // real xterm while agreeing with a fake that put the cell there.
+  globalThis.devicePixelRatio = 1.25;
+  try {
+    const d = capture(['a'], ['a'], { cols: 100, cellWidth: 8.8, letterSpacing: '0.42px' });
+    assert.ok(Math.abs(d.paint.cellWidth - 8.8) < 1e-9, `cell ${d.paint.cellWidth}`);
+    assert.equal(d.paint.cellOnWholePixel, true);
+    assert.equal(d.paint.letterSpacing, '0.42px', 'the renderer correction is carried');
+    assert.match(formatTerminalDiagnostic(d), /letterSpacing=0\.42px/);
+  } finally {
+    globalThis.devicePixelRatio = 1;
+  }
 });
 
 check('a container with nothing to measure says so instead of guessing', () => {
@@ -164,6 +187,7 @@ check('a container with nothing to measure says so instead of guessing', () => {
   assert.equal(d.paint.cellWidth, null);
   assert.equal(d.paint.cellOnWholePixel, null);
   assert.equal(d.paint.screenWidth, null);
+  assert.equal(d.paint.letterSpacing, null);
 });
 
 check('the capture carries the font, the theme and the grid it was taken at', () => {
