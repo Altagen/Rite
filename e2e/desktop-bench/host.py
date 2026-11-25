@@ -555,10 +555,13 @@ def screenshot(path, g=None):
             ok = got is not None and all(abs(a - b) <= 3 for a, b in zip(got, rgb))
         if ok:
             return path
+        seen = None
         if os.path.exists(path):
-            os.unlink(path)
+            seen = (image_size(path), pixel(path, 2, 2))
+            os.replace(path, path + ".refused.png")  # the last one stays, to be looked at
         time.sleep(0.5)
-    raise RuntimeError("could not shoot the probe's own window (focus taken elsewhere?)")
+    raise RuntimeError("could not shoot the probe's own window (focus taken elsewhere?) "
+                       f"want size={want} corner={rgb}, got size,corner={seen}")
 
 
 def image_size(path):
