@@ -30,9 +30,17 @@ if [ -z "${RITE_HOUR_INHIBITED:-}" ]; then
     --who=rite-probe --why="glyph probe run" --mode=block sh "$0" "$@"
 fi
 # KDE's locker follows its own idle timer as well: off for the run, restored after.
-lock_was=$(kreadconfig6 --file kscreenlockerrc --group Daemon --key Autolock 2>/dev/null || echo true)
+# An absent key is put back absent: writing back the empty value it reads as is not the same.
+lock_was=$(kreadconfig6 --file kscreenlockerrc --group Daemon --key Autolock 2>/dev/null)
 kwriteconfig6 --file kscreenlockerrc --group Daemon --key Autolock false
-trap 'kwriteconfig6 --file kscreenlockerrc --group Daemon --key Autolock "$lock_was"' EXIT INT TERM
+restore_lock() {
+  if [ -n "$lock_was" ]; then
+    kwriteconfig6 --file kscreenlockerrc --group Daemon --key Autolock "$lock_was"
+  else
+    kwriteconfig6 --file kscreenlockerrc --group Daemon --key Autolock --delete
+  fi
+}
+trap restore_lock EXIT INT TERM
 
 step() { # name timeout env... -- scenarios...
   name=$1 limit=$2; shift 2
@@ -45,7 +53,7 @@ step() { # name timeout env... -- scenarios...
   env RITE_PROBE_OUT="$dir" $envs timeout -s TERM "$limit" \
     python3 -I e2e/desktop-bench/host.py "$@" > "$dir/run.log" 2>&1
   rc=$?
-  total=$(grep -cE '^  (clean|[A-Z][A-Z0-9+]*) +[a-z]' "$dir/run.log")
+  total=$(grep -cE '^  [A-Za-z0-9+()]+ +[a-z]+-' "$dir/run.log")
   flagged=$(grep -cE '^  [A-Z0-9+]*(LAYER|OVERLAY|GEOM)' "$dir/run.log")
   echo "[$(date +%T)] $name exit=$rc  $flagged/$total flagged" | tee -a "$OUT/hour.log"
 }
