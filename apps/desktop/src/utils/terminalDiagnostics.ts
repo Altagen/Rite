@@ -146,7 +146,9 @@ export function captureTerminalDiagnostic(
     const line = buffer.getLine(buffer.viewportY + i);
     rows.push({
       n: i,
-      buffer: (line?.translateToString(true) ?? '').replace(/\s+$/, ''),
+      // Read the same way as the DOM row: a program can write U+00A0 itself (Claude
+      // Code puts one after its ❯), and the renderer may draw it either way.
+      buffer: (line?.translateToString(true) ?? '').replace(/\u00a0/g, ' ').replace(/\s+$/, ''),
       dom: i < dom.length ? dom[i] : null,
     });
   }

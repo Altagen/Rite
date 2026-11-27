@@ -116,6 +116,13 @@ check('a space xterm wrote as U+00A0 is not a disagreement, a real change still 
   assert.equal(d.mismatches[0].n, 1);
 });
 
+check('a no-break space the program wrote itself is not a disagreement either', () => {
+  // Claude Code writes U+00A0 after its prompt glyph; the DOM gave it back as a space.
+  const d = capture(['\u276f\u00a0Try "edit"', 'two'], ['\u276f Try "edit"', 'twX']);
+  assert.equal(d.mismatches.length, 1, 'only the row that really differs');
+  assert.equal(d.mismatches[0].n, 1);
+});
+
 check('a row the renderer never produced is distinguished from an empty one', () => {
   // `null` means there is no row element at all; '' means there is one and it is blank.
   const d = capture(['one', 'two', 'three'], ['one']);
