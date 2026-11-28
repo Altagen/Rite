@@ -16,7 +16,10 @@
  *
  * Matching and ranking are a pure function (`shortcuts/palette.ts`) held by
  * `e2e/palette-filter-check.mjs`, because ranking IS the behaviour of a palette.
-
+ *
+ * Saved machines are found here too, and connecting is what a picked one does. They come
+ * only with a query, after the commands: a palette that opened on two hundred machines
+ * would bury the commands it is for, and a name typed is a name being looked for.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '../i18n/i18n';
@@ -25,6 +28,10 @@ import { filterPalette, type PaletteEntry } from '../shortcuts/palette';
 import { useCommandRegistry, runCommand } from '../shortcuts/registry';
 import { useShortcuts, IS_MAC } from '../shortcuts/store';
 import { displayBinding } from '../shortcuts/binding';
+import type { ConnectionInfo } from '../store/connectionsStore';
+
+/** A machine row's id: no command id carries a colon, so the two cannot collide. */
+const MACHINE = 'machine:';
 
 /**
  * Mounted only while open (see `Workspace`), which is why there is no state to reset here:
@@ -32,7 +39,15 @@ import { displayBinding } from '../shortcuts/binding';
  * it would be setting state from an effect — cascading renders for something a remount
  * does for free.
  */
-export function CommandPalette({ onClose }: { onClose: () => void }) {
+export function CommandPalette({
+  onClose,
+  machines = [],
+  onConnect,
+}: {
+  onClose: () => void;
+  machines?: ConnectionInfo[];
+  onConnect?: (machine: ConnectionInfo) => void;
+}) {
   const { t } = useTranslation();
   const handlers = useCommandRegistry((s) => s.handlers);
   const bindings = useShortcuts((s) => s.bindings);
@@ -56,7 +71,30 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       })),
     [handlers, bindings, t],
   );
-  const hits = useMemo(() => filterPalette(entries, query), [entries, query]);
+  const machineEntries: PaletteEntry[] = useMemo(
+    () =>
+      onConnect
+        ? machines.map((m) => ({
+            id: MACHINE + m.id,
+            label: m.name,
+            description: [
+              `${m.username}@${m.hostname}`,
+              m.collectionName,
+              ...(m.labels ?? []).map((l) => `#${l}`),
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          }))
+        : [],
+    [machines, onConnect],
+  );
+  const hits = useMemo(
+    () =>
+      query.trim()
+        ? filterPalette([...entries, ...machineEntries], query)
+        : filterPalette(entries, query),
+    [entries, machineEntries, query],
+  );
 
   // The input is the whole interface, so it takes the focus rather than the container.
   useEffect(() => {
@@ -65,6 +103,11 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 
   const run = (id: string) => {
     onClose();
+    if (id.startsWith(MACHINE)) {
+      const machine = machines.find((m) => MACHINE + m.id === id);
+      if (machine) onConnect?.(machine);
+      return;
+    }
     // Closed first: a command that opens a modal of its own would otherwise open it
     // behind this one.
     runCommand(id);
@@ -127,7 +170,8 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
                   i === at ? 'bg-muted ring-1 ring-inset ring-border' : 'hover:bg-muted'
                 }`}
                 data-testid="palette-row"
-                data-command={entry.id}
+                data-command={entry.id.startsWith(MACHINE) ? undefined : entry.id}
+                data-machine={entry.id.startsWith(MACHINE) ? entry.label : undefined}
                 data-picked={i === at ? 'true' : undefined}
               >
                 <span className="min-w-0">
