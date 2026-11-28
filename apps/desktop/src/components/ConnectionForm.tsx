@@ -101,6 +101,8 @@ export function ConnectionForm({
   // empty fields: you could not see which key it used, and typing a password in what
   // looked like the password field converted a key-based machine to password auth without
   // a word. Secrets stay absent — "leave empty to keep" — and a path is not a secret.
+  // A plain flag, read from the prop's presence alone: whether this form creates a machine.
+  const isNewMachine = connection === undefined || connection === null;
   const [auth, setAuth] = useState<AuthState>(
     makeAuthState({
       authType: (prefillData?.authType ?? storedAuthType(connection)) as AuthState['authType'],
@@ -119,7 +121,7 @@ export function ConnectionForm({
       // ticked: a password forgotten in an unticked box meant saving the machine again,
       // and Rite kept passwords by default before ADR 0024 §4 reached them. Where the
       // instance forbids it, `mayRemember` below wins at save time.
-      rememberPassword: connection ? connection.hasStoredPassword === true : true,
+      rememberPassword: isNewMachine || connection?.hasStoredPassword === true,
     }),
   );
   const mayRemember = useServerSession((st) => st.mode)?.allowSecretStorage !== false;
