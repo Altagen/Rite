@@ -71,7 +71,7 @@ export function PreconnectModal({ command, connectionName, onSuccess, onCancel }
     const unlistenData = await transport().listen<TerminalDataEvent>('terminal-data', (p) => {
       if (p.sessionId === sessionIdRef.current && termRef.current) {
         const bytes = Uint8Array.from(atob(p.data), (c) => c.charCodeAt(0));
-        termRef.current.write(new TextDecoder('utf-8', { fatal: false }).decode(bytes));
+        termRef.current.write(bytes);
       }
     });
     const applyExit = (code: number) => {
@@ -99,7 +99,7 @@ export function PreconnectModal({ command, connectionName, onSuccess, onCancel }
       const buffered = await Backend.Terminal.claimSessionOutput(sessionId).catch(() => '');
       if (buffered && termRef.current) {
         const bytes = Uint8Array.from(atob(buffered), (c) => c.charCodeAt(0));
-        termRef.current.write(new TextDecoder('utf-8', { fatal: false }).decode(bytes));
+        termRef.current.write(bytes);
       }
       // Settle an exit that beat the id back to us — after the buffered output is
       // on screen, so the hook's last words are visible either way.

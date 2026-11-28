@@ -466,23 +466,18 @@ export function Terminal({
       // This must be done on EVERY mount to receive backend output
       unlistenData = await transport().listen<TerminalDataEvent>('terminal-data', (payload) => {
         if (payload.sessionId === sessionIdRef.current && xtermRef.current) {
-          // Decode base64 to get raw bytes, then decode bytes to UTF-8 string
-          // This preserves terminal control sequences that would be lost with from_utf8_lossy
-          const dataBase64 = payload.data;
-          const dataBytes = Uint8Array.from(atob(dataBase64), (c) => c.charCodeAt(0));
-          const decoder = new TextDecoder('utf-8', { fatal: false });
-          const dataString = decoder.decode(dataBytes);
-
-          xtermRef.current.write(dataString);
+          // The bytes go to xterm as they are: a chunk ends wherever the read ended, often
+          // inside a multi-byte character, and xterm's decoder keeps that half for the
+          // next chunk. Decoding each chunk alone turned a split `─` into `��`, two cells
+          // where the program counted one, and everything it drew after was off by one.
+          const dataBytes = Uint8Array.from(atob(payload.data), (c) => c.charCodeAt(0));
+          xtermRef.current.write(dataBytes);
 
           // Intelligent prompt detection: check if we have printable characters
           // Applies to all terminals (local and SSH) to cancel the fallback timer.
           if (!promptDetectedRef.current) {
-            const hasPrintable = dataString.split('').some((c: string) => {
-              const code = c.charCodeAt(0);
-              // Printable ASCII range (space to ~) or common unicode
-              return (code >= 32 && code <= 126) || code > 127;
-            });
+            // Printable ASCII, or any byte of a multi-byte character.
+            const hasPrintable = dataBytes.some((b) => (b >= 32 && b <= 126) || b > 127);
 
             if (hasPrintable) {
               promptDetectedRef.current = true;
@@ -558,13 +553,8 @@ export function Terminal({
         try {
           const bufferedBase64 = await Backend.Terminal.claimSessionOutput(existingSessionId);
           if (bufferedBase64 && bufferedBase64.length > 0 && xtermRef.current) {
-            const dataBytes = Uint8Array.from(atob(bufferedBase64), (c) => c.charCodeAt(0));
-            const decoder = new TextDecoder('utf-8', { fatal: false });
-            const dataString = decoder.decode(dataBytes);
-            if (dataString.length > 0) {
-              xtermRef.current.write(dataString);
-              promptDetectedRef.current = true;
-            }
+            xtermRef.current.write(Uint8Array.from(atob(bufferedBase64), (c) => c.charCodeAt(0)));
+            promptDetectedRef.current = true;
           }
         } catch {
           // claim is best-effort; streaming mode still activates on claim error
@@ -714,7 +704,7 @@ export function Terminal({
         const bufferedBase64 = await Backend.Terminal.claimSessionOutput(sessionId);
         if (bufferedBase64 && bufferedBase64.length > 0 && xtermRef.current) {
           const bytes = Uint8Array.from(atob(bufferedBase64), (c) => c.charCodeAt(0));
-          xtermRef.current.write(new TextDecoder('utf-8', { fatal: false }).decode(bytes));
+          xtermRef.current.write(bytes);
         }
       } catch {
         // best-effort; streaming mode still activates on claim error
