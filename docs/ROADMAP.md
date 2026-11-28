@@ -398,9 +398,8 @@ because anything is unresolved on our side.
       `packages/crypto/src/vault.rs` pins the derived key in hex, so a changed default
       fails rather than re-keying somebody's vault. Deliberately left out of 0.2.9, which
       took chacha20poly1305 0.11 the same evening.
-- [ ] **rfd 0.17 → 0.18**, blocked on something that is not ours: rfd 0.18 needs
-      `gtk-sys 0.19` and `wry 0.57` reaches `gtk-sys 0.18` through `webkit2gtk`, while
-      cargo allows one package only to link the native `gtk-3`. Reopen when wry moves.
+- [x] **rfd 0.17 → 0.18** — it needed `gtk-sys 0.19`, which `wry 0.57` did not reach;
+      0.2.10 took wry 0.58 and tao 0.38 with it, and the three moved together.
 
 ---
 
