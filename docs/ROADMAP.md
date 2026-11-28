@@ -211,12 +211,10 @@ code.
         than none, and it adds a security setting an administrator has to understand.
         Shipping that in the days before a release is how the regression reaches a real
         instance — so it waits for a release it opens, not one it closes
-- [ ] Known-hosts management — nothing lists what is trusted or forgets a key
-  (the API has only the strict-mode `accept` and `reject` for a pending key, and
-  there is no UI at all). So a host whose key legitimately rotated has no clean
-  way back: the changed-key dialog deliberately offers no accept, and the only
-  path through is Quick SSH, which force-accepts *before* verification runs and
-  overwrites the stored key without showing that it changed
+- [x] Known-hosts management — Settings → SSH lists what the caller trusts and forgets a
+  key (`GET`/`DELETE /api/ssh/host-keys`, per member, ADR 0021 addendum), so a rotated key
+  becomes a first contact again. Shipped with the per-member trust; ticked, and given its
+  UI test, in 0.2.10
 - [ ] Secure credential storage review
 
 ### 🖥️ Terminal Improvements (Priority: HIGH)
