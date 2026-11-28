@@ -10,6 +10,13 @@
 const now = () => Math.floor(Date.now() / 1000);
 
 /**
+ * A short id for a demo record. Not `Math.random`: these ids travel with the records into
+ * the same code paths as real ones, and a static analyser cannot tell a demo from a
+ * credential — so the source it would flag is simply not here.
+ */
+const demoId = () => crypto.randomUUID().slice(0, 8);
+
+/**
  * A LOCAL VAULT'S CONTENTS, invented.
  *
  * These are the fixtures `design/mock/full-data.js` used to carry, moved to where they
@@ -165,7 +172,7 @@ const commonShells = ['/bin/bash', '/bin/zsh', '/usr/bin/fish', '/bin/sh'];
 function toConnection(input: Record<string, unknown>): MockConnection {
   const i = (input?.input as Record<string, unknown>) ?? input ?? {};
   return {
-    id: (i.id as string) || `demo-${Math.random().toString(36).slice(2, 8)}`,
+    id: (i.id as string) || `demo-${demoId()}`,
     name: (i.name as string) || 'New connection',
     protocol: (i.protocol as string) || 'ssh',
     hostname: (i.hostname as string) || 'localhost',
@@ -429,7 +436,7 @@ export async function mockInvoke(
     }
     case 'admin_create_user':
       return {
-        id: `mock-${Math.random().toString(36).slice(2, 8)}`,
+        id: `mock-${demoId()}`,
         username: String(args?.username ?? 'user'),
         role: String(args?.role ?? 'user'),
         status: 'active',
@@ -460,7 +467,7 @@ export async function mockInvoke(
       return [];
     case 'vault_conn_create':
       return {
-        id: `vc-${Math.random().toString(36).slice(2, 8)}`,
+        id: `vc-${demoId()}`,
         blob: String(args?.blob ?? ''),
         createdAt: now(),
         updatedAt: now(),
@@ -470,7 +477,7 @@ export async function mockInvoke(
       return null;
     case 'admin_create_team':
       return {
-        id: `team-${Math.random().toString(36).slice(2, 8)}`,
+        id: `team-${demoId()}`,
         name: String(args?.name ?? ''),
         createdAt: now(),
       };
@@ -561,10 +568,10 @@ export async function mockInvoke(
       }));
     }
     case 'collection_create':
-      return { id: `col-${Math.random().toString(36).slice(2, 8)}` };
+      return { id: `col-${demoId()}` };
     case 'collection_item_create':
       return {
-        id: `ci-${Math.random().toString(36).slice(2, 8)}`,
+        id: `ci-${demoId()}`,
         blob: String(args?.blob ?? ''),
         createdAt: now(),
         updatedAt: now(),
@@ -600,7 +607,7 @@ export async function mockInvoke(
       return { active: 'local', roster: [] };
     case 'context_add_server':
       return {
-        id: `mock-${Math.random().toString(36).slice(2, 8)}`,
+        id: `mock-${demoId()}`,
         url: String(args?.url ?? ''),
         label: String(args?.label || args?.url || ''),
       };
@@ -646,11 +653,11 @@ export async function mockInvoke(
     case 'connect_local_terminal':
     case 'run_preconnect':
     case 'quick_ssh_connect':
-      return `mock-session-${Math.random().toString(36).slice(2, 8)}`;
+      return `mock-session-${demoId()}`;
     case 'start_forward':
     case 'start_quick_forward':
       return {
-        id: `mock-fwd-${Math.random().toString(36).slice(2, 8)}`,
+        id: `mock-fwd-${demoId()}`,
         // The quick variant has no connection id — the target travels on the request.
         connectionId: (args?.connectionId as string) ?? '',
         bindHost: (args?.bindHost as string) ?? '127.0.0.1',
