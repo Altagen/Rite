@@ -606,6 +606,16 @@
           "label": "Broadcast typing to a tab",
           "description": "Every keystroke in the active tab also reaches its other panes."
         }
+      },
+      "tab": {
+        "recent": {
+          "label": "Previous tab",
+          "description": "Back to the tab used before this one; held, each press goes one further."
+        },
+        "recentBack": {
+          "label": "Previous tab, the other way",
+          "description": "Walks the recent tabs in the opposite order."
+        }
       }
     },
     "fixed": {

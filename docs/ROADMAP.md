@@ -260,7 +260,8 @@ code.
       UI; what is missing is a first-run path offering preferences and an import
   - [ ] Basic preferences (theme, font)
 - [ ] Error handling improvements
-- [ ] Quick switcher (Ctrl+Tab for recent tabs)
+- [x] Quick switcher (Ctrl+Tab for recent tabs) — 0.2.10: most recent first, held to walk
+      further, Ctrl+Shift+Tab the other way; both remappable
 
 ### 🎨 Styling: one place for it (Priority: HIGH)
 

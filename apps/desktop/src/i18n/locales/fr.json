@@ -606,6 +606,16 @@
           "label": "Diffuser la frappe à un onglet",
           "description": "Chaque frappe dans l'onglet actif atteint aussi ses autres panes."
         }
+      },
+      "tab": {
+        "recent": {
+          "label": "Onglet précédent",
+          "description": "Revient à l'onglet utilisé avant celui-ci ; maintenu, chaque appui remonte d'un cran."
+        },
+        "recentBack": {
+          "label": "Onglet précédent, dans l'autre sens",
+          "description": "Parcourt les onglets récents dans l'ordre inverse."
+        }
       }
     },
     "fixed": {
