@@ -372,6 +372,64 @@ check('a selection release off the textarea IS ours, because mice never land the
   });
 });
 
+console.log('\na paste that would run lines:');
+
+check('lines go to the host to be confirmed, in every mode, when the host asks', () => {
+  for (const mode of CLIPBOARD_MODES) {
+    for (const text of ['ls\nrm -rf x', 'one line then Enter\n', 'cr\rline']) {
+      assert.deepEqual(
+        planClipboard({ type: 'paste', where: 'textarea', mode, text, confirmLines: true }),
+        { kind: 'paste-text', text },
+        `${mode}: ${JSON.stringify(text)}`,
+      );
+    }
+  }
+});
+
+check("one line without a newline is the engine's, asked or not", () => {
+  assert.deepEqual(
+    planClipboard({
+      type: 'paste',
+      where: 'textarea',
+      mode: 'chord',
+      text: 'echo hi',
+      confirmLines: true,
+    }),
+    IGNORE,
+  );
+});
+
+check("lines the host does not ask about are the engine's, as before", () => {
+  // A program with bracketed paste on, or the preference off: nothing to confirm.
+  assert.deepEqual(
+    planClipboard({
+      type: 'paste',
+      where: 'textarea',
+      mode: 'chord',
+      text: 'a\nb',
+      confirmLines: false,
+    }),
+    IGNORE,
+  );
+  assert.deepEqual(
+    planClipboard({ type: 'paste', where: 'textarea', mode: 'chord', text: 'a\nb' }),
+    IGNORE,
+  );
+});
+
+check('an empty paste is still dropped when confirmation is on', () => {
+  assert.deepEqual(
+    planClipboard({
+      type: 'paste',
+      where: 'textarea',
+      mode: 'chord',
+      text: '',
+      confirmLines: true,
+    }),
+    { kind: 'drop-paste' },
+  );
+});
+
 console.log('\nanything else:');
 
 check('an event type the guard does not handle is ignored', () => {

@@ -158,9 +158,9 @@ code.
   - [ ] Command history search
 - [ ] **Terminal customization**
   - [ ] Font family selection — a value in the profile, not a picker (see Layouts)
-  - [ ] Font size adjustment
+  - [x] Font size adjustment — 0.2.10: `[terminal] fontSize`, written by Settings
   - [ ] Color scheme selector — two themes, app and terminal, as token sets (see Layouts)
-  - [ ] Cursor style configuration — same: a profile value (`cursorBlink` is hard-coded today)
+  - [x] Cursor style configuration — 0.2.10: `[terminal] cursorStyle` and `cursorBlink`
 
 ### 🔒 Security Enhancements (Priority: HIGH)
 - [ ] **A one-time bootstrap token, as an alternative to the password file.** A headless
@@ -220,8 +220,8 @@ code.
 - [ ] Secure credential storage review
 
 ### 🖥️ Terminal Improvements (Priority: HIGH)
-- [ ] Smart paste — a multi-line paste asking before it runs. The gesture itself is
-      settled (four modes, the workspace document chooses; ADR 0023 addendum)
+- [x] Smart paste — 0.2.10: a multi-line paste asks before it runs, only where the
+      program has not turned bracketed paste on; `[terminal] pasteConfirm = false` stops it
 
 ### 📦 Connection Management (Priority: MEDIUM)
 - [ ] A per-member override for a key PATH, in `deviceStore` (ADR 0028 §3 defers it). The

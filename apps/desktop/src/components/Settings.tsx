@@ -13,7 +13,12 @@ import { useDisplayPrefs } from '../store/displayPrefs';
 import { useTranslation } from '../i18n/i18n';
 import { KnownHostsList } from './KnownHostsList';
 import { DEFAULT_CLIPBOARD_MODE } from '../utils/terminalClipboard';
-import { FILE_COPY_MODES, type FileCopyMode } from '../store/layoutsFormat';
+import {
+  FILE_COPY_MODES,
+  FILE_CURSOR_STYLES,
+  type FileCopyMode,
+  type FileCursorStyle,
+} from '../store/layoutsFormat';
 import { SplitsModal } from './SplitsModal';
 import { LayoutsModal } from './LayoutsModal';
 import { LayoutCards } from './LayoutCards';
@@ -30,7 +35,17 @@ import { useLayouts } from '../store/layouts';
 import { layoutsBlockedReason, type LayoutsSupport } from '../utils/layoutsPolicy';
 import { installedShells, type ShellChoice } from '../utils/shells';
 import { ShortcutsSettings } from './ShortcutsSettings';
-import { terminalPool, getTerminalThemeName, type TerminalThemeName } from '../utils/terminalPool';
+import {
+  terminalPool,
+  getTerminalThemeName,
+  terminalLook,
+  DEFAULT_FONT_SIZE,
+  type TerminalThemeName,
+} from '../utils/terminalPool';
+
+/** The sizes offered. The document takes any whole number from 8 to 32; these are the
+ *  ones worth a row. */
+const FONT_SIZES = [10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24];
 import { useHealthPref, type HealthPref } from '../store/healthPrefStore';
 import { useServerSession, quickSshAllowed, serverShellChoices } from '../store/serverSessionStore';
 import { useFocusMode } from '../store/focusMode';
@@ -243,6 +258,10 @@ export function Settings({ onClose, connections, libraryReadable }: SettingsProp
   /** The copy convention the workspace document asks for; null ⇒ the shipped default. */
   const copyMode = useLayouts((st) => st.copyMode);
   const setCopyMode = useLayouts((st) => st.setCopyMode);
+  /** The rest of `[terminal]`: the look and the paste guard. Absent fields ⇒ defaults. */
+  const terminalFile = useLayouts((st) => st.terminal);
+  const setTerminalKey = useLayouts((st) => st.setTerminalKey);
+  const look = terminalLook(terminalFile);
   const layoutsVerdictNow = useLayouts((st) => st.verdict);
   const layoutsEnabled = useLayouts((st) => st.enabled);
   const layoutsPrefer = useLayouts((st) => st.prefer);
@@ -538,6 +557,52 @@ export function Settings({ onClose, connections, libraryReadable }: SettingsProp
                   />
                 </SettingsControl>
               </SettingsRow>
+              {/* Kept in the workspace document like the copy convention (ADR 0023): a font
+                  size is the person's eyes, the same on each of their machines. A value
+                  put back to the default removes the key rather than pinning it. */}
+              <SettingsRow
+                title={t('settings.fontSize')}
+                hint={t(
+                  terminalFile.fontSize
+                    ? 'settings.terminalLookFile'
+                    : 'settings.terminalLookDefault',
+                )}
+              >
+                <SettingsControl>
+                  <Dropdown<number>
+                    value={look.fontSize}
+                    label={t('settings.fontSize')}
+                    testId="font-size"
+                    disabled={!hasWorkspaceFile}
+                    options={FONT_SIZES.map((n) => ({ value: n, label: `${n} px` }))}
+                    onChange={(n) =>
+                      void setTerminalKey('fontSize', n === DEFAULT_FONT_SIZE ? null : String(n))
+                    }
+                  />
+                </SettingsControl>
+              </SettingsRow>
+              <SettingsRow title={t('settings.cursorStyle')}>
+                <SettingsControl>
+                  <Dropdown<FileCursorStyle>
+                    value={look.cursorStyle}
+                    label={t('settings.cursorStyle')}
+                    testId="cursor-style"
+                    disabled={!hasWorkspaceFile}
+                    options={FILE_CURSOR_STYLES.map((c) => ({
+                      value: c,
+                      label: t(`settings.cursor${c.charAt(0).toUpperCase()}${c.slice(1)}`),
+                    }))}
+                    onChange={(c) => void setTerminalKey('cursorStyle', c === 'block' ? null : c)}
+                  />
+                </SettingsControl>
+              </SettingsRow>
+              <SettingsToggle
+                title={t('settings.cursorBlink')}
+                checked={look.cursorBlink}
+                disabled={!hasWorkspaceFile}
+                onChange={(next) => void setTerminalKey('cursorBlink', next ? null : false)}
+                testId="cursor-blink"
+              />
               <SettingsToggle
                 title={t('settings.showMemberCount')}
                 hint={t('settings.showMemberCountHint')}
@@ -1083,6 +1148,14 @@ export function Settings({ onClose, connections, libraryReadable }: SettingsProp
                   }`,
                 )}
               </p>
+              <SettingsToggle
+                title={t('settings.pasteConfirm')}
+                hint={t('settings.pasteConfirmDesc')}
+                checked={terminalFile.pasteConfirm !== false}
+                disabled={!hasWorkspaceFile}
+                onChange={(next) => void setTerminalKey('pasteConfirm', next ? null : false)}
+                testId="paste-confirm"
+              />
               <SettingsToggle
                 title={t('settings.clipboardClearEnabled')}
                 hint={t('settings.clipboardClearEnabledDesc')}

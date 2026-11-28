@@ -6,6 +6,8 @@
  */
 
 import { deviceStore } from '../utils/deviceStore';
+import { useLayouts } from '../store/layouts';
+import type { TerminalSection } from '../store/layoutsFormat';
 import { Terminal as XTerm, IDisposable, ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -56,6 +58,21 @@ export function getTerminalThemeName(): TerminalThemeName {
   return v && v in THEMES ? v : 'dark';
 }
 
+/** What a terminal looks like when the workspace document says nothing. */
+export const DEFAULT_FONT_SIZE = 14;
+
+/**
+ * The look the workspace document asks for (`[terminal]`, ADR 0023), as xterm options.
+ * Absent fields are the shipped defaults, applied here rather than written to the file.
+ */
+export function terminalLook(t: TerminalSection) {
+  return {
+    fontSize: t.fontSize ?? DEFAULT_FONT_SIZE,
+    cursorStyle: t.cursorStyle ?? 'block',
+    cursorBlink: t.cursorBlink ?? true,
+  } as const;
+}
+
 export interface TerminalInstance {
   term: XTerm;
   fitAddon: FitAddon;
@@ -80,8 +97,7 @@ class TerminalPool {
     // Create new terminal instance
     const themeName = getTerminalThemeName();
     const term = new XTerm({
-      cursorBlink: true,
-      fontSize: 14,
+      ...terminalLook(useLayouts.getState().terminal),
       fontFamily: 'JetBrains Mono, Fira Code, monospace',
       theme: THEMES[themeName],
       scrollback: 10000,

@@ -11,19 +11,24 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { transport, Unlisten } from '../utils/transport';
 import '@xterm/xterm/css/xterm.css';
-import { terminalPool, getTerminalThemeName } from '../utils/terminalPool';
+import { terminalPool, getTerminalThemeName, terminalLook } from '../utils/terminalPool';
 import { Backend } from '../utils/backend';
 import { errorHandler, ErrorSeverity, ErrorCategory } from '../utils/errorHandler';
 import { useLayouts } from '../store/layouts';
 import { broadcastTargets } from '../store/broadcast';
 import { attachImeGuard } from '../utils/imeGuard';
-import { attachTerminalClipboard, DEFAULT_CLIPBOARD_MODE } from '../utils/terminalClipboard';
+import {
+  attachTerminalClipboard,
+  DEFAULT_CLIPBOARD_MODE,
+  pasteRunsLines,
+} from '../utils/terminalClipboard';
 import { attachTerminalDiagnostics, TERMINAL_DIAG_PREF } from '../utils/terminalDiagnostics';
 import { deviceStore } from '../utils/deviceStore';
 import { useAutoReconnect } from '../store/autoReconnect';
 import { useTranslation } from '../i18n/i18n';
 import { useShortcut, useBindingText } from '../shortcuts/useShortcut';
 import { SnippetsModal } from './SnippetsModal';
+import { PasteConfirm } from './PasteConfirm';
 import { SplitMenu } from './SplitMenu';
 import { SplitsModal } from './SplitsModal';
 
@@ -122,6 +127,8 @@ export function Terminal({
     'connecting',
   );
   const [error, setError] = useState<string | null>(null);
+  /** A paste waiting for its confirmation (components/PasteConfirm.tsx), or null. */
+  const [pendingPaste, setPendingPaste] = useState<string | null>(null);
   const [isReconnecting, setIsReconnecting] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   // An initial command runs once per session, never again on a remount.
@@ -240,6 +247,28 @@ export function Terminal({
     term.options.cursorBlink = false;
     term.options.disableStdin = true;
   };
+
+  // The workspace document's look, applied to a pane already open: a font size is a new
+  // cell size, so the grid is fitted again and the PTY told by `onResize`.
+  const look = useLayouts((s) => s.terminal);
+  useEffect(() => {
+    const term = xtermRef.current;
+    if (!term) return;
+    const want = terminalLook(look);
+    const resized = term.options.fontSize !== want.fontSize;
+    term.options.fontSize = want.fontSize;
+    term.options.cursorStyle = want.cursorStyle;
+    // A pane that ended stays still: its cursor blinks again on reconnect, not before.
+    if (!term.options.disableStdin) term.options.cursorBlink = want.cursorBlink;
+    if (resized) fitAddonRef.current?.fit();
+  }, [look]);
+
+  // Lines pasted into a program that has not asked for bracketed paste run as they land.
+  // Read per paste, like the copy convention: the program can turn the mode on or off.
+  const mustConfirmPaste = () =>
+    useLayouts.getState().terminal.pasteConfirm !== false &&
+    !!xtermRef.current &&
+    !xtermRef.current.modes.bracketedPasteMode;
 
   // Focus the DOM when isFocused prop becomes true
   // This ensures keyboard shortcuts work when programmatically focusing a pane
@@ -399,8 +428,13 @@ export function Terminal({
             // to repeat (ADR 0023, addendum).
             mode: () => useLayouts.getState().copyMode ?? DEFAULT_CLIPBOARD_MODE,
             // xterm's own paste, so the bracketing and the `bracketedPasteMode` it
-            // depends on stay the library's business.
-            paste: (text) => xtermRef.current?.paste(text),
+            // depends on stay the library's business — through the confirmation first
+            // when the lines would run one by one.
+            paste: (text) => {
+              if (mustConfirmPaste() && pasteRunsLines(text)) setPendingPaste(text);
+              else xtermRef.current?.paste(text);
+            },
+            confirmLines: () => mustConfirmPaste(),
             // And xterm's own clearSelection, for the same reason: the highlight is
             // drawn from its selection service, not from a DOM selection.
             release: () => xtermRef.current?.clearSelection(),
@@ -682,7 +716,7 @@ export function Terminal({
     const term = xtermRef.current;
 
     // Re-enable terminal input
-    term.options.cursorBlink = true;
+    term.options.cursorBlink = terminalLook(useLayouts.getState().terminal).cursorBlink;
     term.options.disableStdin = false;
 
     if (!auto) {
@@ -1115,6 +1149,21 @@ export function Terminal({
       />
 
       {splitsLibraryOpen && <SplitsModal onClose={() => setSplitsLibraryOpen(false)} />}
+
+      {pendingPaste !== null && (
+        <PasteConfirm
+          text={pendingPaste}
+          onPaste={() => {
+            xtermRef.current?.paste(pendingPaste);
+            setPendingPaste(null);
+            focusTerminalTextarea();
+          }}
+          onCancel={() => {
+            setPendingPaste(null);
+            focusTerminalTextarea();
+          }}
+        />
+      )}
 
       {snippetSession && (
         <SnippetsModal
