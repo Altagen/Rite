@@ -11,17 +11,24 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { transport, Unlisten } from '../utils/transport';
 import '@xterm/xterm/css/xterm.css';
-import { terminalPool } from '../utils/terminalPool';
+import { terminalPool, getTerminalThemeName, terminalLook } from '../utils/terminalPool';
 import { Backend } from '../utils/backend';
 import { errorHandler, ErrorSeverity, ErrorCategory } from '../utils/errorHandler';
 import { useLayouts } from '../store/layouts';
 import { broadcastTargets } from '../store/broadcast';
 import { attachImeGuard } from '../utils/imeGuard';
-import { attachTerminalClipboard, DEFAULT_CLIPBOARD_MODE } from '../utils/terminalClipboard';
+import {
+  attachTerminalClipboard,
+  DEFAULT_CLIPBOARD_MODE,
+  pasteRunsLines,
+} from '../utils/terminalClipboard';
+import { attachTerminalDiagnostics, TERMINAL_DIAG_PREF } from '../utils/terminalDiagnostics';
+import { deviceStore } from '../utils/deviceStore';
 import { useAutoReconnect } from '../store/autoReconnect';
 import { useTranslation } from '../i18n/i18n';
 import { useShortcut, useBindingText } from '../shortcuts/useShortcut';
 import { SnippetsModal } from './SnippetsModal';
+import { PasteConfirm } from './PasteConfirm';
 import { SplitMenu } from './SplitMenu';
 import { SplitsModal } from './SplitsModal';
 
@@ -114,11 +121,14 @@ export function Terminal({
   /** Detaches the accented-input guard; replaced on every (re)attach, called on unmount. */
   const imeGuardRef = useRef<(() => void) | null>(null);
   const clipboardRef = useRef<(() => void) | null>(null);
+  const diagRef = useRef<(() => void) | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const [status, setStatus] = useState<'connecting' | 'connected' | 'disconnected' | 'error'>(
     'connecting',
   );
   const [error, setError] = useState<string | null>(null);
+  /** A paste waiting for its confirmation (components/PasteConfirm.tsx), or null. */
+  const [pendingPaste, setPendingPaste] = useState<string | null>(null);
   const [isReconnecting, setIsReconnecting] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   // An initial command runs once per session, never again on a remount.
@@ -237,6 +247,28 @@ export function Terminal({
     term.options.cursorBlink = false;
     term.options.disableStdin = true;
   };
+
+  // The workspace document's look, applied to a pane already open: a font size is a new
+  // cell size, so the grid is fitted again and the PTY told by `onResize`.
+  const look = useLayouts((s) => s.terminal);
+  useEffect(() => {
+    const term = xtermRef.current;
+    if (!term) return;
+    const want = terminalLook(look);
+    const resized = term.options.fontSize !== want.fontSize;
+    term.options.fontSize = want.fontSize;
+    term.options.cursorStyle = want.cursorStyle;
+    // A pane that ended stays still: its cursor blinks again on reconnect, not before.
+    if (!term.options.disableStdin) term.options.cursorBlink = want.cursorBlink;
+    if (resized) fitAddonRef.current?.fit();
+  }, [look]);
+
+  // Lines pasted into a program that has not asked for bracketed paste run as they land.
+  // Read per paste, like the copy convention: the program can turn the mode on or off.
+  const mustConfirmPaste = () =>
+    useLayouts.getState().terminal.pasteConfirm !== false &&
+    !!xtermRef.current &&
+    !xtermRef.current.modes.bracketedPasteMode;
 
   // Focus the DOM when isFocused prop becomes true
   // This ensures keyboard shortcuts work when programmatically focusing a pane
@@ -396,11 +428,38 @@ export function Terminal({
             // to repeat (ADR 0023, addendum).
             mode: () => useLayouts.getState().copyMode ?? DEFAULT_CLIPBOARD_MODE,
             // xterm's own paste, so the bracketing and the `bracketedPasteMode` it
-            // depends on stay the library's business.
-            paste: (text) => xtermRef.current?.paste(text),
+            // depends on stay the library's business — through the confirmation first
+            // when the lines would run one by one.
+            paste: (text) => {
+              if (mustConfirmPaste() && pasteRunsLines(text)) setPendingPaste(text);
+              else xtermRef.current?.paste(text);
+            },
+            confirmLines: () => mustConfirmPaste(),
             // And xterm's own clearSelection, for the same reason: the highlight is
             // drawn from its selection service, not from a DOM selection.
             release: () => xtermRef.current?.clearSelection(),
+          })
+        : null;
+
+      // And the capture chord, which registers nothing unless the preference is set
+      // (utils/terminalDiagnostics.ts). Same container and same capture phase as the two
+      // above, so the chord is taken before xterm can send it to the shell.
+      diagRef.current?.();
+      diagRef.current = terminalRef.current
+        ? attachTerminalDiagnostics(terminalRef.current, {
+            enabled: () => deviceStore.getItem(TERMINAL_DIAG_PREF) === '1',
+            term: () => xtermRef.current,
+            themeName: () => getTerminalThemeName(),
+            deliver: async (text) => {
+              try {
+                await navigator.clipboard.writeText(text);
+                return true;
+              } catch {
+                // A clipboard the engine refuses is not a failed capture: the console
+                // already has it, which is the copy that matters.
+                return false;
+              }
+            },
           })
         : null;
 
@@ -441,23 +500,18 @@ export function Terminal({
       // This must be done on EVERY mount to receive backend output
       unlistenData = await transport().listen<TerminalDataEvent>('terminal-data', (payload) => {
         if (payload.sessionId === sessionIdRef.current && xtermRef.current) {
-          // Decode base64 to get raw bytes, then decode bytes to UTF-8 string
-          // This preserves terminal control sequences that would be lost with from_utf8_lossy
-          const dataBase64 = payload.data;
-          const dataBytes = Uint8Array.from(atob(dataBase64), (c) => c.charCodeAt(0));
-          const decoder = new TextDecoder('utf-8', { fatal: false });
-          const dataString = decoder.decode(dataBytes);
-
-          xtermRef.current.write(dataString);
+          // The bytes go to xterm as they are: a chunk ends wherever the read ended, often
+          // inside a multi-byte character, and xterm's decoder keeps that half for the
+          // next chunk. Decoding each chunk alone turned a split `─` into `��`, two cells
+          // where the program counted one, and everything it drew after was off by one.
+          const dataBytes = Uint8Array.from(atob(payload.data), (c) => c.charCodeAt(0));
+          xtermRef.current.write(dataBytes);
 
           // Intelligent prompt detection: check if we have printable characters
           // Applies to all terminals (local and SSH) to cancel the fallback timer.
           if (!promptDetectedRef.current) {
-            const hasPrintable = dataString.split('').some((c: string) => {
-              const code = c.charCodeAt(0);
-              // Printable ASCII range (space to ~) or common unicode
-              return (code >= 32 && code <= 126) || code > 127;
-            });
+            // Printable ASCII, or any byte of a multi-byte character.
+            const hasPrintable = dataBytes.some((b) => (b >= 32 && b <= 126) || b > 127);
 
             if (hasPrintable) {
               promptDetectedRef.current = true;
@@ -533,13 +587,8 @@ export function Terminal({
         try {
           const bufferedBase64 = await Backend.Terminal.claimSessionOutput(existingSessionId);
           if (bufferedBase64 && bufferedBase64.length > 0 && xtermRef.current) {
-            const dataBytes = Uint8Array.from(atob(bufferedBase64), (c) => c.charCodeAt(0));
-            const decoder = new TextDecoder('utf-8', { fatal: false });
-            const dataString = decoder.decode(dataBytes);
-            if (dataString.length > 0) {
-              xtermRef.current.write(dataString);
-              promptDetectedRef.current = true;
-            }
+            xtermRef.current.write(Uint8Array.from(atob(bufferedBase64), (c) => c.charCodeAt(0)));
+            promptDetectedRef.current = true;
           }
         } catch {
           // claim is best-effort; streaming mode still activates on claim error
@@ -599,6 +648,8 @@ export function Terminal({
         imeGuardRef.current = null;
         clipboardRef.current?.();
         clipboardRef.current = null;
+        diagRef.current?.();
+        diagRef.current = null;
       });
       // I/O disposables stay with the terminal pool, disposed when the next mount
       // re-registers them.
@@ -665,7 +716,7 @@ export function Terminal({
     const term = xtermRef.current;
 
     // Re-enable terminal input
-    term.options.cursorBlink = true;
+    term.options.cursorBlink = terminalLook(useLayouts.getState().terminal).cursorBlink;
     term.options.disableStdin = false;
 
     if (!auto) {
@@ -687,7 +738,7 @@ export function Terminal({
         const bufferedBase64 = await Backend.Terminal.claimSessionOutput(sessionId);
         if (bufferedBase64 && bufferedBase64.length > 0 && xtermRef.current) {
           const bytes = Uint8Array.from(atob(bufferedBase64), (c) => c.charCodeAt(0));
-          xtermRef.current.write(new TextDecoder('utf-8', { fatal: false }).decode(bytes));
+          xtermRef.current.write(bytes);
         }
       } catch {
         // best-effort; streaming mode still activates on claim error
@@ -1098,6 +1149,21 @@ export function Terminal({
       />
 
       {splitsLibraryOpen && <SplitsModal onClose={() => setSplitsLibraryOpen(false)} />}
+
+      {pendingPaste !== null && (
+        <PasteConfirm
+          text={pendingPaste}
+          onPaste={() => {
+            xtermRef.current?.paste(pendingPaste);
+            setPendingPaste(null);
+            focusTerminalTextarea();
+          }}
+          onCancel={() => {
+            setPendingPaste(null);
+            focusTerminalTextarea();
+          }}
+        />
+      )}
 
       {snippetSession && (
         <SnippetsModal

@@ -15,6 +15,7 @@ import {
 } from '../store/connectionsStore';
 import type { QuickSSHConnectionInfo } from './QuickSSHModal';
 import { AuthSection } from './AuthSection';
+import { useServerSession } from '../store/serverSessionStore';
 import { LabelField, type LabelOffer } from './Labels';
 import { MACHINE_SWATCHES } from '../theme/swatches';
 import { SwatchGrid } from './SwatchGrid';
@@ -100,6 +101,8 @@ export function ConnectionForm({
   // empty fields: you could not see which key it used, and typing a password in what
   // looked like the password field converted a key-based machine to password auth without
   // a word. Secrets stay absent — "leave empty to keep" — and a path is not a secret.
+  // A plain flag, read from the prop's presence alone: whether this form creates a machine.
+  const isNewMachine = connection === undefined || connection === null;
   const [auth, setAuth] = useState<AuthState>(
     makeAuthState({
       authType: (prefillData?.authType ?? storedAuthType(connection)) as AuthState['authType'],
@@ -114,10 +117,14 @@ export function ConnectionForm({
       // rather than a default: it rendered unticked on a machine whose passphrase Rite
       // was holding, which reads as "nothing is kept" and is the opposite of the truth.
       rememberPassphrase: connection?.hasStoredPassphrase === true,
-      // Same reasoning for the password, now that a machine may keep none.
-      rememberPassword: connection?.hasStoredPassword === true,
+      // An edited machine states its condition, for the same reason. A new one starts
+      // ticked: a password forgotten in an unticked box meant saving the machine again,
+      // and Rite kept passwords by default before ADR 0024 §4 reached them. Where the
+      // instance forbids it, `mayRemember` below wins at save time.
+      rememberPassword: isNewMachine || connection?.hasStoredPassword === true,
     }),
   );
+  const mayRemember = useServerSession((st) => st.mode)?.allowSecretStorage !== false;
   const [folder, setFolder] = useState(connection?.folder || defaultFolder || '');
   // ADR 0016 save target (accounts context): a collection id. "Personal" (the
   // vault-backed collection) is always the first target, the default.
@@ -308,6 +315,13 @@ export function ConnectionForm({
     }
 
     setIsSubmitting(true);
+    // The instance's policy binds this form (ADR 0024 §4): where no secret may rest, the
+    // ticked default of a new machine — a box the member never saw — keeps nothing. An
+    // edited machine carries what its record already holds, as before.
+    const kept =
+      mayRemember || connection
+        ? auth
+        : { ...auth, rememberPassword: false, rememberPassphrase: false };
 
     try {
       if (connection) {
@@ -336,36 +350,36 @@ export function ConnectionForm({
         // Only include auth method when there's something to change: for password
         // keep the existing one if left blank; key-file needs a path; agent has no
         // secret so it's always safe to (re)apply.
-        if (auth.authType === 'password') {
+        if (kept.authType === 'password') {
           // A typed password goes in only if it is to be kept; either way the record says
           // whether to ask next time, and unticking the box on a machine that stores one
           // has to remove it — the same three moves the key branch below makes.
-          if (auth.password && auth.rememberPassword) {
-            input.authMethod = { type: 'password', password: auth.password };
+          if (kept.password && kept.rememberPassword) {
+            input.authMethod = { type: 'password', password: kept.password };
           }
-          input.needsPassword = !auth.rememberPassword;
-          if (connection?.hasStoredPassword && !auth.rememberPassword) {
+          input.needsPassword = !kept.rememberPassword;
+          if (connection?.hasStoredPassword && !kept.rememberPassword) {
             input.forgetPassword = true;
           }
-        } else if (auth.authType === 'publicKey') {
+        } else if (kept.authType === 'publicKey') {
           // Nothing new given ⇒ no `authMethod` in the update, so the core keeps the
           // stored one. This is what lets you rename a key-based machine.
           // Nothing given for this support ⇒ no `authMethod` in the update, so the core
           // keeps the stored one. This is what lets you rename a key-based machine.
           // Validation above already insists on it when the support changed.
-          const given = auth.keySupport === 'path' ? !!auth.keyPath.trim() : !!auth.key;
-          if (given) input.authMethod = toAuthMethodInput(auth, 'store');
+          const given = kept.keySupport === 'path' ? !!kept.keyPath.trim() : !!kept.key;
+          if (given) input.authMethod = toAuthMethodInput(kept, 'store');
           // A passphrase typed and not kept: the record says to ask next time, so a key
           // with no passphrase at all is never prompted for.
-          input.needsPassphrase = !!auth.passphrase && !auth.rememberPassphrase;
+          input.needsPassphrase = !!kept.passphrase && !kept.rememberPassphrase;
           // Unticking the box on a machine that stores one has to remove it. The client
           // does not hold the key, so it cannot send an `authMethod` without the
           // passphrase — it says what it wants instead, and the core does it.
-          if (connection?.hasStoredPassphrase && !auth.rememberPassphrase && !auth.passphrase) {
+          if (connection?.hasStoredPassphrase && !kept.rememberPassphrase && !kept.passphrase) {
             input.forgetPassphrase = true;
           }
         } else {
-          input.authMethod = toAuthMethodInput(auth, 'store');
+          input.authMethod = toAuthMethodInput(kept, 'store');
         }
 
         await update(input);
@@ -377,12 +391,12 @@ export function ConnectionForm({
           hostname,
           port,
           username,
-          authMethod: toAuthMethodInput(auth, 'store'),
+          authMethod: toAuthMethodInput(kept, 'store'),
           // See the update path: a passphrase typed and not kept means ask next time.
           needsPassphrase:
-            auth.authType === 'publicKey' && !!auth.passphrase && !auth.rememberPassphrase,
+            kept.authType === 'publicKey' && !!kept.passphrase && !kept.rememberPassphrase,
           // A password machine that keeps none is asked at connect time (ADR 0024 §4).
-          needsPassword: auth.authType === 'password' && !auth.rememberPassword,
+          needsPassword: kept.authType === 'password' && !kept.rememberPassword,
           ...(folder && { folder }),
           ...(collectionTargetId && { collectionId: collectionTargetId }),
           ...(color && { color }),

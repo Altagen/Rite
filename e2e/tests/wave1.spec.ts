@@ -82,16 +82,17 @@ test('a failing pre-connect hook cancels the connection', async ({ page, request
   await expect(dialog).toContainText('Pre-connect failed', { timeout: 20_000 });
   await expect(dialog.locator('.xterm-rows')).not.toContainText('HOOK_SHOULD_NOT_RUN');
 
-  // The failure is a dead end until the user acts, and nothing was connected: the
-  // workspace behind the modal still has no terminal. (Session ids alone can't say
-  // this — the hook's own PTY is a session too.)
+  // The failure is a dead end until the user acts, and nothing was connected: the only
+  // terminal on the page is the hook's own, in the modal. (Session ids alone can't say
+  // this — the hook's PTY is a session too. Nor can the empty-workspace text: the click
+  // before the double-click opened the machine's view, which now takes its place.)
   await expect(dialog.getByRole('button', { name: /retry/i })).toBeVisible();
-  await expect(page.getByText('No active terminal sessions')).toBeVisible();
+  await expect(page.locator('.xterm-rows')).toHaveCount(1);
 
   // Cancelling leaves the workspace as it was, with no session opened behind it.
   await dialog.getByRole('button', { name: /cancel/i }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText('No active terminal sessions')).toBeVisible();
+  await expect(page.locator('.xterm-rows')).toHaveCount(0);
 });
 
 test('a connection reaches its target through a jump host', async ({ page, request }) => {
@@ -1288,7 +1289,10 @@ test('editing a preset leaves the rest of the document as it was typed', async (
   await dialog.getByTestId('preset-name').fill('Journal');
   await dialog.getByTestId('preset-command').fill('journalctl -f --since today');
   await dialog.getByTestId('add-preset').click();
-  await expect(dialog.locator('li').filter({ hasText: 'Journal' })).toHaveCount(1);
+  // Named exactly: `hasText` ignores case, and "Logs" runs `journalctl`.
+  await expect(
+    dialog.locator('li').filter({ has: page.getByText('Journal', { exact: true }) }),
+  ).toHaveCount(1);
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 
   const after = await (await request.get('/api/layouts')).json();

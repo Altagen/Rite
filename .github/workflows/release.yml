@@ -12,7 +12,7 @@ jobs:
   # Create draft release with changelog
   create-release:
     name: 📋 Create Release
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     outputs:
@@ -96,21 +96,35 @@ jobs:
       matrix:
         platform:
           - name: Linux x86_64
+            slug: linux-x86_64
             os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            arch: x86_64
+            targets: x86_64-unknown-linux-gnu
           - name: Linux ARM64
+            slug: linux-aarch64
             os: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
-            arch: aarch64
-          - name: macOS x86_64
-            os: macos-latest
-            target: x86_64-apple-darwin
-            arch: x86_64
-          - name: macOS ARM64
-            os: macos-latest
-            target: aarch64-apple-darwin
-            arch: aarch64
+            targets: aarch64-unknown-linux-gnu
+          # ONE JOB FOR BOTH MACS, AND ON INTEL. The two macOS entries used to ask for
+          # `macos-latest` each: two runners from the one pool GitHub annotates as short.
+          # On 2026-11-19 the x86_64 half waited 15 minutes, was never given a machine, and
+          # GitHub's own annotation on the job said so -- "The job was not acquired by
+          # Runner of type hosted even after multiple attempts", beside "Due to capacity
+          # constraints, jobs targeting macOS arm64 runners may experience longer queue
+          # times." The release could not finalize; it stayed a draft, correctly, and
+          # someone had to rerun it by hand.
+          #
+          # Both halves were ALREADY cross-compiling on the same arm64 machine, because one
+          # macOS SDK carries both architectures -- so the second runner bought nothing but
+          # a second chance to be refused. Merged, we ask for one machine instead of two.
+          #
+          # And we ask the OTHER pool: `macos-26-intel` is 4 CPUs and 14 GB against the
+          # arm64 runner's 3 and 7, and it is not the pool GitHub says is constrained.
+          # Compiling aarch64-apple-darwin from an x86_64 host is the same SDK trick in the
+          # other direction. If Apple's retreat from Intel ever takes these runners away,
+          # the move back is one label: this job does not care which way it cross-compiles.
+          - name: macOS
+            slug: macos
+            os: macos-26-intel
+            targets: x86_64-apple-darwin,aarch64-apple-darwin
 
     runs-on: ${{ matrix.platform.os }}
     steps:
@@ -137,12 +151,12 @@ jobs:
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master as of 2026-10-20
         with:
           toolchain: ${{ steps.rust-pin.outputs.channel }}
-          targets: ${{ matrix.platform.target }}
+          targets: ${{ matrix.platform.targets }}
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.platform.target }}
+          key: ${{ matrix.platform.slug }}
 
       # wry needs WebKitGTK + GTK at build and run time on Linux.
       - name: Install system dependencies (Linux)
@@ -167,20 +181,41 @@ jobs:
       # `build.rs` falls back to asking git, which works here — but passing it is what
       # makes the answer the TAG's commit rather than whatever the checkout resolved, and
       # it is the same value the image is given, so the two artefacts of one release agree.
-      - name: Build client binary
+      #
+      # One target on Linux, two on macOS -- the loop is the same either way, and the
+      # setup above it (checkout, pnpm, the frontend, the Rust cache) is paid once.
+      - name: Build client binaries
+        shell: bash
         env:
           RITE_COMMIT: ${{ github.sha }}
-        run: cargo build --release -p rite-desktop --target ${{ matrix.platform.target }}
+        run: |
+          set -eu
+          for target in $(echo '${{ matrix.platform.targets }}' | tr ',' ' '); do
+            echo "::group::cargo build --target $target"
+            cargo build --release -p rite-desktop --target "$target"
+            echo "::endgroup::"
+          done
 
-      - name: Package artifact
+      # The asset name comes from the TARGET TRIPLE and not from the runner, which is the
+      # only thing that still knew the architecture once one machine builds two of them.
+      # `x86_64-apple-darwin` -> `rite-<version>-macos-x86_64.tar.gz`, the name every
+      # release since 0.1.0 has carried.
+      - name: Package artifacts
         shell: bash
         run: |
+          set -eu
           VERSION="${{ needs.create-release.outputs.version }}"
-          PLATFORM=$([[ "${{ matrix.platform.os }}" == ubuntu* ]] && echo linux || echo macos)
-          ARCH="${{ matrix.platform.arch }}"
           mkdir -p dist
-          BINARY="target/${{ matrix.platform.target }}/release/rite"
-          tar -czf "dist/rite-${VERSION}-${PLATFORM}-${ARCH}.tar.gz" -C "$(dirname "$BINARY")" rite
+          for target in $(echo '${{ matrix.platform.targets }}' | tr ',' ' '); do
+            ARCH="${target%%-*}"
+            case "$target" in
+              *-apple-darwin) PLATFORM=macos ;;
+              *-linux-gnu) PLATFORM=linux ;;
+              *) echo "no asset name is defined for $target" >&2; exit 1 ;;
+            esac
+            tar -czf "dist/rite-${VERSION}-${PLATFORM}-${ARCH}.tar.gz" \
+              -C "target/${target}/release" rite
+          done
           echo "Artifacts:"; ls -lh dist/
 
       - name: Generate checksums
@@ -188,14 +223,14 @@ jobs:
         run: |
           cd dist
           for file in *; do
-            [ -f "$file" ] && sha256sum "$file" >> "../checksums-${{ matrix.platform.target }}.txt"
+            [ -f "$file" ] && sha256sum "$file" >> "../checksums-${{ matrix.platform.slug }}.txt"
           done
 
       - name: Upload checksums as artifact
         uses: actions/upload-artifact@v7
         with:
-          name: checksums-${{ matrix.platform.target }}
-          path: checksums-${{ matrix.platform.target }}.txt
+          name: checksums-${{ matrix.platform.slug }}
+          path: checksums-${{ matrix.platform.slug }}.txt
 
       # draft: true or this step republishes the release as public the moment the
       # first platform finishes. That is how 0.2.0 went out while its Finalize job
@@ -211,23 +246,114 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Build and push the multi-arch rite-server image to GHCR
+  # THE SERVER BINARY, BUILT WHERE IT RUNS.
+  #
+  # One job per architecture, each on a runner of that architecture — `ubuntu-22.04-arm`
+  # is a native arm64 runner this very workflow already uses for the Linux ARM64 client.
+  # The image job below then has nothing to compile, and nothing to emulate.
+  #
+  # WHAT THIS REPLACES. The image used to compile the workspace itself, which meant
+  # compiling it once per architecture from one amd64 runner — so the arm64 half ran under
+  # QEMU. Measured on the 0.2.10 rehearsal: 49m52 for the dependency layer and 17m03 for
+  # the final build, against 7m00 and 3m21 for the same work native. Sixty-seven of that
+  # job's seventy-three minutes were emulation, and the two architectures ran in sequence
+  # inside one job rather than side by side in two.
+  #
+  # ubuntu-22.04 AND NOT 26.04, deliberately, and this is the one number here that must not
+  # be bumped casually. The build host's glibc is the FLOOR of the binary: 22.04 carries
+  # 2.34 and the runtime base is Debian trixie at 2.41, so the binary finds what it needs.
+  # A newer runner would raise the floor above the base, and the image would fail to START
+  # rather than to build — the error arrives at `docker run`, from the loader, and says
+  # nothing about a workflow file. `e2e/ci-image-check.mjs` compares the two ends so that
+  # the drift is caught in a pull request instead of in a published image.
+  #
+  # NO apt. rite-server is GUI-free and speaks rustls, so it needs no GTK, no WebKit and no
+  # OpenSSL — unlike the desktop client above, which installs three packages. With this
+  # job, the server path runs no `apt-get` on a blocking runner at all.
+  build-server:
+    name: 🦀 Server binary (${{ matrix.arch }})
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            os: ubuntu-22.04
+          - arch: arm64
+            os: ubuntu-22.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # How the binary is built lives in one place, because CI builds it the same way to
+      # prove the image starts. Two copies would drift, and the drift would only show up
+      # as a release whose image CI had never really tested.
+      - uses: ./.github/actions/build-server-binary
+        with:
+          cache-key: server-${{ matrix.arch }}
+
+      - name: Upload it
+        uses: actions/upload-artifact@v7
+        with:
+          name: server-binary-${{ matrix.arch }}
+          path: target/release/rite-server
+          # An artifact that silently uploads nothing would fail in the image job, three
+          # minutes later, as a missing COPY source.
+          if-no-files-found: error
+
+  # Assemble and push the multi-arch rite-server image to GHCR.
+  #
+  # NOTHING IS COMPILED HERE AND NOTHING IS EMULATED. `Containerfile.server` is a base, a
+  # COPY and six lines of metadata; `COPY` is performed by the builder rather than inside
+  # the target rootfs, so one amd64 runner assembles both architectures with no QEMU at
+  # all. There is no `setup-qemu-action` below, and that absence is the whole gain.
   build-server-image:
     name: 🐳 Server image
-    needs: create-release
-    runs-on: ubuntu-24.04
+    needs: [create-release, build-server]
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v7
 
-      - name: Compute image name (lowercased)
+      - name: Compute image name and tags
         id: img
-        run: echo "image=ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/rite-server" >> $GITHUB_OUTPUT
+        run: |
+          image="ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/rite-server"
+          version="${GITHUB_REF#refs/tags/}"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          {
+            echo 'tags<<TAGS'
+            echo "$image:$version"
+            case "$version" in
+              *-*) echo "  $version is a prerelease — latest stays where it is" >&2 ;;
+              *) echo "$image:latest" ;;
+            esac
+            echo 'TAGS'
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
+      # Laid out where `Containerfile.server` looks: dist/<arch>/rite-server, with <arch>
+      # spelled as BuildKit's TARGETARCH spells it. download-artifact gives each artifact
+      # its own directory named after the artifact, so the names are rearranged once, here,
+      # rather than encoded in two places that can disagree.
+      - name: Collect the binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: server-binary-*
+          path: artifacts
+
+      - name: Lay them out for the COPY
+        run: |
+          set -eu
+          for arch in amd64 arm64; do
+            mkdir -p "dist/$arch"
+            mv "artifacts/server-binary-$arch/rite-server" "dist/$arch/rite-server"
+          done
+          # The executable bit does not survive artifact upload — files arrive 0644 — which
+          # is why the COPY sets the mode rather than trusting what is on disk here. Listed
+          # so that the next person reading a permission error sees it stated.
+          ls -l dist/amd64/rite-server dist/arm64/rite-server
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v4
@@ -239,10 +365,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Read the pinned Rust version
-        id: rust-pin
-        run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-
+      # No build-args and no cache: there is nothing to parameterise and nothing to cache.
+      # The base comes from the registry and the only other layer is a 19 MB file.
       - name: Build and push
         uses: docker/build-push-action@v7
         with:
@@ -250,26 +374,13 @@ jobs:
           file: Containerfile.server
           platforms: linux/amd64,linux/arm64
           push: true
-          # The base image carries the pinned toolchain, so rustup has nothing to
-          # fetch — once per architecture, under emulation for arm64.
-          build-args: |
-            RUST_VERSION=${{ steps.rust-pin.outputs.channel }}
-            RITE_COMMIT=${{ github.sha }}
-          # Layer cache across runs. Without it the dependency layer below is rebuilt
-          # from scratch every tag, which is where this job's hour goes: a full clean
-          # build of this workspace is six minutes natively, so the rest is cache that
-          # was never kept.
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          tags: |
-            ${{ steps.img.outputs.image }}:${{ needs.create-release.outputs.version }}
-            ${{ steps.img.outputs.image }}:latest
+          tags: ${{ steps.img.outputs.tags }}
 
   # Generate SBOM and consolidated checksums
   finalize:
     name: 📦 Finalize Release
     needs: [create-release, build-client, build-server-image]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:
@@ -327,7 +438,7 @@ jobs:
   publish:
     name: 🚀 Publish Release
     needs: [create-release, finalize]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:

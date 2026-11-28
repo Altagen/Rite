@@ -276,6 +276,64 @@ export function Workspace({
   const [mainView, setMainView] = useState<'terminal' | 'collection' | 'machine' | 'agents'>(
     'terminal',
   );
+
+  /**
+   * Ctrl+Tab: back to the tab used before this one, the way a browser or an editor does.
+   *
+   * Tabs are remembered most recent first. While the modifier is held each press walks one
+   * further down that order, which stays frozen for the walk — or the second press would
+   * come straight back to where the first one left. Letting go of the modifier ends the
+   * walk and puts the tab it stopped on first. Run from the palette, with no key held,
+   * a press is a whole walk on its own.
+   */
+  const recentTabsRef = useRef<string[]>([]);
+  const tabWalkRef = useRef<{ order: string[]; at: number } | null>(null);
+  useEffect(() => {
+    if (!activeTabId || tabWalkRef.current) return;
+    recentTabsRef.current = [
+      activeTabId,
+      ...recentTabsRef.current.filter((id) => id !== activeTabId),
+    ];
+  }, [activeTabId]);
+  const endTabWalk = () => {
+    const walk = tabWalkRef.current;
+    if (!walk) return;
+    tabWalkRef.current = null;
+    const landed = walk.order[walk.at];
+    recentTabsRef.current = [landed, ...recentTabsRef.current.filter((id) => id !== landed)];
+  };
+  const stepRecentTab = (dir: 1 | -1, event?: KeyboardEvent) => {
+    if (!tabWalkRef.current) {
+      const live = tabGroups.map((t) => t.id);
+      const order = recentTabsRef.current.filter((id) => live.includes(id));
+      // A tab never shown yet comes after every one that was, in the strip's order.
+      for (const id of live) if (!order.includes(id)) order.push(id);
+      const at = Math.max(0, order.indexOf(activeTabId ?? ''));
+      tabWalkRef.current = { order, at };
+    }
+    const walk = tabWalkRef.current;
+    if (walk.order.length > 1) {
+      walk.at = (walk.at + dir + walk.order.length) % walk.order.length;
+      setActiveTabId(walk.order[walk.at]);
+      setMainView('terminal');
+    }
+    if (!event) endTabWalk();
+  };
+  useShortcut('tab.recent', (e) => stepRecentTab(1, e), !isLocked && tabGroups.length > 1);
+  useShortcut('tab.recentBack', (e) => stepRecentTab(-1, e), !isLocked && tabGroups.length > 1);
+  useEffect(() => {
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Control' || e.key === 'Meta') endTabWalk();
+    };
+    // A window that loses the focus mid-walk never hears the key come up.
+    const onBlur = () => endTabWalk();
+    window.addEventListener('keyup', onKeyUp, { capture: true });
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keyup', onKeyUp, { capture: true });
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
   // Which machine the agent manager is looking at. Lifted out of the view so leaving it
   // and coming back does not throw away a choice — and an answer that cost a round trip
   // is kept by the view itself, keyed by the same id.
@@ -830,15 +888,25 @@ export function Workspace({
     machine: ConnectionInfo | null,
     adapter: ShippedAdapter,
     conv: DiscoveredConversation,
+    /**
+     * Where to reopen it, when the manager knows — the live read's `cwd`, or whatever the
+     * person corrected it to. Absent is what every resume did before 0.2.10: the channel
+     * lands in the home directory and the tool works on whatever is there.
+     */
+    cwd?: string,
   ) => {
+    const dir = cwd?.trim() || undefined;
     try {
       // A null machine is THIS computer, and its session is a local PTY running the
       // program — argv rather than a command line, because `execvp` takes it as written
       // and a project path with a space in it is data. The SSH half names the program at
       // the channel for the same reason; only the transport differs.
       const sessionId = machine
-        ? await conns.connect(machine, agentResumeCmd(adapter, conv.id))
-        : await Backend.Terminal.connectLocalProgram(agentResumeArgv(adapter, conv.id));
+        ? await conns.connect(machine, agentResumeCmd(adapter, conv.id, dir))
+        : // The argv form takes the directory beside it rather than in it, for the reason
+          // `agentResumeArgv` gives: a local PTY passes arguments as written, so a `cd`
+          // folded into the line would arrive as an argument to the tool.
+          await Backend.Terminal.connectLocalProgram(agentResumeArgv(adapter, conv.id), dir);
       const session: TerminalSession = {
         id: sessionId,
         connectionId: machine?.id ?? 'local',
@@ -850,8 +918,10 @@ export function Workspace({
         conversationId: conv.id,
         // The project is what the tab is called, and a listing does not always give one.
         project: conv.project ?? conv.label ?? conv.id,
-        // Only when the path says it: Grok's decodes exactly, Claude's slug does not.
-        cwd: conv.project?.startsWith('/') ? conv.project : undefined,
+        // The directory it was REOPENED in when there is one — that is the fact, and it
+        // outranks the slug. Otherwise only when the path says it: Grok's decodes
+        // exactly, Claude's slug does not.
+        cwd: dir ?? (conv.project?.startsWith('/') ? conv.project : undefined),
         // Absent means this computer, which needs no name on screen.
         machine: machine?.name,
       });
@@ -2645,104 +2715,87 @@ export function Workspace({
           </button>
         )}
 
-        {/* Main content: a Terminal / Collection tab strip (only when a collection
-            is open), then the terminal manager (kept mounted so sessions survive)
-            with the collection view overlaid when its tab is active. */}
+        {/* Main content: the terminal manager, kept mounted so sessions survive. A
+            collection, a machine or the agent manager shows as a view inside it. */}
         <div className="relative flex min-w-0 flex-1 flex-col">
           <div className="relative flex min-h-0 flex-1 flex-col">
-            {/* Collection view overlay (kept above the terminal when its tab is active).
-                `z-20` AND NOT `z-10`, which is a defect this found rather than a
-                preference: the terminal's own tab strip is `relative z-10` with `pb-3
-                overflow-y-visible`, so at equal z it painted over the top band of this
-                overlay — and the whole action row underneath (Board, Members, Check now)
-                could not be clicked while a collection was open. `elementFromPoint` at
-                each button's centre answered the tab strip, at every window width.
-                Nothing covers the Terminal/Collection switch: that one lives outside this
-                container. */}
-            {openCollectionId && mainView === 'collection' && (
-              <div className="absolute inset-0 z-20 overflow-hidden bg-background">
-                <CollectionView
-                  key={openCollectionId}
-                  name={openCollectionName}
-                  color={openCollectionColor}
-                  role={isServerContext ? openCollectionRole : null}
-                  hc={openCol?.hc}
-                  machines={openCollectionMachines}
-                  folders={openCol?.folders}
-                  declared={declaredWords}
-                  // Only for a collection this reader may write: a viewer sees the words on
-                  // the machines and has nothing to declare.
-                  onOpenLabels={
-                    conns.renameCollection && openCollectionWritable
-                      ? () => setLabelsCollection(openCollectionId)
-                      : undefined
-                  }
-                  canWrite={openCollectionWritable}
-                  onConnect={handleConnect}
-                  onEdit={handleEditConnection}
-                  onMove={openCollectionWritable ? setMoveMachineTarget : undefined}
-                  onNewMachine={(folderPath) => {
-                    setFormDefaultCollectionId(openCollectionId);
-                    setFormDefaultFolder(folderPath ?? null);
-                    setEditingConnection(null);
-                    setConnectionFormPrefill(null);
-                    setShowForm(true);
-                  }}
-                  onNewFolder={(parentPath) =>
-                    openCollectionId &&
-                    setFolderDialog({ collectionId: openCollectionId, parentPath })
-                  }
-                  onImport={() => {
-                    setImportCollectionId(openCollectionId);
-                    setShowImportSSH(true);
-                  }}
-                  isPersonal={openCol?.isPersonal}
-                  // A vault has one member by definition, so there is nothing to
-                  // manage and no role worth showing (ADR 0018).
-                  onOpenMembers={
-                    isServerContext && !openCol?.isPersonal
-                      ? () => setMembersCollectionId(openCollectionId)
-                      : undefined
-                  }
-                  onOpenBoard={
-                    hasCollections && conns.readBoard
-                      ? () => setBoardCollectionId(openCollectionId)
-                      : undefined
-                  }
-                />
-              </div>
-            )}
-
-            {/* Machine dashboard overlay (its own view when a machine tab is active) */}
-            {openMachine && mainView === 'machine' && (
-              <div className="absolute inset-0 z-20 overflow-hidden bg-background">
-                <MachineDashboard
-                  key={openMachine.id}
-                  connection={openMachine}
-                  connections={conns.connections}
-                  onConnect={handleConnect}
-                  onEdit={handleEditConnection}
-                  onForward={setForwardTarget}
-                  startForward={conns.startForward}
-                  onPersistForwards={async (c, forwards) => {
-                    await conns.update({ id: c.id, forwards });
-                    await conns.refresh();
-                  }}
-                  execRemote={conns.execRemote}
-                  onRunInPane={handleRunInPane}
-                />
-              </div>
-            )}
-
             {/* Main panel - Terminal Manager */}
             <ErrorBoundary level="feature" name="TerminalManager">
               <TerminalManager
                 viewTabs={viewTabs}
-                /* The manager goes through the pane area rather than over the whole
-                   component: its header carries its controls, and an `inset-0` overlay
-                   puts that header under the tab strip, which paints later and wins. */
+                /* Every view goes through the pane area rather than over the whole
+                   component, so the tab strip stays: the collection and machine views
+                   were `inset-0 z-20` overlays that covered it, and with it the way back
+                   to the terminals and to each other. Under the strip, a view's header is
+                   not painted over either — what the `z-20` had been raised to fix. */
                 viewOverlay={
-                  agentsOpen && mainView === 'agents' ? (
+                  openMachine && mainView === 'machine' ? (
+                    <MachineDashboard
+                      key={openMachine.id}
+                      connection={openMachine}
+                      connections={conns.connections}
+                      onConnect={handleConnect}
+                      onEdit={handleEditConnection}
+                      onForward={setForwardTarget}
+                      startForward={conns.startForward}
+                      onPersistForwards={async (c, forwards) => {
+                        await conns.update({ id: c.id, forwards });
+                        await conns.refresh();
+                      }}
+                      execRemote={conns.execRemote}
+                      onRunInPane={handleRunInPane}
+                    />
+                  ) : openCollectionId && mainView === 'collection' ? (
+                    <CollectionView
+                      key={openCollectionId}
+                      name={openCollectionName}
+                      color={openCollectionColor}
+                      role={isServerContext ? openCollectionRole : null}
+                      hc={openCol?.hc}
+                      machines={openCollectionMachines}
+                      folders={openCol?.folders}
+                      declared={declaredWords}
+                      // Only for a collection this reader may write: a viewer sees the words on
+                      // the machines and has nothing to declare.
+                      onOpenLabels={
+                        conns.renameCollection && openCollectionWritable
+                          ? () => setLabelsCollection(openCollectionId)
+                          : undefined
+                      }
+                      canWrite={openCollectionWritable}
+                      onConnect={handleConnect}
+                      onEdit={handleEditConnection}
+                      onMove={openCollectionWritable ? setMoveMachineTarget : undefined}
+                      onNewMachine={(folderPath) => {
+                        setFormDefaultCollectionId(openCollectionId);
+                        setFormDefaultFolder(folderPath ?? null);
+                        setEditingConnection(null);
+                        setConnectionFormPrefill(null);
+                        setShowForm(true);
+                      }}
+                      onNewFolder={(parentPath) =>
+                        openCollectionId &&
+                        setFolderDialog({ collectionId: openCollectionId, parentPath })
+                      }
+                      onImport={() => {
+                        setImportCollectionId(openCollectionId);
+                        setShowImportSSH(true);
+                      }}
+                      isPersonal={openCol?.isPersonal}
+                      // A vault has one member by definition, so there is nothing to
+                      // manage and no role worth showing (ADR 0018).
+                      onOpenMembers={
+                        isServerContext && !openCol?.isPersonal
+                          ? () => setMembersCollectionId(openCollectionId)
+                          : undefined
+                      }
+                      onOpenBoard={
+                        hasCollections && conns.readBoard
+                          ? () => setBoardCollectionId(openCollectionId)
+                          : undefined
+                      }
+                    />
+                  ) : agentsOpen && mainView === 'agents' ? (
                     <ErrorBoundary level="feature" name="AgentManager">
                       <AgentManager
                         connections={conns.connections}
@@ -3115,7 +3168,13 @@ export function Workspace({
 
       {/* Settings Modal — local mode only. In a server session AccountsShell renders it (once,
           above the overlay pages) since it drives the same global store. */}
-      {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} />}
+      {paletteOpen && (
+        <CommandPalette
+          onClose={() => setPaletteOpen(false)}
+          machines={conns.connections ?? []}
+          onConnect={(m) => void handleConnect(m)}
+        />
+      )}
       {cheatsheetOpen && <ShortcutsCheatsheet onClose={() => setCheatsheetOpen(false)} />}
 
       {showSettings && !identity && (

@@ -108,6 +108,7 @@ export type ClipboardAction =
   | { kind: 'copy'; text: string }
   | { kind: 'copy-and-release'; text: string }
   | { kind: 'paste' }
+  | { kind: 'paste-text'; text: string }
   | { kind: 'drop-paste' }
   | { kind: 'suppress' }
   | { kind: 'ignore' };
@@ -127,7 +128,16 @@ export interface ClipboardEventFacts {
   button?: number;
   /** For a keydown or mouseup, what is selected. For a paste, what it carries. */
   text?: string;
+  /**
+   * A paste that would run line by line has to be confirmed first — the preference is on
+   * and the program has not turned bracketed paste on. Decided by the host, which holds
+   * both; this module only knows what a line is.
+   */
+  confirmLines?: boolean;
 }
+
+/** True when pasting `text` into a program reading lines would run something. */
+export const pasteRunsLines = (text: string): boolean => /[\r\n]/.test(text);
 
 const IGNORE: ClipboardAction = { kind: 'ignore' };
 
@@ -183,8 +193,10 @@ export function planClipboard(f: ClipboardEventFacts): ClipboardAction {
 
   if (f.type === 'paste') {
     if (f.where !== 'textarea') return IGNORE;
-    // Text is the engine's to deliver, bracketed and whole. Nothing is not a paste.
-    return f.text ? IGNORE : { kind: 'drop-paste' };
+    if (!f.text) return { kind: 'drop-paste' };
+    // Lines that would run go through the host, which asks first. Everything else is the
+    // engine's to deliver, bracketed and whole. Nothing is not a paste.
+    return f.confirmLines && pasteRunsLines(f.text) ? { kind: 'paste-text', text: f.text } : IGNORE;
   }
 
   if (f.type === 'mouseup') {
@@ -230,6 +242,8 @@ export interface TerminalClipboardHost {
    * implementation of them here.
    */
   paste: (text: string) => void;
+  /** Whether a paste that runs lines must be confirmed now (see `confirmLines`). */
+  confirmLines?: () => boolean;
   /**
    * Drop the terminal's selection. xterm's own `clearSelection()`, so the highlight and
    * the selection service agree about there being nothing selected.
@@ -327,6 +341,7 @@ export function attachTerminalClipboard(
         e.type === 'paste'
           ? ((e as ClipboardEvent).clipboardData?.getData('text/plain') ?? '')
           : host.selection(),
+      confirmLines: e.type === 'paste' ? (host.confirmLines?.() ?? false) : false,
     });
     if (action.kind === 'ignore') return;
     // No mouseup is cancelled: cancelling the one that copies would leave xterm's
@@ -353,6 +368,7 @@ export function attachTerminalClipboard(
         setTimeout(() => host.release(), 0);
       }
     } else if (action.kind === 'paste') readClipboardInto(host.paste, host.onTrace);
+    else if (action.kind === 'paste-text') host.paste(action.text);
     else if (action.kind === 'drop-paste') host.onTrace?.('an empty paste was dropped');
     else host.onTrace?.('the context menu was cancelled; the paste is on the mouseup');
   };

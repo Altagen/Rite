@@ -63,6 +63,63 @@ test('a new terminal tells the PTY the size of its pane', async ({ page }) => {
   ).not.toEqual({ cols: 80, rows: 24 });
 });
 
+/**
+ * AND THE SHELL HAS TO AGREE, which is a different question from the one above.
+ *
+ * The test before this asserts the REQUEST: that `/resize` was called with the painted
+ * geometry. That is the half we could get wrong in the client, and it is the half that was
+ * wrong. It says nothing about whether the value arrived — a resize dropped between the
+ * route and the tty leaves every assertion above it green, and the symptom is exactly the
+ * one they were written for: past the placeholder column the line lands on the wrong row,
+ * redrawn over what was already there.
+ *
+ * So this one asks the only authority on the matter. `stty size` reads the kernel's
+ * window size for the tty, which is what the shell's line editor wraps against. If this
+ * and the painted grid disagree, a long command line overwrites itself.
+ */
+test('the shell itself sees the width the pane paints', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Terminal', exact: true }).click();
+
+  const screen = page.locator('.xterm-screen').first();
+  await expect(screen).toBeVisible({ timeout: 15_000 });
+  // The fits settle across a 100ms timer and a 5ms-debounced ResizeObserver; asking
+  // before they land measures the race rather than the result.
+  await page.waitForTimeout(1500);
+
+  const painted = await paintedGrid(page);
+  expect(painted, 'the terminal must be painted to measure it').not.toBeNull();
+
+  await screen.click();
+  // `tr` joins them so one token carries both, and the marker is assembled by the shell
+  // so that the echoed command line cannot match the pattern this then reads.
+  await page.keyboard.type('stty size | tr " " x | sed "s/^/RITE""_WINSZ=/"', { delay: 25 });
+  await page.keyboard.press('Enter');
+
+  const rows = page.locator('.xterm-rows');
+  await expect
+    .poll(async () => /RITE_WINSZ=\d+x\d+/.test(await rows.innerText()), {
+      timeout: 15_000,
+      message: 'the shell never answered with its window size',
+    })
+    .toBe(true);
+
+  const m = (await rows.innerText()).match(/RITE_WINSZ=(\d+)x(\d+)/);
+  const tty = { rows: Number(m![1]), cols: Number(m![2]) };
+
+  expect(tty, 'the placeholder means no resize ever reached the tty').not.toEqual({
+    cols: 80,
+    rows: 24,
+  });
+  // One column of slack for `paintedGrid`'s own arithmetic — it divides a measured width
+  // by a measured cell, where xterm divides the numbers it holds. The slack is in the
+  // measurement, not in what the product is allowed to get wrong.
+  expect(tty.cols, 'the shell wraps where the pane ends').toBeGreaterThanOrEqual(painted!.cols - 1);
+  expect(tty.cols).toBeLessThanOrEqual(painted!.cols + 1);
+  expect(tty.rows).toBeGreaterThanOrEqual(painted!.rows - 1);
+  expect(tty.rows).toBeLessThanOrEqual(painted!.rows + 1);
+});
+
 test('a resized window tells the PTY its new size', async ({ page }) => {
   const resizes: Array<{ cols: number; rows: number }> = [];
   page.on('request', (r) => {

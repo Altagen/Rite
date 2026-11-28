@@ -45,7 +45,6 @@ const BASELINE = new Map([
   ['ConnectionError', ['detail', 'actionLabel', 'onAction']],
   ['Hub', ['onOpenLocalInPlace']],
   ['MemberPicker', ['initialColor']],
-  ['SettingsToggle', ['disabled']],
   ['SplitPane', ['className']],
   ['StatusPastille', ['className']],
   ['Toast', ['duration']],

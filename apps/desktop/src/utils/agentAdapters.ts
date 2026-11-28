@@ -97,6 +97,20 @@ const TAB = '\t';
  */
 const ASK = `awk '/"role":"user"/ && !/environment_context/ { print substr($0,1,${ASK_CAP}); exit }' "$f" 2>/dev/null`;
 
+/** How far from the end of a transcript the vendor's title is looked for. */
+export const TITLE_WINDOW = 65536;
+
+/**
+ * The title the vendor gave the conversation, as the listing finds it.
+ *
+ * Claude Code writes an `{"type":"ai-title","aiTitle":"…"}` record and rewrites it as the
+ * conversation moves on, so the LAST one is the title, and it sits near the end — a second
+ * bounded read per file rather than part of the first message's. `grep -o` keeps only the
+ * key and its string, escapes included; `([^"\\]|\\.)*` is what stops at the closing
+ * quote and not at an escaped one.
+ */
+const TITLE = `tail -c ${TITLE_WINDOW} "$f" 2>/dev/null | grep -oE '"aiTitle":"([^"\\\\]|\\\\.)*"' | tail -n 1`;
+
 /**
  * Every file-listing adapter's whole command: newest first, capped, and one line per
  * conversation carrying its last-written time, its path, and — when the adapter asks for
@@ -116,15 +130,18 @@ const ASK = `awk '/"role":"user"/ && !/environment_context/ { print substr($0,1,
  * the shell hands it the pattern itself — and a tool with no conversations is not a tool
  * that failed, so the pipeline ends on the loop and the status is the loop's.
  */
-const listing = (glob: string, opts: { ask?: boolean } = {}): string =>
+const listing = (glob: string, opts: { ask?: boolean; title?: boolean } = {}): string =>
   [
     `ls -1t ${glob} 2>/dev/null | head -n ${LIST_CAP} | while IFS= read -r f; do`,
     `t=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null)`,
     opts.ask ? `a=$(${ASK})` : `a=`,
-    // A real tab, interpolated, because `printf` would read `\t` itself — and the two
-    // fields either side of it are a path and a JSON line, neither of which can hold a
-    // raw tab without having said so.
-    String.raw`printf '%s${TAB}%s${TAB}%s\n' "$t" "$f" "$a"`,
+    opts.title ? `n=$(${TITLE})` : `n=`,
+    // A real tab, interpolated, because `printf` would read `\t` itself — and the
+    // fields either side of it are a path and JSON, none of which can hold a raw tab
+    // without having said so. The title goes last and only when there is one, so a line
+    // without it is the three fields every parser already reads.
+    String.raw`if [ -n "$n" ]; then printf '%s${TAB}%s${TAB}%s${TAB}%s\n' "$t" "$f" "$a" "$n";`,
+    String.raw`else printf '%s${TAB}%s${TAB}%s\n' "$t" "$f" "$a"; fi`,
     `done`,
   ].join('\n');
 
@@ -156,6 +173,12 @@ export interface DiscoveredConversation {
   project?: string;
   /** What the tool's own listing printed for it, when that is a title or a date. */
   label?: string;
+  /**
+   * The name the vendor's own tool gave the conversation (Claude Code's `aiTitle`), when
+   * the transcript carries one. Shown before the first message: it is written to name the
+   * conversation, where the first message is only how it began.
+   */
+  title?: string;
   /**
    * The person's first message, when the transcript held one.
    *
@@ -234,7 +257,19 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * saying so — and the epoch is read only when it is all digits, so a path that happens to
  * start with a number and a tab is a path.
  */
-function fileLine(line: string): { path: string; writtenAt?: number; ask?: string } {
+function fileLine(line: string): {
+  path: string;
+  writtenAt?: number;
+  ask?: string;
+  title?: string;
+} {
+  // A fourth field is the vendor's title, and it is only ever there when there is one:
+  // taken off first, so what remains is the three-field line read below.
+  const tail = line.lastIndexOf('\t');
+  if (tail >= 0 && line.startsWith(TITLE_KEY, tail + 1)) {
+    const title = jsonStringAt(line, tail + 1 + TITLE_KEY.length);
+    return { ...fileLine(line.slice(0, tail)), title: title || undefined };
+  }
   const first = line.indexOf('\t');
   if (first < 0) return { path: line.trim() };
   const last = line.lastIndexOf('\t');
@@ -251,6 +286,42 @@ function fileLine(line: string): { path: string; writtenAt?: number; ask?: strin
     writtenAt: /^\d+$/.test(head) ? Number(head) : undefined,
     ask: askOf(raw),
   };
+}
+
+/** The key a title field starts with, as `TITLE` prints it. */
+const TITLE_KEY = '"aiTitle":"';
+
+/**
+ * A JSON string's contents from just after its opening quote, read by hand because the
+ * line may be cut (see `askOf`): escapes honoured, stopping at the closing quote or at the
+ * end of what survived. Whitespace escapes become spaces, and the result is squeezed to
+ * one line unless `squeeze` is false.
+ */
+function jsonStringAt(raw: string, from: number, squeeze = true): string {
+  let i = from;
+  let out = '';
+  // Read to the closing quote, honouring the escape that would otherwise end the string
+  // early — and stopping at the end of what survived the cut rather than demanding one.
+  for (; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '\\') {
+      const next = raw[i + 1];
+      if (next === 'u') {
+        const hex = raw.slice(i + 2, i + 6);
+        if (/^[0-9a-f]{4}$/i.test(hex)) {
+          out += String.fromCharCode(parseInt(hex, 16));
+          i += 5;
+          continue;
+        }
+      }
+      out += next === 'n' || next === 't' || next === 'r' ? ' ' : (next ?? '');
+      i++;
+      continue;
+    }
+    if (ch === '"') break;
+    out += ch;
+  }
+  return squeeze ? out.replace(/\s+/g, ' ').trim() : out;
 }
 
 /**
@@ -277,29 +348,7 @@ function askOf(raw: string): string | undefined {
   if (turn < 0) return undefined;
   const m = /"(?:text|content)"\s*:\s*"/.exec(raw.slice(turn));
   if (!m) return undefined;
-  let i = turn + m.index + m[0].length;
-  let out = '';
-  // Read to the closing quote, honouring the escape that would otherwise end the string
-  // early — and stopping at the end of what survived the cut rather than demanding one.
-  for (; i < raw.length; i++) {
-    const ch = raw[i];
-    if (ch === '\\') {
-      const next = raw[i + 1];
-      if (next === 'u') {
-        const hex = raw.slice(i + 2, i + 6);
-        if (/^[0-9a-f]{4}$/i.test(hex)) {
-          out += String.fromCharCode(parseInt(hex, 16));
-          i += 5;
-          continue;
-        }
-      }
-      out += next === 'n' || next === 't' || next === 'r' ? ' ' : (next ?? '');
-      i++;
-      continue;
-    }
-    if (ch === '"') break;
-    out += ch;
-  }
+  const out = jsonStringAt(raw, turn + m.index + m[0].length, false);
   // One line, squeezed, and short enough to be a title rather than a paragraph. A turn
   // that opens with a tag is a preamble the host's `awk` did not catch, not a question.
   // Squeezed to one line, and kept WHOLE: a card truncates with CSS, which keeps the
@@ -321,7 +370,7 @@ export const SHIPPED_ADAPTERS: ShippedAdapter[] = [
     id: 'claude',
     name: 'Claude Code',
     bin: 'claude',
-    list: listing('~/.claude/projects/*/*.jsonl', { ask: true }),
+    list: listing('~/.claude/projects/*/*.jsonl', { ask: true, title: true }),
     readsAsk: true,
     resume: 'claude --resume {id}',
     livesIn: 'transcript',
@@ -333,14 +382,23 @@ export const SHIPPED_ADAPTERS: ShippedAdapter[] = [
     parse: (lines) => {
       const out: DiscoveredConversation[] = [];
       for (const line of lines) {
-        const { path, writtenAt, ask } = fileLine(line);
+        const { path, writtenAt, ask, title } = fileLine(line);
         const p = parts(path);
         const file = p[p.length - 1] ?? '';
         if (!file.endsWith('.jsonl')) continue;
         const id = file.slice(0, -'.jsonl'.length);
         if (!UUID.test(id)) continue;
         const slug = p[p.length - 2];
-        out.push({ id, path, project: slug, label: slug, ask, rank: out.length, writtenAt });
+        out.push({
+          id,
+          path,
+          project: slug,
+          label: slug,
+          ...(title ? { title } : {}),
+          ask,
+          rank: out.length,
+          writtenAt,
+        });
       }
       return out;
     },
@@ -558,11 +616,23 @@ export const SHIPPED_ADAPTERS: ShippedAdapter[] = [
  * out of file names rather than out of a runtime that restricts them. An adapter with no
  * `{id}` gets the id appended rather than silently dropped.
  */
-export function agentResumeCmd(adapter: ShippedAdapter, id: string): string {
+export function agentResumeCmd(adapter: ShippedAdapter, id: string, cwd?: string): string {
   const quoted = shellArg(id);
-  return adapter.resume.includes('{id}')
+  const line = adapter.resume.includes('{id}')
     ? adapter.resume.replace('{id}', quoted)
     : `${adapter.resume} ${quoted}`;
+  // A DIRECTORY, WHEN ONE IS KNOWN, and the same `cd … && exec` `agentStartCmd` uses: a
+  // resumed conversation reopens where it ran, not in the home directory the channel
+  // happens to land in. The tool finds the transcript by id either way, but everything it
+  // then DOES — reading a file, running a test, resolving its own project configuration —
+  // is relative to the directory, so resuming in the wrong one is a conversation about
+  // the wrong tree.
+  //
+  // Optional, because the directory is not always known: the listing does not carry it
+  // (Claude's slug is ambiguous, `DiscoveredConversation.project` says why) and only the
+  // live read reports it. Without one this is exactly what it was.
+  const dir = cwd?.trim();
+  return dir ? `cd ${shellArg(dir)} && exec ${line}` : line;
 }
 
 /**

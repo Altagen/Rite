@@ -153,13 +153,14 @@ code.
 - [ ] Command palette: searching more than commands. The palette itself ships (Mod+K,
       every command that has a handler, availability answering itself), and these are the
       two sources it does not reach yet
-  - [ ] Connection search
+  - [x] Connection search — 0.2.10: a saved machine is found by name, address,
+        collection or label once something is typed, after the commands; Enter connects
   - [ ] Command history search
 - [ ] **Terminal customization**
   - [ ] Font family selection — a value in the profile, not a picker (see Layouts)
-  - [ ] Font size adjustment
+  - [x] Font size adjustment — 0.2.10: `[terminal] fontSize`, written by Settings
   - [ ] Color scheme selector — two themes, app and terminal, as token sets (see Layouts)
-  - [ ] Cursor style configuration — same: a profile value (`cursorBlink` is hard-coded today)
+  - [x] Cursor style configuration — 0.2.10: `[terminal] cursorStyle` and `cursorBlink`
 
 ### 🔒 Security Enhancements (Priority: HIGH)
 - [ ] **A one-time bootstrap token, as an alternative to the password file.** A headless
@@ -210,17 +211,15 @@ code.
         than none, and it adds a security setting an administrator has to understand.
         Shipping that in the days before a release is how the regression reaches a real
         instance — so it waits for a release it opens, not one it closes
-- [ ] Known-hosts management — nothing lists what is trusted or forgets a key
-  (the API has only the strict-mode `accept` and `reject` for a pending key, and
-  there is no UI at all). So a host whose key legitimately rotated has no clean
-  way back: the changed-key dialog deliberately offers no accept, and the only
-  path through is Quick SSH, which force-accepts *before* verification runs and
-  overwrites the stored key without showing that it changed
+- [x] Known-hosts management — Settings → SSH lists what the caller trusts and forgets a
+  key (`GET`/`DELETE /api/ssh/host-keys`, per member, ADR 0021 addendum), so a rotated key
+  becomes a first contact again. Shipped with the per-member trust; ticked, and given its
+  UI test, in 0.2.10
 - [ ] Secure credential storage review
 
 ### 🖥️ Terminal Improvements (Priority: HIGH)
-- [ ] Smart paste — a multi-line paste asking before it runs. The gesture itself is
-      settled (four modes, the workspace document chooses; ADR 0023 addendum)
+- [x] Smart paste — 0.2.10: a multi-line paste asks before it runs, only where the
+      program has not turned bracketed paste on; `[terminal] pasteConfirm = false` stops it
 
 ### 📦 Connection Management (Priority: MEDIUM)
 - [ ] A per-member override for a key PATH, in `deviceStore` (ADR 0028 §3 defers it). The
@@ -259,7 +258,8 @@ code.
       UI; what is missing is a first-run path offering preferences and an import
   - [ ] Basic preferences (theme, font)
 - [ ] Error handling improvements
-- [ ] Quick switcher (Ctrl+Tab for recent tabs)
+- [x] Quick switcher (Ctrl+Tab for recent tabs) — 0.2.10: most recent first, held to walk
+      further, Ctrl+Shift+Tab the other way; both remappable
 
 ### 🎨 Styling: one place for it (Priority: HIGH)
 
@@ -379,24 +379,17 @@ negotiate against. Cheap later, expensive to get wrong now, and nobody is readin
 - [ ] Performance optimization
 - [ ] Logging system (non-sensitive data)
 
-### 🧱 Toolchain moves, each waiting on a date rather than a decision (Priority: LOW)
+### 🧱 Toolchain moves, each blocked on something outside this repository (Priority: LOW)
 
-Both are measured and ready. They sit here because engaging them early costs more
-than waiting, not because anything is unresolved.
+Each is measured. They sit here because something upstream has to move first, not
+because anything is unresolved on our side.
 
-- [ ] **Ubuntu 24.04 → 26.04**, in `Containerfile` and every workflow's `runs-on`, in one
-      commit. Already measured: the image builds from `ubuntu:26.04` with
-      `libwebkit2gtk-4.1-dev` 2.52.6 and `libgtk-3-dev` 3.24.52 — no forced gtk4 move — and
-      the full Rust gate passes in it (14 test binaries, 217 tests, `cargo audit` with the
-      same single allowed warning). Waiting on GitHub finishing its `ubuntu-latest`
-      rollout to 26.04, which runs to 2026-11-19, so the pin and the label agree instead of
-      leapfrogging. `e2e/ci-image-check.mjs` fails if the two sides are moved apart.
-      The release client matrix stays on `ubuntu-22.04`: the build host's glibc is the
-      floor of the shipped binary, and 26.04's 2.43 would refuse to start on the current
-      LTS.
-- [ ] **TypeScript 5.9 → 7.0, with @types/node 24 → 26**, one PR, scheduled for 0.3.0. Two
-      majors: expect real diagnostics changes across the frontend, which is a body of work
-      rather than a bump. Tracked in #255.
+- [ ] **TypeScript 6 → 7**, blocked upstream and NOT a scheduling choice. `typescript-eslint`
+      8.73 declares `>=4.8.4 <6.1.0`, and on TS 7 eslint does not produce diagnostics — it
+      crashes (`typescript-eslint does not support TypeScript 7.0`), so the gate loses its
+      lint step entirely rather than reporting findings. 0.2.9 took TypeScript 6.0.3 and
+      @types/node 26, which is the half that was ours. Reopen when typescript-eslint widens
+      its range. Tracked in #255.
 - [ ] **argon2 0.5 → 0.6**, its own PR. `password-hash` 0.6 redesigned the API rather than
       renaming it: `SaltString` has left the root and `hash_password` no longer takes the
       salt as a second argument, so this is a reworking of the password-hashing path
@@ -405,9 +398,8 @@ than waiting, not because anything is unresolved.
       `packages/crypto/src/vault.rs` pins the derived key in hex, so a changed default
       fails rather than re-keying somebody's vault. Deliberately left out of 0.2.9, which
       took chacha20poly1305 0.11 the same evening.
-- [ ] **rfd 0.17 → 0.18**, blocked on something that is not ours: rfd 0.18 needs
-      `gtk-sys 0.19` and `wry 0.57` reaches `gtk-sys 0.18` through `webkit2gtk`, while
-      cargo allows one package only to link the native `gtk-3`. Reopen when wry moves.
+- [x] **rfd 0.17 → 0.18** — it needed `gtk-sys 0.19`, which `wry 0.57` did not reach;
+      0.2.10 took wry 0.58 and tao 0.38 with it, and the three moved together.
 
 ---
 
@@ -441,7 +433,7 @@ adapters where seven existed. A preview cannot disagree with the screen it IS.
 
 - [ ] **Seed** a new agent with its context automatically, rather than pasting it — the
       directory is passed; the rest is the management layer below.
-- [ ] **The vendor's own name for a conversation** — Claude Code writes an `aiTitle` and
+- [x] **The vendor's own name for a conversation** (0.2.10) — Claude Code writes an `aiTitle` and
       6 of 8 transcripts here carry one. It is better than falling back to the first
       message, and it is in the LAST 64 KB, so it is a second bounded read per file rather
       than the same pass as the question.

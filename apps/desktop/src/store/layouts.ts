@@ -35,6 +35,7 @@ import {
   type LayoutError,
   type Preset,
   type FileCopyMode,
+  type TerminalSection,
 } from './layoutsFormat';
 import { parseStored, isPreset } from './splitsFormat';
 
@@ -232,6 +233,12 @@ interface LayoutsState {
    * a browser reads the value and sends nothing, because its local shell is the instance's.
    */
   newTabCwd: string | null;
+  /**
+   * The whole `[terminal]` table as the document says it — absent fields where it is
+   * silent, for the same reason as the two above. The look of a terminal (font size,
+   * cursor) and the paste guard are read from here.
+   */
+  terminal: TerminalSection;
   error: LayoutError | null;
   loaded: boolean;
   /** Re-read the file. */
@@ -250,6 +257,12 @@ interface LayoutsState {
    *  one home, and Settings is a way of writing it rather than a second place to keep it.
    *  The document was never meant to be edited by hand — it is what an export carries. */
   setCopyMode: (mode: FileCopyMode | null) => Promise<void>;
+  /** Write one more `[terminal]` key, or remove it with `null` to fall back to the
+   *  shipped behaviour. Same arrangement as the two above. */
+  setTerminalKey: (
+    key: 'fontSize' | 'cursorStyle' | 'cursorBlink' | 'pasteConfirm',
+    value: string | boolean | null,
+  ) => Promise<void>;
   /** Flip the reader's switch, then re-read. */
   setEnabled: (enabled: boolean) => Promise<void>;
   /** Flip this machine's support, then re-read. Switching away from the account does not
@@ -278,6 +291,7 @@ export const useLayouts = create<LayoutsState>((set, get) => ({
   layouts: [],
   copyMode: null,
   newTabCwd: null,
+  terminal: {},
   error: null,
   loaded: false,
 
@@ -332,6 +346,7 @@ export const useLayouts = create<LayoutsState>((set, get) => ({
           layouts: parse.error ? get().layouts : parse.layouts,
           copyMode: parse.error ? get().copyMode : (parse.terminal.copyMode ?? null),
           newTabCwd: parse.error ? get().newTabCwd : (parse.terminal.newTabCwd ?? null),
+          terminal: parse.error ? get().terminal : parse.terminal,
           error: parse.error,
           loaded: true,
           enabled,
@@ -373,6 +388,7 @@ export const useLayouts = create<LayoutsState>((set, get) => ({
         layouts: parse.error ? get().layouts : parse.layouts,
         copyMode: parse.error ? get().copyMode : (parse.terminal.copyMode ?? null),
         newTabCwd: parse.error ? get().newTabCwd : (parse.terminal.newTabCwd ?? null),
+        terminal: parse.error ? get().terminal : parse.terminal,
         error: parse.error,
         loaded: true,
         enabled,
@@ -420,6 +436,10 @@ export const useLayouts = create<LayoutsState>((set, get) => ({
     await get().save(setTerminalValue(get().text, 'copyMode', mode));
   },
 
+  setTerminalKey: async (key, value) => {
+    await get().save(setTerminalValue(get().text, key, value));
+  },
+
   save: async (text: string) => {
     const parse = parseLayoutFile(text);
     // The text is saved even when it does not parse: it is the user's document, and
@@ -441,6 +461,7 @@ export const useLayouts = create<LayoutsState>((set, get) => ({
       // back, so the name appeared and was gone by the next render.
       copyMode: parse.error ? get().copyMode : (parse.terminal.copyMode ?? null),
       newTabCwd: parse.error ? get().newTabCwd : (parse.terminal.newTabCwd ?? null),
+      terminal: parse.error ? get().terminal : parse.terminal,
       error: parse.error,
     });
     return parse.error;

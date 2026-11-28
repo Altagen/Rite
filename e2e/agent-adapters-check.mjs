@@ -275,6 +275,41 @@ check('and a bare path with no tab at all carries no time', () => {
   assert.equal(c.project, '2026-srv');
 });
 
+check("the vendor's own title comes back when the transcript carries one", () => {
+  const ask = '{"type":"user","message":{"role":"user","content":"first words"}}';
+  const title = String.raw`"aiTitle":"Fix the \"split\" chars"`;
+  const [c] = parse('claude', [
+    `1793700000\t/home/u/.claude/projects/-srv/${UUID_A}.jsonl\t${ask}\t${title}`,
+  ]);
+  assert.equal(c.title, 'Fix the "split" chars');
+  // The rest of the line is the three fields it always was.
+  assert.equal(c.ask, 'first words');
+  assert.equal(c.writtenAt, 1793700000);
+  assert.equal(c.project, '-srv');
+});
+
+check('and a title without a first message, or a path with a tab, still reads', () => {
+  const [c] = parse('claude', [
+    `1793700000\t/home/u/.claude/pro\tjects/-srv/${UUID_A}.jsonl\t\t"aiTitle":"Named"`,
+  ]);
+  assert.equal(c.title, 'Named');
+  assert.equal(c.ask, undefined);
+  assert.equal(c.path, `/home/u/.claude/pro\tjects/-srv/${UUID_A}.jsonl`);
+});
+
+check('no title is none, and none is invented', () => {
+  const [c] = parse('claude', [`1793700000\t/home/u/.claude/projects/-srv/${UUID_A}.jsonl\t`]);
+  assert.equal('title' in c, false);
+});
+
+check('the listing reads the title from the end, last one wins, and only for Claude', () => {
+  const cmd = A('claude').list;
+  assert.match(cmd, /tail -c 65536 "\$f"/);
+  assert.match(cmd, /grep -oE '"aiTitle":"/);
+  assert.match(cmd, /\| tail -n 1/);
+  assert.doesNotMatch(A('codex').list, /aiTitle/);
+});
+
 check('the slug is shown as it is, never turned back into a path', () => {
   // `-srv-acme-linux-s7` is `/srv/acme/linux-s7` or `/srv/acme/linux/s7` and the slug
   // cannot say which. Un-mangling it would put a wrong path on screen.
@@ -496,6 +531,21 @@ check('an adapter with no placeholder gets the id appended, not dropped', () => 
   // not silently resume whatever conversation the tool picks by itself.
   const odd = { ...A('claude'), resume: 'claude --resume' };
   assert.equal(agentResumeCmd(odd, 'x-1'), 'claude --resume x-1');
+
+  // A DIRECTORY, WHEN ONE IS KNOWN. Same `cd … && exec` as a start, same quoting, and
+  // the id stays quoted inside it — a path and an id are both data.
+  assert.equal(
+    agentResumeCmd(A('claude'), '3f1c', '/srv/acme/api'),
+    "cd '/srv/acme/api' && exec claude --resume 3f1c",
+  );
+  assert.equal(
+    agentResumeCmd(A('claude'), 'a; rm -rf ~', "/srv/it's"),
+    "cd '/srv/it'\\''s' && exec claude --resume 'a; rm -rf ~'",
+  );
+  // Absent, empty and whitespace all mean "not known", and leave the line untouched.
+  for (const nothing of [undefined, '', '   ']) {
+    assert.equal(agentResumeCmd(A('claude'), '3f1c', nothing), 'claude --resume 3f1c');
+  }
 });
 
 console.log('\nremoving — the one command that cannot be taken back:');
@@ -635,7 +685,7 @@ check('a transcript adapter reads the directory out of the file, bounded', () =>
 
 check('a path adapter already knows the directory and opens no file', () => {
   const cmd = agentFactsCmd(A('grok'), { id: 'x', project: '/srv/acme/api', rank: 0 });
-  assert.ok(cmd.includes("/srv/acme/api"), cmd);
+  assert.ok(cmd.includes('/srv/acme/api'), cmd);
   assert.ok(!cmd.includes('head -c'), 'Grok decoded the path, so there is nothing to read');
 });
 

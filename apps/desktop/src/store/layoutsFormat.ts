@@ -105,14 +105,45 @@ export type FileCopyMode = (typeof FILE_COPY_MODES)[number];
  */
 export const NEW_TAB_CWD_HOME = 'home';
 
+/** The cursor shapes `[terminal] cursorStyle` may name — xterm's own three. */
+export const FILE_CURSOR_STYLES = ['block', 'bar', 'underline'] as const;
+export type FileCursorStyle = (typeof FILE_CURSOR_STYLES)[number];
+
+/** The font sizes `[terminal] fontSize` accepts, in CSS pixels: below 8 nothing reads,
+ *  above 32 a 1080p screen holds about thirty columns. */
+export const FONT_SIZE_MIN = 8;
+export const FONT_SIZE_MAX = 32;
+
 /** What `[terminal]` carries: this machine's behaviour, not its arrangement (ADR 0023). */
 export interface TerminalSection {
+  /** Pixels, quoted like every value here. Absent ⇒ the shipped size. */
+  fontSize?: number;
+  /** Absent ⇒ the shipped shape. */
+  cursorStyle?: FileCursorStyle;
+  /** Absent ⇒ blinking, as before. */
+  cursorBlink?: boolean;
+  /**
+   * Ask before a multi-line paste reaches a program that would run it line by line.
+   * Absent ⇒ asked. A program that turned bracketed paste on is never asked about: it
+   * receives the paste as one block and decides itself.
+   */
+  pasteConfirm?: boolean;
   /** Absent ⇒ the shipped default, which is what Rite has always done. */
   copyMode?: FileCopyMode;
   /** An absolute path, where every new tab then starts. Absent ⇒ the standing pane's
    *  directory, or the home directory when no pane stands. */
   newTabCwd?: string;
 }
+
+/** Every key `[terminal]` takes, in the order a refusal names them. */
+export const TERMINAL_KEYS = [
+  'copyMode',
+  'newTabCwd',
+  'fontSize',
+  'cursorStyle',
+  'cursorBlink',
+  'pasteConfirm',
+] as const;
 
 export interface LayoutParse {
   presets: Preset[];
@@ -220,16 +251,31 @@ export function parseLayoutFile(text: string): LayoutParse {
     else if (/^[0-9]+(\.[0-9]+)?%?$/.test(value))
       return fail(
         i + 1,
-        `a value is quoted — write ${key} = "${value.endsWith('%') ? value : `${value}%`}"`,
+        `a value is quoted — write ${key} = "${
+          key === 'size' && !value.endsWith('%') ? `${value}%` : value
+        }"`,
       );
     else return fail(i + 1, `a value is a quoted string or true/false, not ${value || 'nothing'}`);
 
     if (inTerminal) {
-      if (key === 'newTabCwd') {
-        if (terminal.newTabCwd !== undefined) {
-          return fail(i + 1, 'newTabCwd is set twice');
+      if (!(TERMINAL_KEYS as readonly string[]).includes(key)) {
+        return fail(i + 1, `[terminal] takes ${TERMINAL_KEYS.join(', ')} — not ${key}`);
+      }
+      if (terminal[key as (typeof TERMINAL_KEYS)[number]] !== undefined) {
+        return fail(i + 1, `${key} is set twice`);
+      }
+      if (key === 'cursorBlink' || key === 'pasteConfirm') {
+        if (typeof parsed !== 'boolean') {
+          return fail(i + 1, `${key} is true or false — not "${parsed}"`);
         }
-        const where = String(parsed);
+        terminal[key] = parsed;
+        continue;
+      }
+      if (typeof parsed === 'boolean') {
+        return fail(i + 1, `${key} is a quoted value — not ${parsed}`);
+      }
+      if (key === 'newTabCwd') {
+        const where = parsed;
         if (!where.startsWith('/')) {
           // A relative path has no meaning here: the file is read on one machine and the
           // shell can start on another, so "." would mean two places. A word is refused
@@ -241,13 +287,28 @@ export function parseLayoutFile(text: string): LayoutParse {
         terminal.newTabCwd = where;
         continue;
       }
-      if (key !== 'copyMode') {
-        return fail(i + 1, `[terminal] takes copyMode or newTabCwd, not ${key}`);
+      if (key === 'fontSize') {
+        const size = /^[0-9]+$/.test(parsed) ? Number(parsed) : NaN;
+        if (!(size >= FONT_SIZE_MIN && size <= FONT_SIZE_MAX)) {
+          return fail(
+            i + 1,
+            `fontSize is a whole number from ${FONT_SIZE_MIN} to ${FONT_SIZE_MAX} — not ${parsed}`,
+          );
+        }
+        terminal.fontSize = size;
+        continue;
       }
-      if (terminal.copyMode !== undefined) {
-        return fail(i + 1, 'copyMode is set twice');
+      if (key === 'cursorStyle') {
+        if (!(FILE_CURSOR_STYLES as readonly string[]).includes(parsed)) {
+          return fail(
+            i + 1,
+            `cursorStyle is one of ${FILE_CURSOR_STYLES.join(', ')} — not ${parsed}`,
+          );
+        }
+        terminal.cursorStyle = parsed as FileCursorStyle;
+        continue;
       }
-      const mode = String(parsed);
+      const mode = parsed;
       if (!(FILE_COPY_MODES as readonly string[]).includes(mode)) {
         // Named, not just refused: a typo here would otherwise leave the terminal on its
         // default with nothing to say why, which is the silent failure this subset of
@@ -692,7 +753,13 @@ export function setLayoutStartup(text: string, index: number, startup: boolean):
  * its header would silently become a pane's key. Writing the header too makes that
  * impossible either way, and the top is where a reader looks for a file-wide setting.
  */
-export function setTerminalValue(text: string, key: string, value: string | null): string {
+export function setTerminalValue(
+  text: string,
+  key: string,
+  value: string | boolean | null,
+): string {
+  // A switch is written bare, as the parser reads it; everything else is quoted.
+  const q = (v: string | boolean) => (typeof v === 'boolean' ? String(v) : quote(v));
   const lines = (text ?? '').split('\n');
   const isHeader = (line: string) => stripComment(line).trim().startsWith('[');
   const keyOf = (line: string) =>
@@ -702,7 +769,7 @@ export function setTerminalValue(text: string, key: string, value: string | null
 
   if (start < 0) {
     if (value === null) return text ?? '';
-    const head = ['[terminal]', `${key} = ${quote(value)}`, ''];
+    const head = ['[terminal]', `${key} = ${q(value)}`, ''];
     // An empty file gets the table and nothing else: no leading blank line to strip later.
     return (text ?? '').trim() === '' ? head.join('\n') : head.concat(lines).join('\n');
   }
@@ -716,12 +783,12 @@ export function setTerminalValue(text: string, key: string, value: string | null
   if (at >= 0) {
     const line = start + 1 + at;
     if (value === null) out.splice(line, 1);
-    else out[line] = indentOf(lines[line]) + `${key} = ${quote(value)}`;
+    else out[line] = indentOf(lines[line]) + `${key} = ${q(value)}`;
     return out.join('\n');
   }
   if (value === null) return text ?? '';
 
-  out.splice(start + 1, 0, indentOf(lines[start + 1] ?? '') + `${key} = ${quote(value)}`);
+  out.splice(start + 1, 0, indentOf(lines[start + 1] ?? '') + `${key} = ${q(value)}`);
   return out.join('\n');
 }
 

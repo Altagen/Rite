@@ -21,6 +21,7 @@
  * Run: node e2e/ci-image-check.mjs
  */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -48,29 +49,40 @@ function imageVersion() {
 }
 
 const WORKFLOWS = '.github/workflows';
+const ACTIONS = '.github/actions';
 const workflows = readdirSync(resolve(ROOT, WORKFLOWS)).filter((f) => f.endsWith('.yml'));
 
 /** Every `runs-on:` literal, by file. An `${{ … }}` expression resolves through a matrix. */
 function runners() {
   const found = [];
   for (const file of workflows) {
-    for (const [, value] of read(`${WORKFLOWS}/${file}`).matchAll(/^\s*runs-on:\s*(\S+)\s*$/gm)) {
-      if (!value.startsWith('${{')) found.push({ file, value });
+    // Per job, because a job that COMPILES A SHIPPED BINARY answers to a different rule.
+    // Its runner is chosen for its glibc — the build host's is the floor of what ships —
+    // not to mirror the CI image. The marker is the composite action that does the
+    // compiling, so the exemption follows the work rather than a list of job names.
+    for (const job of read(`${WORKFLOWS}/${file}`).split(/\n(?=  [a-z][a-z0-9_-]*:\n)/)) {
+      const ships = /build-server-binary/.test(job);
+      for (const [, value] of job.matchAll(/^\s*runs-on:\s*(\S+)\s*$/gm)) {
+        if (!value.startsWith('${{')) found.push({ file, value, ships });
+      }
     }
   }
   return found;
 }
 
-/** Every `os: ubuntu-…` inside a build matrix — what the client is compiled on. */
-function matrixRunners() {
+/** Every `os:` inside a build matrix, whatever the platform — macOS included. */
+function matrixOses() {
   const found = [];
   for (const file of workflows) {
-    for (const [, value] of read(`${WORKFLOWS}/${file}`).matchAll(/^\s*os:\s*(ubuntu-\S+)\s*$/gm)) {
+    for (const [, value] of read(`${WORKFLOWS}/${file}`).matchAll(/^\s*os:\s*(\S+)\s*$/gm)) {
       found.push({ file, value });
     }
   }
   return found;
 }
+
+/** Every `os: ubuntu-…` inside a build matrix — the client, and the server binary. */
+const matrixRunners = () => matrixOses().filter((r) => r.value.startsWith('ubuntu'));
 
 /** "ubuntu-22.04-arm" → 2204, so two labels compare as numbers whatever the suffix. */
 const rank = (label) => {
@@ -80,8 +92,9 @@ const rank = (label) => {
 };
 
 const image = imageVersion();
-const ubuntuRunners = runners().filter((r) => r.value.startsWith('ubuntu'));
-const clientRunners = matrixRunners();
+const ubuntuRunners = runners().filter((r) => r.value.startsWith('ubuntu') && !r.ships);
+// A matrix `os:` plus any job whose runner was picked for its glibc.
+const shippedRunners = [...matrixRunners(), ...runners().filter((r) => r.ships)];
 
 console.log(`the CI image and the workflows agree (Containerfile: ubuntu:${image}):`);
 
@@ -91,12 +104,19 @@ const tally = (rows) =>
     .map(([file, n]) => (n > 1 ? `${file} ×${n}` : file))
     .join(', ');
 
-check('no workflow rides `ubuntu-latest`', () => {
-  const riding = runners().filter((r) => r.value === 'ubuntu-latest');
+/* `ubuntu-latest` was the one this started with, and widening it is what caught the one
+   that was left: both macOS entries of the release matrix rode `macos-latest` for every
+   release up to 0.2.9. A moving label is the same hazard on any platform — the runner the
+   binary is built on decides what it will refuse to start on, and the label changes it
+   with no commit to review. `runs-on:` alone was not enough either: a matrix hides its
+   runner in `os:`, which is exactly where the macOS one sat. */
+check('no runner label is a moving `-latest`', () => {
+  const riding = [...runners(), ...matrixOses()].filter((r) => r.value.endsWith('-latest'));
   assert.equal(
     riding.length,
     0,
-    `${tally(riding)} — the label moves under you, pin the version`,
+    `${tally(riding)} ride ${[...new Set(riding.map((r) => r.value))].join(', ')} — ` +
+      'the label moves under you, pin the version',
   );
 });
 
@@ -114,14 +134,38 @@ check('every pinned runner is the version the Containerfile builds', () => {
   );
 });
 
-check('the client is built on an ubuntu no newer than the image', () => {
-  assert.ok(clientRunners.length > 0, 'the release client matrix names no ubuntu runner');
-  const newer = clientRunners.filter((r) => rank(r.value) > rank(`ubuntu-${image}`));
+check('a shipped binary is built on an ubuntu no newer than the image', () => {
+  assert.ok(shippedRunners.length > 0, 'no build matrix names an ubuntu runner');
+  const newer = shippedRunners.filter((r) => rank(r.value) > rank(`ubuntu-${image}`));
   assert.equal(
     newer.length,
     0,
     `${[...new Set(newer.map((r) => r.value))].join(', ')} is newer than ubuntu-${image} — ` +
       'a newer build host raises the glibc floor of the shipped binary',
+  );
+});
+
+/* ONE MACHINE NOW BUILDS TWO OF THEM, so the count of jobs no longer tells you the count
+   of assets. Dropping `aarch64-apple-darwin` from the macOS entry's `targets:` is a
+   one-word edit that still produces a green release — with three client tarballs instead
+   of four, discovered by whoever downloads the missing one. The names below are the
+   contract every release since 0.1.0 has published. */
+const CLIENT_TARGETS = [
+  'x86_64-unknown-linux-gnu',
+  'aarch64-unknown-linux-gnu',
+  'x86_64-apple-darwin',
+  'aarch64-apple-darwin',
+];
+
+check('the release builds every client target it ships', () => {
+  const built = [...read(`${WORKFLOWS}/release.yml`).matchAll(/^\s*targets:\s*(\S+)\s*$/gm)]
+    .flatMap(([, value]) => value.split(','));
+  const missing = CLIENT_TARGETS.filter((t) => !built.includes(t));
+  assert.equal(
+    missing.length,
+    0,
+    `${missing.join(', ')} is built by no matrix entry — the release would ship ` +
+      `${missing.length} asset(s) fewer than the one before it, and say nothing`,
   );
 });
 
@@ -134,8 +178,19 @@ check('the client is built on an ubuntu no newer than the image', () => {
    once must be used at one version. It catches the next three as well. */
 function actionVersions() {
   const seen = new Map();
-  for (const file of workflows) {
-    for (const [, action, ref] of read(`${WORKFLOWS}/${file}`).matchAll(
+  // COMPOSITE ACTIONS COUNT. A step moved out of a workflow and into
+  // `.github/actions/<name>/action.yml` keeps its `uses:` lines, and those lines went on
+  // drifting out of sight: `build-server-binary` carries setup-node, pnpm and rust-cache
+  // for two workflows at once, so bumping one of them in `release.yml` and not there
+  // would leave the same action at two majors with nothing saying so.
+  const files = [
+    ...workflows.map((f) => `${WORKFLOWS}/${f}`),
+    ...readdirSync(resolve(ROOT, ACTIONS), { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => `${ACTIONS}/${d.name}/action.yml`),
+  ];
+  for (const file of files) {
+    for (const [, action, ref] of read(file).matchAll(
       /^\s*-?\s*uses:\s*([A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+)@([A-Za-z0-9_.-]+)\s*$/gm,
     )) {
       if (!seen.has(action)) seen.set(action, new Set());
@@ -167,6 +222,271 @@ check('the release workflow publishes through one action version', () => {
   assert.equal(refs.size, 1, `publishing through ${[...refs].join(' and ')}`);
 });
 
-console.log(`\n${passed} checks passed (ubuntu ${image}, client on ${
-  [...new Set(clientRunners.map((r) => r.value))].join(' + ')
+// The acceptance fixture compiles the binary INSIDE the ISO-CI image and then wraps it in
+// a base image of its own — so that base is not decoration, it is the glibc the binary has
+// to find at load. The two were written equal and drifted the moment the image moved to
+// 26.04: `ubuntu:24.04` carries GLIBC 2.39, a 26.04 build needs 2.43, and the failure is a
+// loader error in step 5 of the gate that reads as if the server were broken.
+check('the acceptance fixture runs the binary on the ubuntu that built it', () => {
+  const fixture = read('e2e/turnkey-acceptance.sh');
+  const m = fixture.match(/^FROM ubuntu:(\d+\.\d+)$/m);
+  assert.ok(m, 'e2e/turnkey-acceptance.sh no longer wraps the binary in a pinned ubuntu');
+  assert.equal(
+    m[1],
+    image,
+    `the fixture runs the server on ubuntu:${m[1]} while the image that compiles it is ` +
+      `ubuntu:${image} — an older base cannot load a binary built against a newer glibc`,
+  );
+});
+
+// THE PINNED TOOLCHAIN IMAGE IS THE ONE THESE FILES DESCRIBE.
+//
+// CI no longer installs a toolchain: four jobs run inside the image `Containerfile`
+// builds, pinned in `.github/toolchain-image` by tag AND digest. The digest is what gets
+// pulled. The tag is the hash of the image's inputs — and recomputing it here is what
+// closes the loop: edit `Containerfile`, `rust-toolchain.toml`, `.node-version` or the
+// `packageManager` line, forget to republish, and the jobs would validate that change
+// inside the environment it was meant to replace. Silently, and in the direction that
+// matters least — a Rust bump tested by the old Rust.
+//
+// The hash must match what the workflow computes in shell, byte for byte: the three files
+// concatenated, then the packageManager value and a newline (what `sed -n ...p` prints).
+check('the pinned toolchain image is the one these files describe', () => {
+  const pin = read('.github/toolchain-image')
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => l && !l.startsWith('#'));
+  assert.ok(pin, '.github/toolchain-image pins nothing');
+  // `<hash>-<YYYYMMDD>`: the date is what makes a published tag immutable. Reusing a
+  // tag untagged the previous manifest, GHCR collected it, and every pinned digest
+  // stopped resolving at once — on a Monday it would have been every week.
+  const m = pin.match(/^(\S+):([0-9a-f]{12})-(\d{8})@(sha256:[0-9a-f]{64})$/);
+  assert.ok(
+    m,
+    `${pin} is not <image>:<12-hex>-<YYYYMMDD>@sha256:<digest> — all three parts carry something`,
+  );
+  const pm = read('package.json').match(/"packageManager"\s*:\s*"([^"]*)"/);
+  assert.ok(pm, 'package.json no longer declares packageManager');
+  const h = createHash('sha256');
+  for (const f of ['Containerfile', 'rust-toolchain.toml', '.node-version']) {
+    h.update(readFileSync(resolve(ROOT, f)));
+  }
+  h.update(`${pm[1]}\n`);
+  const want = h.digest('hex').slice(0, 12);
+  assert.equal(
+    m[2],
+    want,
+    `the image is pinned at ${m[2]} but these files hash to ${want} — one of ` +
+      'Containerfile, rust-toolchain.toml, .node-version or packageManager changed ' +
+      'without the image being republished. Run the `Base images` workflow and pin ' +
+      'the line it prints.',
+  );
+});
+
+check('no CI job installs what the image already carries', () => {
+  const ci = read(`${WORKFLOWS}/ci.yml`);
+  const jobs = ci.split(/\n(?=  [a-z][a-z0-9_-]*:\n)/);
+  const offenders = jobs
+    .filter((j) => /\bcontainer:\n\s+image:/.test(j))
+    .filter((j) => /apt-get install|setup-node@|pnpm\/action-setup@|actions\/setup-rust/.test(j))
+    .map((j) => j.trim().split('\n')[0]);
+  assert.deepEqual(
+    offenders,
+    [],
+    'a job runs in the toolchain image and still installs a toolchain beside it',
+  );
+});
+
+// THE SERVER IMAGE'S THREE STAGES SHARE ONE DEBIAN — across two files now.
+//
+// `rust:<v>-<suite>` compiles the binary and `Containerfile.runtime` runs it, and the
+// binary links against the builder's glibc: trixie is 2.41 and bookworm 2.36, so a
+// builder moved without the runtime fails at LOAD, not at build — the error arrives in
+// production wearing the mask of a broken server. The node stage is in the set because
+// its bundle is what rust-embed compiles in.
+//
+// THE BINARY IS BUILT ON A GLIBC THE RUNTIME BASE CAN SATISFY.
+//
+// This replaces "every stage names the same Debian", which answered the question by
+// construction: the binary was compiled inside the image, on the distribution it would
+// run on, so there was nothing to compare. It is compiled on a GitHub runner now and run
+// on the Debian base below, and a binary cannot find a glibc OLDER than the one it was
+// linked against. The build host's glibc is therefore the floor of what ships.
+//
+// A VIOLATION DOES NOT FAIL THE BUILD, IT FAILS THE START. The image assembles perfectly,
+// and `docker run` then prints a loader error about a version not found — naming a
+// library, never a workflow file. That is why this lives here, in a check that runs on
+// every commit, rather than in a comment next to the runner label.
+//
+// THE NUMBERS ARE THE DISTRIBUTIONS', not a binary's observed symbols: `ubuntu-22.04`
+// ships 2.35 (Launchpad) and Debian trixie ships 2.41 (packages.debian.org). An unknown
+// name is a failure rather than a pass, because the whole point is that nobody should be
+// able to move either end by hand without this saying something.
+const GLIBC = {
+  'ubuntu-20.04': [2, 31],
+  'ubuntu-22.04': [2, 35],
+  'ubuntu-24.04': [2, 39],
+  'ubuntu-26.04': [2, 43],
+  bullseye: [2, 31],
+  bookworm: [2, 36],
+  trixie: [2, 41],
+};
+
+const glibc = (name, what) => {
+  // `ubuntu-22.04-arm` is the same distribution on another architecture.
+  const key = name.replace(/-arm$/, '');
+  const v = GLIBC[key];
+  assert.ok(v, `${what} is ${name}, whose glibc this check does not know — add it to GLIBC`);
+  return v;
+};
+
+const show = ([a, b]) => `${a}.${b}`;
+const le = ([a, b], [c, d]) => a < c || (a === c && b <= d);
+
+// Every job that compiles rite-server, wherever it is declared. Both workflows build it
+// the same way, through the same composite action — so both have to be read, or a runner
+// bumped in one of them would sail past.
+const serverBuilders = () => {
+  const found = [];
+  const release = read(`${WORKFLOWS}/release.yml`);
+  const job = release.split(/\n(?=  [a-z][a-z0-9_-]*:\n)/).find((j) => j.startsWith('  build-server:'));
+  assert.ok(job, 'release.yml no longer has a build-server job');
+  for (const m of job.matchAll(/^\s+os:\s*(\S+)$/gm)) found.push([m[1], 'release.yml build-server']);
+
+  const ci = read(`${WORKFLOWS}/ci.yml`);
+  const cj = ci.split(/\n(?=  [a-z][a-z0-9_-]*:\n)/).find((j) => j.startsWith('  server-binary:'));
+  assert.ok(cj, 'ci.yml no longer has a server-binary job');
+  // In a container, the runner label says nothing about the glibc the compiler links
+  // against — the image's does. The job must stay on the bare runner it names.
+  assert.ok(
+    !/\bcontainer:\n/.test(cj),
+    'ci.yml server-binary runs in a container, so its runs-on no longer decides the glibc',
+  );
+  const r = cj.match(/^\s+runs-on:\s*(\S+)$/m);
+  assert.ok(r, 'ci.yml server-binary names no runner');
+  found.push([r[1], 'ci.yml server-binary']);
+
+  assert.ok(found.length >= 3, `only ${found.length} server build hosts found — expected two in the release and one in CI`);
+  return found;
+};
+
+check('the server binary is built on a glibc the runtime base can satisfy', () => {
+  const base = read('Containerfile.runtime').match(/^FROM debian:([a-z]+)-slim@sha256:[0-9a-f]{64}$/m);
+  assert.ok(base, 'Containerfile.runtime no longer names a Debian suite the usual way');
+  const ceiling = glibc(base[1], 'the runtime base');
+
+  for (const [host, where] of serverBuilders()) {
+    const floor = glibc(host, `${where}'s runner`);
+    assert.ok(
+      le(floor, ceiling),
+      `${where} builds on ${host} (glibc ${show(floor)}) but the image runs on debian ` +
+        `${base[1]} (glibc ${show(ceiling)}) — the binary would fail to START, from the ` +
+        'loader, with an error naming no workflow',
+    );
+  }
+});
+
+// AND THE RUNTIME BASE IT IS PINNED TO IS THE ONE THAT FILE DESCRIBES. Same closure as the
+// toolchain image: the `FROM` line in Containerfile.server is the only copy of the digest,
+// and its tag is the hash of `Containerfile.runtime`. Edit that file without republishing
+// and the server image would be built on a base that no longer matches its own recipe —
+// invisible, since it builds perfectly either way.
+check('the pinned runtime base is the one Containerfile.runtime describes', () => {
+  const m = read('Containerfile.server').match(
+    /^FROM (\S+rite-runtime):([0-9a-f]{12})-(\d{8})@(sha256:[0-9a-f]{64}) AS runtime$/m,
+  );
+  assert.ok(
+    m,
+    'the runtime stage no longer reads `FROM <image>:<12-hex>-<YYYYMMDD>@sha256:<digest> AS runtime`',
+  );
+  const want = createHash('sha256')
+    .update(readFileSync(resolve(ROOT, 'Containerfile.runtime')))
+    .digest('hex')
+    .slice(0, 12);
+  assert.equal(
+    m[2],
+    want,
+    `the runtime base is pinned at ${m[2]} but Containerfile.runtime hashes to ${want} — ` +
+      'republish it with the `Base images` workflow and pin the line it prints',
+  );
+});
+
+// The other half of "a local run and CI agree": not only the same distribution, but the
+// same WORK. This one was missing and it cost a false green — Dependabot #436 moved the
+// Containerfile to 25.10 and every CI tick came back successful, because the check that
+// holds the Containerfile and the runners to the same version is in `run-checks.sh` and
+// `run-checks.sh` was in no workflow. A gate nobody runs is a comment.
+check('the standalone checks run in CI, not only in the local gate', () => {
+  const callers = workflows.filter((f) => /\be2e\/run-checks\.sh\b/.test(read(`${WORKFLOWS}/${f}`)));
+  assert.ok(
+    callers.length > 0,
+    'no workflow runs e2e/run-checks.sh — the 69 checks would be local-only again',
+  );
+  for (const file of callers) {
+    const text = read(`${WORKFLOWS}/${file}`);
+    // The two ways a check runs and still cannot fail anything, both of which
+    // `scripts/audit.sh` was once called through (`e2e/audit-script-check.mjs`).
+    assert.doesNotMatch(
+      text,
+      /run-checks\.sh.*\|\|\s*true/,
+      `${file} runs the checks and discards the result`,
+    );
+    // The job block that holds it: from its own key to the next one at the same indent.
+    const jobs = text.split(/\n(?=  [a-z][a-z0-9_-]*:\n)/);
+    const owner = jobs.find((j) => /\be2e\/run-checks\.sh\b/.test(j));
+    assert.doesNotMatch(
+      owner,
+      /continue-on-error:\s*true/,
+      `${file} lets the job that runs the checks fail without failing the run`,
+    );
+  }
+});
+
+/* A RELEASE THAT NEVER GOT A MACHINE HAS TO BE PICKED UP AGAIN. GitHub can end a job
+   without ever starting it — `cancelled`, no runner, no steps — and that is what happened
+   to the macOS client on 2026-11-19. `finalize` and `publish` sit behind it, so nothing
+   wrong was published; the release simply stopped, as a draft, until a person noticed.
+
+   Three things have to hold at once, and each fails differently:
+     - something must listen, or we are back to noticing by hand;
+     - it must read the jobs, because rerunning on any failure means a release that does
+       not compile burns three attempts and still tells nobody;
+     - it must have a ceiling, because a rerun that strands again raises the same event.
+   None of the three is visible from the one that is missing, so all three are asserted. */
+check('a release no runner took is rerun, once, and only for that', () => {
+  const listeners = workflows.filter((f) => {
+    const text = read(`${WORKFLOWS}/${f}`);
+    return /^on:\n(?:\s.*\n)*?\s+workflow_run:/m.test(text) && /workflows:.*\bRelease\b/.test(text);
+  });
+  assert.equal(
+    listeners.length,
+    1,
+    listeners.length === 0
+      ? 'no workflow listens for a failed Release — a stranded release waits for a human'
+      : `${listeners.join(', ')} all listen for Release, and would rerun it together`,
+  );
+
+  // WITHOUT ITS COMMENTS. The first draft of this check passed against a file whose
+  // guard had been deleted, because the paragraph explaining the guard still quoted it.
+  // A check that a comment can satisfy is a check of the documentation.
+  const text = read(`${WORKFLOWS}/${listeners[0]}`)
+    .split('\n')
+    .filter((line) => !/^\s*#/.test(line))
+    .join('\n');
+  assert.match(
+    text,
+    /runner_name\s*==\s*""/,
+    `${listeners[0]} does not tell a job no runner took from a job that failed to build — ` +
+      'a broken release would be rerun until the attempts run out',
+  );
+  assert.match(
+    text,
+    /run_attempt\s*<\s*[1-3]\b/,
+    `${listeners[0]} has no attempt ceiling — GitHub chains three levels of workflow_run, ` +
+      'and a rerun that strands again raises this very event',
+  );
+});
+
+console.log(`\n${passed} checks passed (ubuntu ${image}, shipped binaries on ${
+  [...new Set(shippedRunners.map((r) => r.value))].join(' + ')
 }, ${actions.size} actions)`);
