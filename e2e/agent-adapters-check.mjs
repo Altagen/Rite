@@ -275,6 +275,41 @@ check('and a bare path with no tab at all carries no time', () => {
   assert.equal(c.project, '2026-srv');
 });
 
+check("the vendor's own title comes back when the transcript carries one", () => {
+  const ask = '{"type":"user","message":{"role":"user","content":"first words"}}';
+  const title = String.raw`"aiTitle":"Fix the \"split\" chars"`;
+  const [c] = parse('claude', [
+    `1793700000\t/home/u/.claude/projects/-srv/${UUID_A}.jsonl\t${ask}\t${title}`,
+  ]);
+  assert.equal(c.title, 'Fix the "split" chars');
+  // The rest of the line is the three fields it always was.
+  assert.equal(c.ask, 'first words');
+  assert.equal(c.writtenAt, 1793700000);
+  assert.equal(c.project, '-srv');
+});
+
+check('and a title without a first message, or a path with a tab, still reads', () => {
+  const [c] = parse('claude', [
+    `1793700000\t/home/u/.claude/pro\tjects/-srv/${UUID_A}.jsonl\t\t"aiTitle":"Named"`,
+  ]);
+  assert.equal(c.title, 'Named');
+  assert.equal(c.ask, undefined);
+  assert.equal(c.path, `/home/u/.claude/pro\tjects/-srv/${UUID_A}.jsonl`);
+});
+
+check('no title is none, and none is invented', () => {
+  const [c] = parse('claude', [`1793700000\t/home/u/.claude/projects/-srv/${UUID_A}.jsonl\t`]);
+  assert.equal('title' in c, false);
+});
+
+check('the listing reads the title from the end, last one wins, and only for Claude', () => {
+  const cmd = A('claude').list;
+  assert.match(cmd, /tail -c 65536 "\$f"/);
+  assert.match(cmd, /grep -oE '"aiTitle":"/);
+  assert.match(cmd, /\| tail -n 1/);
+  assert.doesNotMatch(A('codex').list, /aiTitle/);
+});
+
 check('the slug is shown as it is, never turned back into a path', () => {
   // `-srv-acme-linux-s7` is `/srv/acme/linux-s7` or `/srv/acme/linux/s7` and the slug
   // cannot say which. Un-mangling it would put a wrong path on screen.

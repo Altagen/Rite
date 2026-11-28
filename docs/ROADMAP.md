@@ -435,7 +435,7 @@ adapters where seven existed. A preview cannot disagree with the screen it IS.
 
 - [ ] **Seed** a new agent with its context automatically, rather than pasting it — the
       directory is passed; the rest is the management layer below.
-- [ ] **The vendor's own name for a conversation** — Claude Code writes an `aiTitle` and
+- [x] **The vendor's own name for a conversation** (0.2.10) — Claude Code writes an `aiTitle` and
       6 of 8 transcripts here carry one. It is better than falling back to the first
       message, and it is in the LAST 64 KB, so it is a second bounded read per file rather
       than the same pass as the question.
