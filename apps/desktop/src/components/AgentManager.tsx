@@ -569,6 +569,7 @@ export function AgentManager({
       return [
         r.mark?.name,
         ...(r.mark?.labels ?? []),
+        r.conv.title,
         r.conv.ask,
         r.conv.project,
         r.conv.label,
@@ -1237,7 +1238,7 @@ function Detail({
           {/* Clamped, because with no name of its own this falls back to the first
               message — which is the thing that can be a page long. */}
           <div className="line-clamp-2 text-sm font-medium" data-testid="agent-detail-title">
-            {mark?.name ?? conv.ask ?? conv.project ?? conv.id}
+            {mark?.name ?? conv.title ?? conv.ask ?? conv.project ?? conv.id}
           </div>
           <div className="truncate text-xs text-muted-foreground">
             {on} · {adapter.name}
@@ -1575,14 +1576,19 @@ function Card({
   // A NAME THE PERSON GAVE IT WINS OVER EVERYTHING, which is the whole point of giving
   // one: what the tool reported is still underneath, so a rename adds a handle rather
   // than hiding what it is.
-  const headline = mark?.name ?? conv.ask ?? conv.project ?? stamp ?? conv.label ?? null;
+  const headline =
+    mark?.name ?? conv.title ?? conv.ask ?? conv.project ?? stamp ?? conv.label ?? null;
   // Whatever is left to place under it, and ONLY what the headline has not already
   // said. Without the second test a Codex card printed its date twice, once as the
   // headline it fell back to and once underneath — which reads as a card with nothing
   // on it.
   const under = [
     on,
-    mark ? (conv.ask ?? conv.project) : conv.ask ? conv.project : null,
+    mark
+      ? (conv.title ?? conv.ask ?? conv.project)
+      : (conv.title ?? conv.ask)
+        ? conv.project
+        : null,
     headline === stamp ? null : stamp,
   ]
     .filter(Boolean)
@@ -1601,7 +1607,12 @@ function Card({
     >
       <div
         className="truncate text-sm font-medium"
-        title={[conv.ask, conv.project, conv.label && t('agent.started', { when: conv.label })]
+        title={[
+          conv.title,
+          conv.ask,
+          conv.project,
+          conv.label && t('agent.started', { when: conv.label }),
+        ]
           .filter(Boolean)
           .join('\n')}
       >
@@ -1733,7 +1744,7 @@ function RenameDialog({
   const [name, setName] = useState(row.mark?.name ?? '');
   const [color, setColor] = useState(row.mark?.color);
   const [labels, setLabels] = useState(row.mark?.labels ?? []);
-  const what = row.conv.ask ?? row.conv.project ?? row.conv.id;
+  const what = row.conv.title ?? row.conv.ask ?? row.conv.project ?? row.conv.id;
   return (
     <div
       className="absolute inset-0 z-20 flex items-center justify-center bg-background/70 p-4"
@@ -2175,7 +2186,7 @@ function RailRow({
     >
       <span
         className="min-w-0 flex-1 truncate"
-        title={mark?.name ?? conv.ask ?? conv.project ?? conv.id}
+        title={mark?.name ?? conv.title ?? conv.ask ?? conv.project ?? conv.id}
       >
         {mark?.color && (
           <span
@@ -2183,7 +2194,7 @@ function RailRow({
             style={{ background: mark.color }}
           />
         )}
-        {mark?.name ?? conv.ask ?? conv.project ?? (
+        {mark?.name ?? conv.title ?? conv.ask ?? conv.project ?? (
           <span className="text-muted-foreground">{t('agent.noProject')}</span>
         )}
       </span>
@@ -2194,9 +2205,9 @@ function RailRow({
           ))}
         </span>
       )}
-      {(on || (conv.ask && conv.project)) && (
+      {(on || ((conv.title ?? conv.ask) && conv.project)) && (
         <span className="hidden shrink-0 truncate text-xs text-muted-foreground sm:block sm:max-w-[14rem]">
-          {[on, conv.ask ? conv.project : null].filter(Boolean).join(' · ')}
+          {[on, (conv.title ?? conv.ask) ? conv.project : null].filter(Boolean).join(' · ')}
         </span>
       )}
       {stamp && (
