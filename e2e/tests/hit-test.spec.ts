@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { openSettings } from './support/headerBar';
 import { expectClickable, coveredControls } from './support/hitTest';
-import { ensureCollection } from './support/localVault';
+import { createMachine, ensureCollection } from './support/localVault';
 
 /**
  * CAN THE CONTROLS ON SCREEN BE CLICKED — in each state that puts a new layer on screen.
@@ -61,6 +61,46 @@ test('the app bar stays clickable with the agent manager open', async ({ page })
 
   // The manager's own toolbar: probe, new, tools, search.
   await expectClickable(page, '[data-testid="agent-manager"] header');
+});
+
+/**
+ * A collection or a machine is a view among the tabs, not a sheet over them.
+ *
+ * Both were `inset-0 z-20` overlays over the whole main area, the tab strip included:
+ * opening a machine hid every tab, terminals and the collection it came from, and the
+ * only way back was to close it. The agent manager already went through the pane area,
+ * under the strip; these two do now as well.
+ */
+test('the tab strip stays clickable with a collection open', async ({ page, request }) => {
+  await ensureCollection(request, 'e2e-hit-test');
+  await page.reload();
+  await expect(page.getByTestId('vault-pastille')).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('lib-collection-e2e-hit-test').click();
+  await expect(page.getByTestId('cview-labels')).toBeVisible();
+  await expectClickable(page, '[aria-label="Open tabs"]');
+});
+
+test('the tab strip stays clickable with a machine open', async ({ page, request }) => {
+  // The dashboard's cards ask the machine at once, and an unknown host key would put
+  // its own prompt over everything — a different question from this one.
+  await request.put('/api/settings/host_key_verification_mode', { data: { value: 'accept' } });
+  const collectionId = await ensureCollection(request, 'e2e-hit-test');
+  const name = `e2e-hit-machine-${Date.now()}`;
+  await createMachine(request, collectionId, { name });
+  await page.reload();
+  await expect(page.getByTestId('vault-pastille')).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('lib-collection-e2e-hit-test').click();
+  await page.locator('.m-tnode.leaf', { hasText: name }).click();
+  await expect(page.getByText('Port forwarding')).toBeVisible({ timeout: 20_000 });
+  await expectClickable(page, '[aria-label="Open tabs"]');
+
+  // And it leads somewhere: the collection's own tab brings the collection back.
+  await page
+    .locator('[aria-label="Open tabs"]')
+    .getByRole('button', { name: 'e2e-hit-test' })
+    .first()
+    .click();
+  await expect(page.getByTestId('cview-labels')).toBeVisible();
 });
 
 test('the settings dialog receives clicks on its rail and its body', async ({ page }) => {
