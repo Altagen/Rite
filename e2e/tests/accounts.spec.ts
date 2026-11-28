@@ -361,10 +361,10 @@ test('web member workspace: personal connections, zero-knowledge, server-execute
   await page.getByPlaceholder('example.com or 192.168.1.1').fill('web-secret-host');
   await page.getByPlaceholder('user').fill('deployer');
   await page.getByPlaceholder('Password', { exact: true }).fill('web-secret-pw');
-  // Ticked deliberately: this test's point is that a password Rite DOES keep never leaves
-  // the browser in the clear, which it asserts against the stored blob below. Since ADR
-  // 0024 §4 covers passwords, the box is unticked by default and an unstored password
-  // would make that assertion pass on a record that holds no password at all.
+  // Ticked deliberately, though it is the default: this test's point is that a password
+  // Rite DOES keep never leaves the browser in the clear, which it asserts against the
+  // stored blob below, and an unstored password would make that assertion pass on a
+  // record that holds no password at all.
   await page.getByTestId('auth-remember-password').check();
   await page.getByRole('button', { name: 'Save Connection' }).click();
 
@@ -656,9 +656,9 @@ async function addMachine(
     await page.locator('input[type="number"]').first().fill(String(opts.port));
   await page.getByPlaceholder('user').fill(opts.user);
   await page.getByPlaceholder('Password', { exact: true }).fill(opts.password);
-  // Every caller of this helper wants a machine that connects, so it keeps its password.
-  // Unticked is the default since ADR 0024 §4 covers passwords, and a machine that keeps
-  // none asks at connect time — which is its own test, not an accident in these.
+  // Every caller of this helper wants a machine that connects, so it keeps its password —
+  // the default, said here so a change of default cannot quietly break every caller. A
+  // machine that keeps none asks at connect time, which is its own test.
   await page.getByTestId('auth-remember-password').check();
   if (opts.jump) {
     // The picker lists every other readable machine, grouped by collection, and
@@ -1613,9 +1613,11 @@ test('a password that was not kept is asked for at connect time', async ({ page 
   await page.locator('input[type="number"]').first().fill(String(SSH.port));
   await page.getByPlaceholder('user').fill(SSH.username);
   await page.getByPlaceholder('Password', { exact: true }).fill(SSH.password);
-  // Left unticked on purpose — that is what this test is about. It is also the default,
-  // so this asserts the default rather than assuming it.
-  await expect(page.getByTestId('auth-remember-password')).not.toBeChecked();
+  // A new machine keeps its password unless told not to: the default is asserted, then
+  // unticked, because a machine that keeps none is what this test is about.
+  const remember = page.getByTestId('auth-remember-password');
+  await expect(remember).toBeChecked();
+  await remember.uncheck();
   await page.getByRole('button', { name: /save connection/i }).click();
   await expect(page.getByText(name)).toBeVisible({ timeout: 15_000 });
 
@@ -1649,6 +1651,72 @@ test('a password that was not kept is asked for at connect time', async ({ page 
   await page.getByRole('button', { name: 'Instance', exact: true }).click();
   await page.getByTestId('instance-host-key-mode').selectOption('strict');
   await expect(page.getByTestId('instance-host-key-mode')).toHaveValue('strict');
+});
+
+/**
+ * A new machine's password box starts ticked, and an instance that keeps no secret wins.
+ *
+ * The default moved to ticked: a password forgotten in an unticked box meant saving the
+ * machine again. But this form is where `allow_secret_storage` is enforced (the record is
+ * sealed before it leaves), and with the policy off the box is not rendered at all — so a
+ * ticked default would have stored a password on an instance that forbids it, through a
+ * choice nobody was shown. Connecting has to ask: the record holds nothing to fall back on.
+ */
+test('a new machine on an instance that keeps no secret stores no password', async ({ page }) => {
+  await page.goto('/');
+  if (
+    await page
+      .getByText('Create the server administrator')
+      .isVisible()
+      .catch(() => false)
+  ) {
+    await page.locator('#password').fill(ADMIN.password);
+    await page.getByRole('button', { name: /create administrator/i }).click();
+  } else {
+    await expect(page.getByText('Sign in to the server')).toBeVisible({ timeout: 15_000 });
+    await page.locator('#username').fill(ADMIN.username);
+    await page.locator('#password').fill(ADMIN.password);
+    await page.getByRole('button', { name: /^sign in$/i }).click();
+  }
+  await expectWorkspace(page);
+
+  const storage = page.getByTestId('instance-secret-storage');
+  const setStorage = async (on: boolean) => {
+    await openAdmin(page);
+    await page.getByRole('button', { name: 'Instance', exact: true }).click();
+    await expect(storage).toBeVisible({ timeout: 15_000 });
+    if ((await storage.getAttribute('aria-checked')) !== String(on)) await storage.click();
+    await expect(storage).toHaveAttribute('aria-checked', String(on));
+    await closeAdmin(page);
+    await expectWorkspace(page);
+  };
+  await setStorage(false);
+  try {
+    const name = `e2e-pw-forbidden-${Date.now()}`;
+    await page.getByRole('button', { name: 'Add to collection' }).first().click();
+    await page.getByRole('button', { name: 'New machine here' }).click();
+    await page.getByPlaceholder('My Server').fill(name);
+    await page.getByPlaceholder('example.com or 192.168.1.1').fill(SSH.hostname);
+    await page.locator('input[type="number"]').first().fill(String(SSH.port));
+    await page.getByPlaceholder('user').fill(SSH.username);
+    await page.getByPlaceholder('Password', { exact: true }).fill(SSH.password);
+    await expect(page.getByTestId('auth-remember-password')).toHaveCount(0);
+    await expect(page.getByTestId('auth-remember-password-forbidden')).toBeVisible();
+    await page.getByRole('button', { name: /save connection/i }).click();
+    await expect(page.getByText(name)).toBeVisible({ timeout: 15_000 });
+
+    const row = page.locator('.m-tnode.leaf', { hasText: name });
+    await row.getByRole('button', { name: 'Connect' }).click();
+    const prompt = page.getByTestId('password-prompt');
+    await expect(prompt, 'nothing was stored, so connecting asks').toBeVisible({
+      timeout: 20_000,
+    });
+    await page.keyboard.press('Escape');
+    await expect(prompt).toHaveCount(0);
+  } finally {
+    // The accounts project shares one server between its specs.
+    await setStorage(true);
+  }
 });
 
 /**

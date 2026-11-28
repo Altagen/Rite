@@ -248,9 +248,9 @@ export function AuthSection({
               {revealError}
             </p>
           )}
-          {/* The passphrase row's twin, and unticked for the same reason. Where the
-              instance forbids a stored secret the choice is gone and the password is
-              asked for at every connection instead. */}
+          {/* The passphrase row's twin, ticked for a new machine where that one is not
+              (ConnectionForm says why). Where the instance forbids a stored secret the
+              choice is gone and the password is asked for at every connection instead. */}
           {mayRemember ? (
             <label className="mt-2 flex cursor-pointer items-start gap-2 text-sm leading-5">
               <input
