@@ -495,6 +495,8 @@ export function TerminalManager({
           return (
             <div
               key={tab.id}
+              data-testid="tab"
+              data-active={activeTabId === tab.id ? 'true' : undefined}
               onDragOver={(e) => handleDragOver(e, tab.id)}
               onDragLeave={handleDragLeave}
               onDrop={(e) => handleDrop(e, tab.id)}

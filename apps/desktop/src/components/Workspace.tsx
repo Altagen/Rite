@@ -276,6 +276,64 @@ export function Workspace({
   const [mainView, setMainView] = useState<'terminal' | 'collection' | 'machine' | 'agents'>(
     'terminal',
   );
+
+  /**
+   * Ctrl+Tab: back to the tab used before this one, the way a browser or an editor does.
+   *
+   * Tabs are remembered most recent first. While the modifier is held each press walks one
+   * further down that order, which stays frozen for the walk — or the second press would
+   * come straight back to where the first one left. Letting go of the modifier ends the
+   * walk and puts the tab it stopped on first. Run from the palette, with no key held,
+   * a press is a whole walk on its own.
+   */
+  const recentTabsRef = useRef<string[]>([]);
+  const tabWalkRef = useRef<{ order: string[]; at: number } | null>(null);
+  useEffect(() => {
+    if (!activeTabId || tabWalkRef.current) return;
+    recentTabsRef.current = [
+      activeTabId,
+      ...recentTabsRef.current.filter((id) => id !== activeTabId),
+    ];
+  }, [activeTabId]);
+  const endTabWalk = () => {
+    const walk = tabWalkRef.current;
+    if (!walk) return;
+    tabWalkRef.current = null;
+    const landed = walk.order[walk.at];
+    recentTabsRef.current = [landed, ...recentTabsRef.current.filter((id) => id !== landed)];
+  };
+  const stepRecentTab = (dir: 1 | -1, event?: KeyboardEvent) => {
+    if (!tabWalkRef.current) {
+      const live = tabGroups.map((t) => t.id);
+      const order = recentTabsRef.current.filter((id) => live.includes(id));
+      // A tab never shown yet comes after every one that was, in the strip's order.
+      for (const id of live) if (!order.includes(id)) order.push(id);
+      const at = Math.max(0, order.indexOf(activeTabId ?? ''));
+      tabWalkRef.current = { order, at };
+    }
+    const walk = tabWalkRef.current;
+    if (walk.order.length > 1) {
+      walk.at = (walk.at + dir + walk.order.length) % walk.order.length;
+      setActiveTabId(walk.order[walk.at]);
+      setMainView('terminal');
+    }
+    if (!event) endTabWalk();
+  };
+  useShortcut('tab.recent', (e) => stepRecentTab(1, e), !isLocked && tabGroups.length > 1);
+  useShortcut('tab.recentBack', (e) => stepRecentTab(-1, e), !isLocked && tabGroups.length > 1);
+  useEffect(() => {
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Control' || e.key === 'Meta') endTabWalk();
+    };
+    // A window that loses the focus mid-walk never hears the key come up.
+    const onBlur = () => endTabWalk();
+    window.addEventListener('keyup', onKeyUp, { capture: true });
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keyup', onKeyUp, { capture: true });
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
   // Which machine the agent manager is looking at. Lifted out of the view so leaving it
   // and coming back does not throw away a choice — and an answer that cost a round trip
   // is kept by the view itself, keyed by the same id.
