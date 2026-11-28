@@ -14,8 +14,8 @@ path = "src/main.rs"
 [dependencies]
 rite-server = { path = "../../../packages/rite-server" }
 
-tao = "0.37"
-wry = "0.57"
+tao = "0.38"
+wry = "0.58"
 tokio = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }
@@ -27,4 +27,4 @@ dirs = "7.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 base64 = "0.23"
 fslock = "0.2"
-rfd = { version = "0.17", default-features = false, features = ["gtk3"] }
+rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
