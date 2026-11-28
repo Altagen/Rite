@@ -3110,7 +3110,13 @@ export function Workspace({
 
       {/* Settings Modal — local mode only. In a server session AccountsShell renders it (once,
           above the overlay pages) since it drives the same global store. */}
-      {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} />}
+      {paletteOpen && (
+        <CommandPalette
+          onClose={() => setPaletteOpen(false)}
+          machines={conns.connections ?? []}
+          onConnect={(m) => void handleConnect(m)}
+        />
+      )}
       {cheatsheetOpen && <ShortcutsCheatsheet onClose={() => setCheatsheetOpen(false)} />}
 
       {showSettings && !identity && (

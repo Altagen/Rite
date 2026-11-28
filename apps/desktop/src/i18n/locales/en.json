@@ -1764,8 +1764,8 @@
     "current": "current"
   },
   "palette": {
-    "placeholder": "Run a command",
-    "empty": "No command matches."
+    "placeholder": "Command or machine",
+    "empty": "Nothing matches."
   },
   "cheatsheet": {
     "title": "Keyboard shortcuts",

@@ -153,7 +153,8 @@ code.
 - [ ] Command palette: searching more than commands. The palette itself ships (Mod+K,
       every command that has a handler, availability answering itself), and these are the
       two sources it does not reach yet
-  - [ ] Connection search
+  - [x] Connection search — 0.2.10: a saved machine is found by name, address,
+        collection or label once something is typed, after the commands; Enter connects
   - [ ] Command history search
 - [ ] **Terminal customization**
   - [ ] Font family selection — a value in the profile, not a picker (see Layouts)

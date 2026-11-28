@@ -1764,8 +1764,8 @@
     "current": "actuel"
   },
   "palette": {
-    "placeholder": "Exécuter une commande",
-    "empty": "Aucune commande ne correspond."
+    "placeholder": "Commande ou machine",
+    "empty": "Aucun résultat."
   },
   "cheatsheet": {
     "title": "Raccourcis clavier",

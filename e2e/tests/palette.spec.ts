@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { openSettings } from './support/headerBar';
+import { createMachine, ensureCollection } from './support/localVault';
 
 /**
  * The command palette: everything runnable, found by typing.
@@ -130,4 +131,29 @@ test('a command with no chord is still listed, and still assignable one', async 
   await page.getByTestId('settings-nav-keyboard').click();
   await expect(page.getByTestId('shortcut-row-settings.open')).toBeVisible();
   await expect(page.getByTestId('shortcut-binding-settings.open')).toHaveText('Unassigned');
+});
+
+test('a saved machine is found by name, and Enter connects to it', async ({ page, request }) => {
+  // The harness's key is not what this is about: trusted on first sight, like hit-test.
+  await request.put('/api/settings/host_key_verification_mode', { data: { value: 'accept' } });
+  const name = `palette-${Date.now()}`;
+  await createMachine(request, await ensureCollection(request, 'Palette'), { name });
+
+  await page.goto('/');
+  await expect(page.getByTestId('vault-pastille')).toBeVisible({ timeout: 15_000 });
+
+  // Without a query the palette is the command menu it was: no machine in it.
+  await openPalette(page);
+  await expect(page.locator(`[data-machine="${name}"]`)).toHaveCount(0);
+
+  await page.getByTestId('palette-input').fill(name);
+  await expect(rows(page)).toHaveCount(1, { timeout: 15_000 });
+  await expect(rows(page).first()).toHaveAttribute('data-machine', name);
+  // The address is searched too, and shown.
+  await expect(rows(page).first()).toContainText('riteuser@127.0.0.1');
+
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('command-palette')).toHaveCount(0);
+  await expect(page.locator('.xterm-screen').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('[aria-label="Open tabs"]')).toContainText(name);
 });
