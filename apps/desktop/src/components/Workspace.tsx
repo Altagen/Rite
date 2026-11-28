@@ -2657,104 +2657,87 @@ export function Workspace({
           </button>
         )}
 
-        {/* Main content: a Terminal / Collection tab strip (only when a collection
-            is open), then the terminal manager (kept mounted so sessions survive)
-            with the collection view overlaid when its tab is active. */}
+        {/* Main content: the terminal manager, kept mounted so sessions survive. A
+            collection, a machine or the agent manager shows as a view inside it. */}
         <div className="relative flex min-w-0 flex-1 flex-col">
           <div className="relative flex min-h-0 flex-1 flex-col">
-            {/* Collection view overlay (kept above the terminal when its tab is active).
-                `z-20` AND NOT `z-10`, which is a defect this found rather than a
-                preference: the terminal's own tab strip is `relative z-10` with `pb-3
-                overflow-y-visible`, so at equal z it painted over the top band of this
-                overlay — and the whole action row underneath (Board, Members, Check now)
-                could not be clicked while a collection was open. `elementFromPoint` at
-                each button's centre answered the tab strip, at every window width.
-                Nothing covers the Terminal/Collection switch: that one lives outside this
-                container. */}
-            {openCollectionId && mainView === 'collection' && (
-              <div className="absolute inset-0 z-20 overflow-hidden bg-background">
-                <CollectionView
-                  key={openCollectionId}
-                  name={openCollectionName}
-                  color={openCollectionColor}
-                  role={isServerContext ? openCollectionRole : null}
-                  hc={openCol?.hc}
-                  machines={openCollectionMachines}
-                  folders={openCol?.folders}
-                  declared={declaredWords}
-                  // Only for a collection this reader may write: a viewer sees the words on
-                  // the machines and has nothing to declare.
-                  onOpenLabels={
-                    conns.renameCollection && openCollectionWritable
-                      ? () => setLabelsCollection(openCollectionId)
-                      : undefined
-                  }
-                  canWrite={openCollectionWritable}
-                  onConnect={handleConnect}
-                  onEdit={handleEditConnection}
-                  onMove={openCollectionWritable ? setMoveMachineTarget : undefined}
-                  onNewMachine={(folderPath) => {
-                    setFormDefaultCollectionId(openCollectionId);
-                    setFormDefaultFolder(folderPath ?? null);
-                    setEditingConnection(null);
-                    setConnectionFormPrefill(null);
-                    setShowForm(true);
-                  }}
-                  onNewFolder={(parentPath) =>
-                    openCollectionId &&
-                    setFolderDialog({ collectionId: openCollectionId, parentPath })
-                  }
-                  onImport={() => {
-                    setImportCollectionId(openCollectionId);
-                    setShowImportSSH(true);
-                  }}
-                  isPersonal={openCol?.isPersonal}
-                  // A vault has one member by definition, so there is nothing to
-                  // manage and no role worth showing (ADR 0018).
-                  onOpenMembers={
-                    isServerContext && !openCol?.isPersonal
-                      ? () => setMembersCollectionId(openCollectionId)
-                      : undefined
-                  }
-                  onOpenBoard={
-                    hasCollections && conns.readBoard
-                      ? () => setBoardCollectionId(openCollectionId)
-                      : undefined
-                  }
-                />
-              </div>
-            )}
-
-            {/* Machine dashboard overlay (its own view when a machine tab is active) */}
-            {openMachine && mainView === 'machine' && (
-              <div className="absolute inset-0 z-20 overflow-hidden bg-background">
-                <MachineDashboard
-                  key={openMachine.id}
-                  connection={openMachine}
-                  connections={conns.connections}
-                  onConnect={handleConnect}
-                  onEdit={handleEditConnection}
-                  onForward={setForwardTarget}
-                  startForward={conns.startForward}
-                  onPersistForwards={async (c, forwards) => {
-                    await conns.update({ id: c.id, forwards });
-                    await conns.refresh();
-                  }}
-                  execRemote={conns.execRemote}
-                  onRunInPane={handleRunInPane}
-                />
-              </div>
-            )}
-
             {/* Main panel - Terminal Manager */}
             <ErrorBoundary level="feature" name="TerminalManager">
               <TerminalManager
                 viewTabs={viewTabs}
-                /* The manager goes through the pane area rather than over the whole
-                   component: its header carries its controls, and an `inset-0` overlay
-                   puts that header under the tab strip, which paints later and wins. */
+                /* Every view goes through the pane area rather than over the whole
+                   component, so the tab strip stays: the collection and machine views
+                   were `inset-0 z-20` overlays that covered it, and with it the way back
+                   to the terminals and to each other. Under the strip, a view's header is
+                   not painted over either — what the `z-20` had been raised to fix. */
                 viewOverlay={
-                  agentsOpen && mainView === 'agents' ? (
+                  openMachine && mainView === 'machine' ? (
+                    <MachineDashboard
+                      key={openMachine.id}
+                      connection={openMachine}
+                      connections={conns.connections}
+                      onConnect={handleConnect}
+                      onEdit={handleEditConnection}
+                      onForward={setForwardTarget}
+                      startForward={conns.startForward}
+                      onPersistForwards={async (c, forwards) => {
+                        await conns.update({ id: c.id, forwards });
+                        await conns.refresh();
+                      }}
+                      execRemote={conns.execRemote}
+                      onRunInPane={handleRunInPane}
+                    />
+                  ) : openCollectionId && mainView === 'collection' ? (
+                    <CollectionView
+                      key={openCollectionId}
+                      name={openCollectionName}
+                      color={openCollectionColor}
+                      role={isServerContext ? openCollectionRole : null}
+                      hc={openCol?.hc}
+                      machines={openCollectionMachines}
+                      folders={openCol?.folders}
+                      declared={declaredWords}
+                      // Only for a collection this reader may write: a viewer sees the words on
+                      // the machines and has nothing to declare.
+                      onOpenLabels={
+                        conns.renameCollection && openCollectionWritable
+                          ? () => setLabelsCollection(openCollectionId)
+                          : undefined
+                      }
+                      canWrite={openCollectionWritable}
+                      onConnect={handleConnect}
+                      onEdit={handleEditConnection}
+                      onMove={openCollectionWritable ? setMoveMachineTarget : undefined}
+                      onNewMachine={(folderPath) => {
+                        setFormDefaultCollectionId(openCollectionId);
+                        setFormDefaultFolder(folderPath ?? null);
+                        setEditingConnection(null);
+                        setConnectionFormPrefill(null);
+                        setShowForm(true);
+                      }}
+                      onNewFolder={(parentPath) =>
+                        openCollectionId &&
+                        setFolderDialog({ collectionId: openCollectionId, parentPath })
+                      }
+                      onImport={() => {
+                        setImportCollectionId(openCollectionId);
+                        setShowImportSSH(true);
+                      }}
+                      isPersonal={openCol?.isPersonal}
+                      // A vault has one member by definition, so there is nothing to
+                      // manage and no role worth showing (ADR 0018).
+                      onOpenMembers={
+                        isServerContext && !openCol?.isPersonal
+                          ? () => setMembersCollectionId(openCollectionId)
+                          : undefined
+                      }
+                      onOpenBoard={
+                        hasCollections && conns.readBoard
+                          ? () => setBoardCollectionId(openCollectionId)
+                          : undefined
+                      }
+                    />
+                  ) : agentsOpen && mainView === 'agents' ? (
                     <ErrorBoundary level="feature" name="AgentManager">
                       <AgentManager
                         connections={conns.connections}
