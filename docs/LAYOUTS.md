@@ -265,7 +265,24 @@ One table, not a list, for what this machine does rather than how it is arranged
 [terminal]
 copyMode = "select"                   # how copy and paste behave
 newTabCwd = "/srv/work"               # where a new tab starts
+fontSize = "15"                       # the terminal's font size, in pixels
+cursorStyle = "bar"                   # block, bar or underline
+cursorBlink = false                   # a still cursor
+pasteConfirm = false                  # never ask before a multi-line paste
 ```
+
+`fontSize` is a whole number from 8 to 32, quoted like every value here; `cursorStyle` is
+one of `block`, `bar`, `underline`. `cursorBlink` and `pasteConfirm` are bare `true` or
+`false`. Absent, each is the shipped default: 14 pixels, a blinking block, and a question
+before a multi-line paste. Settings writes all four — the font and the cursor under
+Appearance, the paste under Clipboard — and putting one back to its default removes the
+key.
+
+**What `pasteConfirm` asks about.** Lines pasted into a program that reads them one by one
+run as they land, the last one included when it ends in a newline. A program that turned
+bracketed paste on — fish, bash 5.1 and later, zsh, editors, Claude Code — receives the
+paste as one block and decides for itself, so nothing is asked there. What is left is an
+older shell on a remote machine, `cat`, a REPL: the cases where a paste is a command.
 
 `copyMode` is one of `chord`, `select`, `selectRightPaste`, `rightCopyPaste`, `ctrlC`. Absent means the
 shipped default.

@@ -239,7 +239,47 @@ check('newTabCwd refuses what would fail later instead', () => {
 check('the terminal table still names what it takes', () => {
   // The refusal grew a second key and has to say so, or the message sends someone looking
   // for a typo in a key that is now legal.
-  fails('[terminal]\nnewTabCwdd = "/a"\n', 2, 'takes copyMode or newTabCwd');
+  fails('[terminal]\nnewTabCwdd = "/a"\n', 2, 'takes copyMode, newTabCwd, fontSize');
+});
+
+check('the look and the paste guard are read, and absent when unsaid', () => {
+  const { terminal, error } = parseLayoutFile(
+    '[terminal]\nfontSize = "16"\ncursorStyle = "bar"\ncursorBlink = false\npasteConfirm = false\n',
+  );
+  assert.equal(error, null);
+  assert.deepEqual(terminal, {
+    fontSize: 16,
+    cursorStyle: 'bar',
+    cursorBlink: false,
+    pasteConfirm: false,
+  });
+  // Silent is not the default written down: the client applies its own.
+  assert.deepEqual(parseLayoutFile('[terminal]\n').terminal, {});
+});
+
+check('the look refuses what it cannot draw, on its line', () => {
+  fails('[terminal]\nfontSize = "7"\n', 2, 'fontSize is a whole number from 8 to 32');
+  fails('[terminal]\nfontSize = "33"\n', 2, 'not 33');
+  fails('[terminal]\nfontSize = "14.5"\n', 2, 'fontSize is a whole number');
+  // A bare number is told to quote itself, without the percent a pane size would take.
+  fails('[terminal]\nfontSize = 14\n', 2, 'write fontSize = "14"');
+  fails('[terminal]\ncursorStyle = "beam"\n', 2, 'cursorStyle is one of block, bar, underline');
+  fails('[terminal]\ncursorBlink = "no"\n', 2, 'cursorBlink is true or false');
+  fails('[terminal]\npasteConfirm = "false"\n', 2, 'pasteConfirm is true or false');
+  fails('[terminal]\nfontSize = true\n', 2, 'fontSize is a quoted value');
+  fails('[terminal]\ncursorBlink = true\ncursorBlink = false\n', 3, 'set twice');
+});
+
+check('a switch is written bare, and read back as one', () => {
+  const text = setTerminalValue('', 'pasteConfirm', false);
+  assert.equal(text, '[terminal]\npasteConfirm = false\n');
+  assert.equal(parseLayoutFile(text).terminal.pasteConfirm, false);
+  const sized = setTerminalValue(text, 'fontSize', '18');
+  assert.equal(parseLayoutFile(sized).terminal.fontSize, 18);
+  assert.equal(
+    parseLayoutFile(setTerminalValue(sized, 'fontSize', null)).terminal.fontSize,
+    undefined,
+  );
 });
 
 check('an unquoted value names its line', () => {
