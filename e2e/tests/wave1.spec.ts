@@ -1289,7 +1289,10 @@ test('editing a preset leaves the rest of the document as it was typed', async (
   await dialog.getByTestId('preset-name').fill('Journal');
   await dialog.getByTestId('preset-command').fill('journalctl -f --since today');
   await dialog.getByTestId('add-preset').click();
-  await expect(dialog.locator('li').filter({ hasText: 'Journal' })).toHaveCount(1);
+  // Named exactly: `hasText` ignores case, and "Logs" runs `journalctl`.
+  await expect(
+    dialog.locator('li').filter({ has: page.getByText('Journal', { exact: true }) }),
+  ).toHaveCount(1);
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 
   const after = await (await request.get('/api/layouts')).json();
