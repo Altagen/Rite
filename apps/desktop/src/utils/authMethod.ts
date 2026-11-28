@@ -38,8 +38,10 @@ export interface AuthState {
   rememberPassphrase: boolean;
   /**
    * Whether the SSH password is written to the record (ADR 0024 §4). The sibling of
-   * `rememberPassphrase`, and false for the same reason: a password left out is asked for
-   * at connect time and written nowhere.
+   * `rememberPassphrase`, but a new machine starts with it true (ConnectionForm): a
+   * password, unlike a passphrase, guards nothing else when kept, and one forgotten in an
+   * unticked box meant saving the machine again. Left out, it is asked for at connect time
+   * and written nowhere.
    */
   rememberPassword: boolean;
   /** SHA256 fingerprint of a pinned agent identity; '' ⇒ offer all. */
