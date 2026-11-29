@@ -218,13 +218,14 @@ export function Workspace({
   // The palette, and one action reachable only through it. Registering `settings.open`
   // here is what makes it runnable at all: the registry holds a command while a mounted
   // component implements it, and this is the component that always is (see
-  // `shortcuts/registry.ts`). Both are off while the vault is locked — nothing behind the
-  // lock screen is worth running, and listing it would say otherwise.
+  // `shortcuts/registry.ts`). They run locked too: the workspace is usable without a vault
+  // (base-first, ADR 0014), and with these off a fresh install had no palette, no Settings
+  // chord and no Ctrl+Tab until a vault existed.
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [cheatsheetOpen, setCheatsheetOpen] = useState(false);
-  useShortcut('palette.open', () => setPaletteOpen(true), !isLocked);
-  useShortcut('settings.open', () => setShowSettings(true), !isLocked);
-  useShortcut('shortcuts.cheatsheet', () => setCheatsheetOpen(true), !isLocked);
+  useShortcut('palette.open', () => setPaletteOpen(true));
+  useShortcut('settings.open', () => setShowSettings(true));
+  useShortcut('shortcuts.cheatsheet', () => setCheatsheetOpen(true));
 
   /**
    * Broadcasting: every keystroke in the active tab also reaches its other panes.
@@ -244,7 +245,7 @@ export function Workspace({
   useShortcut(
     'terminal.broadcast',
     () => activeTabId && toggleBroadcast(activeTabId, activeSessions(activeTabId)),
-    !isLocked && !!activeTabId,
+    !!activeTabId,
   );
   useEffect(() => {
     if (!broadcastTab) return;
@@ -290,8 +291,8 @@ export function Workspace({
     setActiveTabId(next.id);
     setMainView('terminal');
   };
-  useShortcut('tab.next', () => stepTab(1), !isLocked && tabGroups.length > 1);
-  useShortcut('tab.previous', () => stepTab(-1), !isLocked && tabGroups.length > 1);
+  useShortcut('tab.next', () => stepTab(1), tabGroups.length > 1);
+  useShortcut('tab.previous', () => stepTab(-1), tabGroups.length > 1);
   // Which machine the agent manager is looking at. Lifted out of the view so leaving it
   // and coming back does not throw away a choice — and an answer that cost a round trip
   // is kept by the view itself, keyed by the same id.
