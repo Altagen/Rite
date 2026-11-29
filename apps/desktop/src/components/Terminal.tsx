@@ -173,6 +173,23 @@ export function Terminal({
     connectionNameRef.current = connectionName;
   }, [connectionId, connectionName]);
 
+  /**
+   * Whether this pane may take the focus now, after an attach that awaited the backend.
+   *
+   * Only from nothing or from another terminal. By the time a reattach resolves the palette
+   * or a dialog may have opened, and taking the focus from its input left the palette open
+   * with the keys going to the shell.
+   */
+  const mayTakeFocus = () => {
+    const active = document.activeElement;
+    return (
+      !active ||
+      active === document.body ||
+      active.classList.contains('xterm-helper-textarea') ||
+      !!terminalRef.current?.contains(active)
+    );
+  };
+
   // Helper to focus the terminal's textarea
   const focusTerminalTextarea = () => {
     if (!terminalRef.current) return;
@@ -338,7 +355,7 @@ export function Terminal({
       // IMPORTANT: Focus the terminal after reattach/init to enable keyboard input
       // We use requestAnimationFrame to ensure the DOM is fully rendered
       requestAnimationFrame(() => {
-        // Focus the terminal
+        if (!mayTakeFocus()) return;
         term.focus();
         focusTerminalTextarea();
       });
@@ -634,6 +651,7 @@ export function Terminal({
         // Focus the terminal when reattaching
         if (xtermRef.current) {
           requestAnimationFrame(() => {
+            if (!mayTakeFocus()) return;
             xtermRef.current?.focus();
             focusTerminalTextarea();
           });
