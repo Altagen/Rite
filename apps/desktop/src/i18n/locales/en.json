@@ -618,13 +618,13 @@
         }
       },
       "tab": {
-        "recent": {
-          "label": "Previous tab",
-          "description": "Back to the tab used before this one; held, each press goes one further."
+        "next": {
+          "label": "Next tab",
+          "description": "The tab to the right in the strip; from the last, the first."
         },
-        "recentBack": {
-          "label": "Previous tab, the other way",
-          "description": "Walks the recent tabs in the opposite order."
+        "previous": {
+          "label": "Previous tab",
+          "description": "The tab to the left in the strip; from the first, the last."
         }
       }
     },

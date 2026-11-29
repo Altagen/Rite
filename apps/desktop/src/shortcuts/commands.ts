@@ -81,12 +81,12 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   // is impossible to miss and one click to stop is worth more than a chord nobody
   // remembers under pressure. The palette finds it; a chord can be assigned in Settings.
   { id: 'terminal.broadcast' },
-  // A browser's and an editor's chord for the previous tab. Ctrl+Tab reaches a shell as a
+  // A browser's chord for the next and the previous tab. Ctrl+Tab reaches a shell as a
   // plain Tab, which the Tab key already sends, so the terminal loses nothing. On a Mac,
   // Cmd+Tab is the system's application switcher and never arrives: a chord can be
   // assigned there in Settings.
-  { id: 'tab.recent', defaultBinding: 'Mod+Tab' },
-  { id: 'tab.recentBack', defaultBinding: 'Mod+Shift+Tab' },
+  { id: 'tab.next', defaultBinding: 'Mod+Tab' },
+  { id: 'tab.previous', defaultBinding: 'Mod+Shift+Tab' },
 ];
 
 /** Every command id, whether or not it ships with a chord. */
