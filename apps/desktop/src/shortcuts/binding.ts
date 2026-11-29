@@ -24,6 +24,8 @@ export interface Binding {
 /** The parts of a keyboard event this engine looks at. */
 export interface KeyEventLike {
   key: string;
+  /** The physical key. Optional because only `eventKey` reads it, and only as a fallback. */
+  code?: string;
   ctrlKey: boolean;
   metaKey: boolean;
   shiftKey: boolean;
@@ -31,6 +33,18 @@ export interface KeyEventLike {
 }
 
 const MODIFIERS = new Set(['mod', 'shift', 'alt']);
+
+/**
+ * The key an event names, with WebKitGTK's one blind spot filled in.
+ *
+ * GTK turns Shift+Tab into the keysym `ISO_Left_Tab`, and WebKitGTK reports that as
+ * `key: 'Unidentified'` with `code: 'Tab'`. Chromium says `Tab`, so the browser suite never
+ * saw it, and on the desktop `Mod+Shift+Tab` matched nothing at all.
+ */
+export function eventKey(event: KeyEventLike): string {
+  if (event.key === 'Unidentified' && event.code === 'Tab') return 'Tab';
+  return event.key;
+}
 
 /**
  * Parse `Mod+Shift+H` into a binding, or null if it is not one.
@@ -94,7 +108,7 @@ export function matchesBinding(event: KeyEventLike, binding: Binding, isMac: boo
   if (event.altKey !== binding.alt) return false;
   // Shift changes what `key` reports ('h' becomes 'H'), and so does the layout for
   // some keys, so the comparison is case-insensitive in both directions.
-  return event.key.toLowerCase() === binding.key.toLowerCase();
+  return eventKey(event).toLowerCase() === binding.key.toLowerCase();
 }
 
 /**
@@ -121,7 +135,7 @@ export function findConflicts(bindings: Record<string, Binding>): string[] {
  * typing in every terminal in the app.
  */
 export function bindingFromEvent(event: KeyEventLike, isMac: boolean): Binding | null {
-  const key = event.key;
+  const key = eventKey(event);
   if (key === 'Control' || key === 'Meta' || key === 'Shift' || key === 'Alt') return null;
   const binding: Binding = {
     mod: isMac ? event.metaKey : event.ctrlKey,

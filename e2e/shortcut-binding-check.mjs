@@ -125,6 +125,17 @@ check('holding both Ctrl and Cmd does not fire a Mod binding', () => {
   assert.equal(matchesBinding(ev('w', { ctrl: true, meta: true }), b, PC), false);
 });
 
+check('WebKitGTK names Shift+Tab "Unidentified", and Mod+Shift+Tab still fires', () => {
+  // GTK sends ISO_Left_Tab, which WebKitGTK reports as key 'Unidentified', code 'Tab'.
+  // Chromium says 'Tab', so only the desktop missed it: Ctrl+Shift+Tab did nothing.
+  const webkit = { ...ev('Unidentified', { ctrl: true, shift: true }), code: 'Tab' };
+  assert.equal(matchesBinding(webkit, parseBinding('Mod+Shift+Tab'), PC), true);
+  assert.deepEqual(bindingFromEvent(webkit, PC), parseBinding('Mod+Shift+Tab'));
+  // Only Tab is filled in: another unidentified key stays unidentified.
+  const other = { ...ev('Unidentified', { ctrl: true }), code: 'KeyQ' };
+  assert.equal(matchesBinding(other, parseBinding('Mod+Q'), PC), false);
+});
+
 check('an extra modifier the binding did not ask for does not fire it', () => {
   // Otherwise Mod+Shift+W still closes a pane after the user remapped Mod+W away.
   const b = parseBinding('Mod+W');
