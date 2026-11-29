@@ -618,13 +618,13 @@
         }
       },
       "tab": {
-        "recent": {
-          "label": "Onglet précédent",
-          "description": "Revient à l'onglet utilisé avant celui-ci ; maintenu, chaque appui remonte d'un cran."
+        "next": {
+          "label": "Onglet suivant",
+          "description": "L'onglet à droite dans la barre ; après le dernier, le premier."
         },
-        "recentBack": {
-          "label": "Onglet précédent, dans l'autre sens",
-          "description": "Parcourt les onglets récents dans l'ordre inverse."
+        "previous": {
+          "label": "Onglet précédent",
+          "description": "L'onglet à gauche dans la barre ; avant le premier, le dernier."
         }
       }
     },
