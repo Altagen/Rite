@@ -308,6 +308,8 @@
     "knownHostsForgetErr": "Could not forget this host",
     "knownHostsSeen": "seen {when}",
     "knownHostsNever": "not seen since it was trusted",
+    "knownHostsFilter": "Filter by host, port or fingerprint",
+    "knownHostsNoMatch": "No trusted host matches.",
     "copyMode": "Copy and paste",
     "copyModeNameChord": "Chord",
     "copyModeNameSelect": "Select to copy",

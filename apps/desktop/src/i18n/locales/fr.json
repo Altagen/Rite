@@ -308,6 +308,8 @@
     "knownHostsForgetErr": "Impossible d'oublier cet hôte",
     "knownHostsSeen": "vu {when}",
     "knownHostsNever": "pas revu depuis l'approbation",
+    "knownHostsFilter": "Filtrer par hôte, port ou empreinte",
+    "knownHostsNoMatch": "Aucun hôte de confiance ne correspond.",
     "copyMode": "Copier et coller",
     "copyModeNameChord": "Raccourci",
     "copyModeNameSelect": "Sélectionner pour copier",

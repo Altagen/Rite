@@ -16,9 +16,10 @@
  * would teach the wrong model.
 
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from '../i18n/i18n';
 import { BackendSsh, type KnownHost } from '../utils/backend';
+import { filterKnownHosts } from '../utils/knownHostsFilter';
 
 /** How long ago, in the words a locale gives, or nothing when it has never been seen. */
 function seenLabel(host: KnownHost, t: (k: string, v?: Record<string, string>) => string) {
@@ -48,6 +49,8 @@ export function KnownHostsList() {
    * an external system, and set state when it answers.
    */
   const [reloads, setReloads] = useState(0);
+  const [query, setQuery] = useState('');
+  const shown = useMemo(() => filterKnownHosts(hosts ?? [], query), [hosts, query]);
 
   useEffect(() => {
     let cancelled = false;
@@ -101,9 +104,27 @@ export function KnownHostsList() {
         </p>
       )}
 
-      {hosts !== null && hosts.length > 0 && (
+      {hosts !== null && hosts.length > 1 && (
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t('settings.knownHostsFilter')}
+          aria-label={t('settings.knownHostsFilter')}
+          className="mb-2 w-full rounded-md border border-border bg-transparent px-2.5 py-1.5 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+          data-testid="known-hosts-filter"
+        />
+      )}
+
+      {hosts !== null && hosts.length > 0 && shown.length === 0 && (
+        <p className="text-sm text-muted-foreground" data-testid="known-hosts-no-match">
+          {t('settings.knownHostsNoMatch')}
+        </p>
+      )}
+
+      {shown.length > 0 && (
         <div className="flex flex-col gap-0.5">
-          {hosts.map((h) => (
+          {shown.map((h) => (
             <div
               key={h.id}
               className="flex items-center justify-between gap-3 rounded-md border border-border bg-muted/40 p-2"
