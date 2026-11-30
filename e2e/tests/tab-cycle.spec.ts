@@ -59,7 +59,7 @@ test('a locked vault keeps the palette and Ctrl+Tab: the workspace works without
     await page.keyboard.press('Control+Tab');
     await expect.poll(() => activeIndex(page)).toBe(0);
 
-    await page.keyboard.press('Control+Shift+K');
+    await page.keyboard.press('Control+Shift+Space');
     await expect(page.getByTestId('palette-input')).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('command-palette')).toHaveCount(0);

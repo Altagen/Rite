@@ -119,7 +119,7 @@ test('the cheatsheet is reachable from the palette too, and runs nothing on a cl
 
   // It is a command like any other, so the registry lists it without being told to —
   // which is what the registry was built for.
-  await page.keyboard.press('Control+Shift+K');
+  await page.keyboard.press('Control+Shift+Space');
   await expect(page.getByTestId('command-palette')).toBeVisible();
   await page.getByTestId('palette-input').fill('keyboard shortcuts');
   const row = page.getByTestId('palette-row').filter({ hasText: 'Keyboard shortcuts' });

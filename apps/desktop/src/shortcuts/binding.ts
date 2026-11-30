@@ -43,6 +43,9 @@ const MODIFIERS = new Set(['mod', 'shift', 'alt']);
  */
 export function eventKey(event: KeyEventLike): string {
   if (event.key === 'Unidentified' && event.code === 'Tab') return 'Tab';
+  // The space bar is spelled `Space` in a binding: `Mod+Shift+ ` cannot be written, stored
+  // or read back, since the parser trims it away.
+  if (event.key === ' ') return 'Space';
   return event.key;
 }
 

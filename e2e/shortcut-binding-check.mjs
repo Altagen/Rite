@@ -136,6 +136,14 @@ check('WebKitGTK names Shift+Tab "Unidentified", and Mod+Shift+Tab still fires',
   assert.equal(matchesBinding(other, parseBinding('Mod+Q'), PC), false);
 });
 
+check('the space bar is the key Space, matched and recorded under that name', () => {
+  const b = parseBinding('Mod+Shift+Space');
+  assert.equal(matchesBinding(ev(' ', { ctrl: true, shift: true }), b, PC), true);
+  assert.deepEqual(bindingFromEvent(ev(' ', { ctrl: true, shift: true }), PC), b);
+  assert.equal(formatBinding(b), 'Mod+Shift+Space');
+  assert.equal(matchesBinding(ev(' ', { ctrl: true }), b, PC), false);
+});
+
 check('an extra modifier the binding did not ask for does not fire it', () => {
   // Otherwise Mod+Shift+W still closes a pane after the user remapped Mod+W away.
   const b = parseBinding('Mod+W');
@@ -258,7 +266,7 @@ check('on a Mac the same chords are free, because Cmd is not Ctrl', () => {
 });
 
 check('the Mod+Shift space stays available, which is where the defaults live', () => {
-  for (const chord of ['Mod+Shift+W', 'Mod+Shift+F', 'Mod+Shift+K', 'Mod+Shift+D']) {
+  for (const chord of ['Mod+Shift+W', 'Mod+Shift+F', 'Mod+Shift+Space', 'Mod+Shift+D']) {
     assert.equal(isReservedText(chord, false), false, `${chord} must remain assignable`);
   }
 });
