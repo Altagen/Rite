@@ -157,7 +157,7 @@ code.
         collection or label once something is typed, after the commands; Enter connects
   - [ ] Command history search
 - [ ] **Terminal customization**
-  - [ ] Font family selection — a value in the profile, not a picker (see Layouts)
+  - [x] Font family selection — 0.2.11: `[terminal] fontFamily`, a typed font list, not a picker
   - [x] Font size adjustment — 0.2.10: `[terminal] fontSize`, written by Settings
   - [ ] Color scheme selector — two themes, app and terminal, as token sets (see Layouts)
   - [x] Cursor style configuration — 0.2.10: `[terminal] cursorStyle` and `cursorBlink`

@@ -61,6 +61,45 @@ test('the font size and the cursor are chosen in Settings and written to the doc
   await request.put('/api/layouts', { data: { value: '' } });
 });
 
+test('a font list typed in Settings goes to the document and to the open pane', async ({
+  page,
+  request,
+}) => {
+  await request.put('/api/layouts', { data: { value: '' } });
+  await page.goto('/');
+  await expect(page.getByTestId('vault-pastille')).toBeVisible({ timeout: 15_000 });
+  await openTerminal(page);
+  const family = () =>
+    page
+      .locator('.xterm-rows')
+      .first()
+      .evaluate((el) => getComputedStyle(el).fontFamily);
+  await expect.poll(family).toContain('JetBrains Mono');
+
+  await openSettings(page);
+  await page.getByTestId('settings-nav-appearance').click();
+  const field = page.getByTestId('font-family');
+
+  // Refused on screen and never written: the field would otherwise be writing the refusal.
+  await field.fill('Hack; color: red');
+  await expect(page.getByTestId('font-family-refused')).toBeVisible();
+  await field.blur();
+  await expect.poll(() => documentText(page)).not.toMatch(/fontFamily/);
+
+  await field.fill('Hack');
+  await field.blur();
+  await expect.poll(() => documentText(page)).toMatch(/fontFamily\s*=\s*"Hack"/);
+  // Tried first, the shipped fonts behind it.
+  await expect.poll(family).toMatch(/^"?Hack"?, .*JetBrains Mono/);
+
+  await field.fill('');
+  await field.blur();
+  await expect.poll(() => documentText(page)).not.toMatch(/fontFamily/);
+  await expect.poll(family).not.toContain('Hack');
+
+  await request.put('/api/layouts', { data: { value: '' } });
+});
+
 /** Every byte posted to the terminal, as text, from now on. */
 function recordInput(page: Page) {
   const sent: number[] = [];

@@ -272,8 +272,10 @@ export function Terminal({
     const term = xtermRef.current;
     if (!term) return;
     const want = terminalLook(look);
-    const resized = term.options.fontSize !== want.fontSize;
+    const resized =
+      term.options.fontSize !== want.fontSize || term.options.fontFamily !== want.fontFamily;
     term.options.fontSize = want.fontSize;
+    term.options.fontFamily = want.fontFamily;
     term.options.cursorStyle = want.cursorStyle;
     // A pane that ended stays still: its cursor blinks again on reconnect, not before.
     if (!term.options.disableStdin) term.options.cursorBlink = want.cursorBlink;

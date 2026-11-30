@@ -267,7 +267,7 @@ const ALLOWED = new Map([
   ['utils/agentAdapters.ts: [ternary-else] Antigravity', "a vendor's product name"],
   ['utils/agentAdapters.ts: [ternary-else] Hermes', "a vendor's product name"],
   // A CSS font-family stack. Font names are not translated.
-  ['utils/terminalPool.ts: [ternary-else] JetBrains Mono, Fira Code, monospace', 'CSS font stack'],
+  ['components/Settings.tsx: [attr] Iosevka, Hack', 'font names as an example, not interface text'],
   ['shortcuts/commands.ts: [ternary-else] Mod+Tab', 'a key chord, not interface text'],
   ['shortcuts/binding.ts: [ternary-else] Unidentified', 'a KeyboardEvent.key value WebKitGTK reports, not interface text'],
   ['shortcuts/commands.ts: [ternary-else] Mod+Shift+Tab', 'a key chord, not interface text'],

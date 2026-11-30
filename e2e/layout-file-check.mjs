@@ -270,6 +270,21 @@ check('the look refuses what it cannot draw, on its line', () => {
   fails('[terminal]\ncursorBlink = true\ncursorBlink = false\n', 3, 'set twice');
 });
 
+check('a font list is read, written, and refused when it could say more than fonts', () => {
+  const text = setTerminalValue('', 'fontFamily', 'Iosevka Term, Hack');
+  assert.equal(parseLayoutFile(text).terminal.fontFamily, 'Iosevka Term, Hack');
+  assert.equal(
+    parseLayoutFile(setTerminalValue(text, 'fontFamily', null)).terminal.fontFamily,
+    undefined,
+  );
+  // The value becomes a CSS font list: a quote, a semicolon or a brace would let it end
+  // the list and say something else.
+  fails('[terminal]\nfontFamily = "Hack; color: red"\n', 2, 'fontFamily is font names');
+  fails('[terminal]\nfontFamily = "Hack\'"\n', 2, 'fontFamily is font names');
+  fails('[terminal]\nfontFamily = "  ,  "\n', 2, 'fontFamily is font names');
+  fails('[terminal]\nfontFamily = "' + 'a'.repeat(121) + '"\n', 2, 'fontFamily is font names');
+});
+
 check('a switch is written bare, and read back as one', () => {
   const text = setTerminalValue('', 'pasteConfirm', false);
   assert.equal(text, '[terminal]\npasteConfirm = false\n');
