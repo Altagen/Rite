@@ -271,6 +271,23 @@ check('the Mod+Shift space stays available, which is where the defaults live', (
   }
 });
 
+check('a browser chord parses, is not reserved, and clashes with no other default there', () => {
+  const browser = SHORTCUT_COMMANDS.filter((c) => c.browserBinding !== undefined);
+  assert.ok(browser.length > 0, 'no command carries a browser chord, so this checks nothing');
+  const table = Object.fromEntries(
+    SHORTCUT_COMMANDS.filter((c) => (c.browserBinding ?? c.defaultBinding) !== undefined).map(
+      (c) => [c.id, parseBinding(c.browserBinding ?? c.defaultBinding)],
+    ),
+  );
+  for (const c of browser) {
+    assert.ok(table[c.id], `${c.id}: ${c.browserBinding} does not parse`);
+    assert.equal(isReservedText(c.browserBinding, false), false, `${c.browserBinding} is reserved`);
+    // The reason it exists: the browser keeps Ctrl+Tab, so the browser chord must not be one.
+    assert.notEqual(table[c.id].key.toLowerCase(), 'tab', `${c.id} still needs Tab in a browser`);
+  }
+  assert.deepEqual(findConflicts(table), []);
+});
+
 console.log(`\n${passed} checks passed`);
 
 console.log('\na command that ships without a chord:');

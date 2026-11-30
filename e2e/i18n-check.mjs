@@ -271,6 +271,8 @@ const ALLOWED = new Map([
   ['shortcuts/commands.ts: [ternary-else] Mod+Tab', 'a key chord, not interface text'],
   ['shortcuts/binding.ts: [ternary-else] Unidentified', 'a KeyboardEvent.key value WebKitGTK reports, not interface text'],
   ['shortcuts/commands.ts: [ternary-else] Mod+Shift+Tab', 'a key chord, not interface text'],
+  ['shortcuts/commands.ts: [ternary-else] Alt+PageDown', 'a key chord, not interface text'],
+  ['shortcuts/commands.ts: [ternary-else] Alt+PageUp', 'a key chord, not interface text'],
   // A key name is not a word: `Cmd` on a Mac, `Ctrl` elsewhere, and the chords the
   // keyboard table ships as defaults. Translating one would name a key nobody has.
   ['components/ShortcutsSettings.tsx: [ternary-else] Ctrl', 'a key name'],
