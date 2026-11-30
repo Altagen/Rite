@@ -17,7 +17,7 @@ import { createMachine, ensureCollection } from './support/localVault';
  */
 
 async function openPalette(page: import('@playwright/test').Page) {
-  await page.keyboard.press('Control+Shift+K');
+  await page.keyboard.press('Control+Shift+Space');
   await expect(page.getByTestId('command-palette')).toBeVisible();
 }
 

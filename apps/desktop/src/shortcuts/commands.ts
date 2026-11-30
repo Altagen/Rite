@@ -66,7 +66,14 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   // broken, whatever the muscle memory says. Taken on the window in the capture phase like
   // the rest, because it has to open from inside a terminal — which claims most of the
   // keyboard, and that is the point.
-  { id: 'palette.open', defaultBinding: 'Mod+Shift+K' },
+  //
+  // Then `Mod+Shift+K`, until 0.2.11: on an MSI GK30 it never reached the page, nor Brave's,
+  // while Mod+Shift+J and Mod+Shift+O did. evtest showed why: the keyboard itself lets go
+  // of Left Shift in the same report that K goes down, and sometimes drops the K as well —
+  // matrix key-blocking, before any software. U and P go the same way. A default has to
+  // survive the keyboards people own. `Mod+Shift+Space` came through intact there, is free
+  // in gnome-terminal, konsole and xfce4-terminal, and sends nothing a shell reads.
+  { id: 'palette.open', defaultBinding: 'Mod+Shift+Space' },
   // Ships WITHOUT a chord, which is the point of the palette: this is worth finding and
   // not worth one of the few good chords. A person who disagrees can assign one in
   // Settings, where it appears beside the rest.
