@@ -7,6 +7,7 @@
  * settings the first time they opened this screen.
  */
 import { deviceStore } from '../utils/deviceStore';
+import { isNativeShell } from '../utils/nativeShell';
 import { create } from 'zustand';
 import { parseBinding, formatBinding, type Binding } from './binding';
 import { SHORTCUT_COMMANDS, COMMAND_IDS, isReservedText } from './commands';
@@ -25,10 +26,12 @@ export function defaultBindings(): Record<string, Binding> {
     // the palette and a chord can be assigned to it. Absent here, so nothing reports a
     // binding that does not exist — a tooltip spelling an empty chord is how the app used
     // to promise `Ctrl+Shift+V` for a split long after the default had moved.
-    if (command.defaultBinding === undefined) continue;
-    const binding = parseBinding(command.defaultBinding);
-    if (!binding)
-      throw new Error(`malformed default binding for ${command.id}: ${command.defaultBinding}`);
+    // A browser tab takes the command's browser chord where it has one: the desktop's would
+    // be kept by the browser and never reach the page.
+    const text = (!isNativeShell() && command.browserBinding) || command.defaultBinding;
+    if (text === undefined) continue;
+    const binding = parseBinding(text);
+    if (!binding) throw new Error(`malformed default binding for ${command.id}: ${text}`);
     out[command.id] = binding;
   }
   return out;

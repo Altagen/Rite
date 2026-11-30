@@ -29,6 +29,11 @@ export interface ShortcutCommand {
    * table that required one would either invent bad ones or hide the actions.
    */
   defaultBinding?: string;
+  /**
+   * The default in a browser tab, when the desktop's cannot reach the page there. Chrome and
+   * Firefox keep Ctrl+Tab for their own tabs and never hand it to a page.
+   */
+  browserBinding?: string;
 }
 
 /**
@@ -92,8 +97,8 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   // plain Tab, which the Tab key already sends, so the terminal loses nothing. On a Mac,
   // Cmd+Tab is the system's application switcher and never arrives: a chord can be
   // assigned there in Settings.
-  { id: 'tab.next', defaultBinding: 'Mod+Tab' },
-  { id: 'tab.previous', defaultBinding: 'Mod+Shift+Tab' },
+  { id: 'tab.next', defaultBinding: 'Mod+Tab', browserBinding: 'Alt+PageDown' },
+  { id: 'tab.previous', defaultBinding: 'Mod+Shift+Tab', browserBinding: 'Alt+PageUp' },
 ];
 
 /** Every command id, whether or not it ships with a chord. */
