@@ -5952,19 +5952,19 @@ async fn connect_ssh(
 #[serde(tag = "type", rename_all = "camelCase")]
 enum QuickAuthMethod {
     Password {
-        password: String,
+        password: rite_core::connection::SecretString,
     },
     PublicKey {
         #[serde(rename = "keyPath", alias = "key_path")]
         key_path: String,
-        passphrase: Option<String>,
+        passphrase: Option<rite_core::connection::SecretString>,
     },
     /// A key the client carried, for this session only (ADR 0024). The server decodes it
     /// in memory to authenticate and stores nothing — the same rule the password above
     /// has followed since ADR 0011.
     VaultKey {
-        key: String,
-        passphrase: Option<String>,
+        key: rite_core::connection::SecretString,
+        passphrase: Option<rite_core::connection::SecretString>,
     },
     Agent {
         identity: Option<String>,

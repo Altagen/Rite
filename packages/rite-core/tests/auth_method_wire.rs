@@ -18,7 +18,7 @@ fn accepts_exactly_what_the_browser_sends() {
             passphrase,
         } => {
             assert_eq!(key_path, "/home/u/.ssh/id_ed25519");
-            assert_eq!(passphrase.as_deref(), Some("s"));
+            assert_eq!(passphrase.as_deref().map(String::as_str), Some("s"));
         }
         other => panic!("wrong variant: {other:?}"),
     }
