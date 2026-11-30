@@ -174,23 +174,21 @@ code.
       it dies with it — no secret at rest, and the operator chooses the password. It
       changes the bootstrap contract (what a fresh instance accepts, and from whom), so it
       needs an ADR before any code
-- [ ] **Wipe an SSH password and passphrase from memory after use.** Two different
-      protections get confused here, so both are written down.
-      - **Never logged — DONE, for both.** `AuthMethod` has a hand-written `Debug`
+- [x] **Wipe an SSH password and passphrase from memory after use** — 0.2.11, for the Rust
+      side. Two different protections get confused here, so both are written down.
+      - **Never logged — done, for both.** `AuthMethod` has a hand-written `Debug`
         (`connection.rs`), written because the derived one printed the password and the
-        passphrase. Nothing about that is pending.
-      - **Zeroized in memory — done for KEYS only.** `MasterKey` is `ZeroizeOnDrop` and
-        the server's held vault key is `Zeroizing<[u8; 32]>`, wiped on lock, logout and
-        idle, with tests. An SSH password and a key passphrase are `Option<String>` and
-        are dropped without being wiped.
-      - **The browser half cannot be done at all**, and that bounds the item: a JavaScript
-        string is immutable and the garbage collector copies it where it likes, so a
-        password typed in the web UI cannot be wiped by anyone. Whatever is built here
-        covers the Rust side, and saying otherwise would promise more than the platform
-        allows.
-      - Cost, measured rather than guessed: `password` appears 28 times in
-        `connection.rs` alone and the value crosses serde, the vault, the HTTP API and the
-        TypeScript boundary — so a zeroizing wrapper means custom serde, not a type swap.
+        passphrase.
+      - **Zeroized in memory — done.** `MasterKey` is `ZeroizeOnDrop` and the server's held
+        vault key is `Zeroizing<[u8; 32]>`, wiped on lock, logout and idle. Since 0.2.11 an
+        SSH password, a key passphrase and a carried private key are `SecretString`
+        (`Zeroizing<String>`, serialised as the same JSON string), and so is a key file
+        read from disk to authenticate. `every_carried_secret_is_wiped_on_drop` stops
+        compiling if one goes back to a plain `String`.
+      - **What it cannot reach**, and nothing in Rust can: the HTTP body that brought the
+        value, the buffers serde passed it through, the `String` copy `russh` takes to
+        authenticate, and anything a browser held — a JavaScript string is immutable and
+        the garbage collector copies it where it likes.
 - [ ] **Throttle logins by address, not only by username** — decided and deferred, see
       ADR 0026. The counter keys on the username, so five failures against one account
       lock it; a single common password tried against a thousand *different* usernames
