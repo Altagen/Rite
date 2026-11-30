@@ -114,10 +114,21 @@ export type FileCursorStyle = (typeof FILE_CURSOR_STYLES)[number];
 export const FONT_SIZE_MIN = 8;
 export const FONT_SIZE_MAX = 32;
 
+/**
+ * A font family `[terminal] fontFamily` accepts: names, spaces, commas, dots, hyphens and
+ * underscores, up to 120 characters. No quote, semicolon or brace, because the value is
+ * handed to the renderer as a CSS font list and must not be able to say anything else.
+ */
+export function isFontFamily(value: string): boolean {
+  return /^[A-Za-z0-9 ,._-]{1,120}$/.test(value) && /[A-Za-z0-9]/.test(value);
+}
+
 /** What `[terminal]` carries: this machine's behaviour, not its arrangement (ADR 0023). */
 export interface TerminalSection {
   /** Pixels, quoted like every value here. Absent ⇒ the shipped size. */
   fontSize?: number;
+  /** A CSS font list, tried before the shipped fonts. Absent ⇒ the shipped fonts alone. */
+  fontFamily?: string;
   /** Absent ⇒ the shipped shape. */
   cursorStyle?: FileCursorStyle;
   /** Absent ⇒ blinking, as before. */
@@ -140,6 +151,7 @@ export const TERMINAL_KEYS = [
   'copyMode',
   'newTabCwd',
   'fontSize',
+  'fontFamily',
   'cursorStyle',
   'cursorBlink',
   'pasteConfirm',
@@ -296,6 +308,16 @@ export function parseLayoutFile(text: string): LayoutParse {
           );
         }
         terminal.fontSize = size;
+        continue;
+      }
+      if (key === 'fontFamily') {
+        if (!isFontFamily(parsed)) {
+          return fail(
+            i + 1,
+            `fontFamily is font names separated by commas — letters, digits, spaces, dots, hyphens — not ${parsed}`,
+          );
+        }
+        terminal.fontFamily = parsed;
         continue;
       }
       if (key === 'cursorStyle') {

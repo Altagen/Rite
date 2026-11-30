@@ -266,15 +266,19 @@ One table, not a list, for what this machine does rather than how it is arranged
 copyMode = "select"                   # how copy and paste behave
 newTabCwd = "/srv/work"               # where a new tab starts
 fontSize = "15"                       # the terminal's font size, in pixels
+fontFamily = "Iosevka Term, Hack"     # fonts tried before the shipped ones
 cursorStyle = "bar"                   # block, bar or underline
 cursorBlink = false                   # a still cursor
 pasteConfirm = false                  # never ask before a multi-line paste
 ```
 
-`fontSize` is a whole number from 8 to 32, quoted like every value here; `cursorStyle` is
+`fontSize` is a whole number from 8 to 32, quoted like every value here; `fontFamily` is
+font names separated by commas — letters, digits, spaces, dots, hyphens, underscores, up to
+120 characters — tried in order before JetBrains Mono, so a font this machine lacks falls
+through to a monospace one; `cursorStyle` is
 one of `block`, `bar`, `underline`. `cursorBlink` and `pasteConfirm` are bare `true` or
 `false`. Absent, each is the shipped default: 14 pixels, a blinking block, and a question
-before a multi-line paste. Settings writes all four — the font and the cursor under
+before a multi-line paste. Settings writes every one of them — the font and the cursor under
 Appearance, the paste under Clipboard — and putting one back to its default removes the
 key.
 
