@@ -68,8 +68,9 @@ export async function coveredControls(page: Page, scope: string): Promise<Covere
       // centre outside what that list shows, and `elementFromPoint` then answers with
       // whatever is painted there — which reads as a defect and is not one. The same
       // reasoning as the viewport test above, one container in.
+      // Only the nearest scrolling ancestor is asked, so the loop stops at it either way.
       let clipped = false;
-      for (let a = el.parentElement; a && !clipped; a = a.parentElement) {
+      for (let a = el.parentElement; a; a = a.parentElement) {
         const s = getComputedStyle(a);
         if (!/auto|scroll/.test(s.overflowY) && !/auto|scroll/.test(s.overflowX)) continue;
         const ar = a.getBoundingClientRect();
