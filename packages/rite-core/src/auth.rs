@@ -481,7 +481,7 @@ mod tests {
                 port: 22,
                 username: "u".into(),
                 auth_method: AuthMethod::Password {
-                    password: Some("s3cret-pw".into()),
+                    password: Some("s3cret-pw".to_string().into()),
                 },
                 color: None,
                 icon: None,
@@ -528,7 +528,9 @@ mod tests {
         let all = conns.get_all_connections().await.unwrap();
         let one = conns.get_connection(&all[0].id).await.unwrap().unwrap();
         match one.auth_method {
-            AuthMethod::Password { password } => assert_eq!(password.as_deref(), Some("s3cret-pw")),
+            AuthMethod::Password { password } => {
+                assert_eq!(password.as_deref().map(String::as_str), Some("s3cret-pw"))
+            }
             _ => panic!("wrong auth method after re-key"),
         }
     }

@@ -1195,7 +1195,7 @@ mod tests {
         let c = create(db.pool(), &mk, "Home lab", None).await.unwrap();
         let mut original = a_machine();
         original.auth_method = AuthMethod::Password {
-            password: Some("s3cret".into()),
+            password: Some("s3cret".to_string().into()),
         };
         let id = create_machine(db.pool(), &mk, &c.id, &original)
             .await
@@ -1216,7 +1216,7 @@ mod tests {
         assert_eq!(
             got.auth_method,
             AuthMethod::Password {
-                password: Some("s3cret".into())
+                password: Some("s3cret".to_string().into())
             },
             "an edit that never saw the password must not erase it"
         );

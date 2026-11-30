@@ -43,6 +43,14 @@ impl Protocol {
     }
 }
 
+/// An SSH password, a key passphrase or a carried private key, wiped when it is dropped.
+///
+/// The roadmap's "zeroized in memory" item, for the Rust side: every copy this crate owns
+/// is overwritten on drop, the way `MasterKey` already is. What it cannot reach is said in
+/// `docs/ROADMAP.md` — the HTTP body that brought it, the buffers serde passed it through,
+/// the copy `russh` takes to authenticate, and anything a browser held.
+pub type SecretString = zeroize::Zeroizing<String>;
+
 /// Authentication method for SSH
 ///
 /// `Debug` is hand-written below: this enum holds the only plaintext secrets Rite ever
@@ -60,7 +68,7 @@ pub enum AuthMethod {
         /// JSON string deserialises to `Some` — and `skip_serializing_if` keeps one
         /// written on either side byte-identical rather than merely equivalent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        password: Option<String>,
+        password: Option<SecretString>,
     },
     PublicKey {
         /// The browser sends `keyPath`; `rename_all` on an enum renames variants,
@@ -72,7 +80,7 @@ pub enum AuthMethod {
         /// disappears from JSON.stringify, so skipping it keeps a record written on
         /// either side byte-identical rather than merely equivalent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        passphrase: Option<String>,
+        passphrase: Option<SecretString>,
     },
     /// A private key carried in the record itself, rather than named on disk (ADR 0024).
     ///
@@ -88,11 +96,11 @@ pub enum AuthMethod {
     VaultKey {
         /// The private key's text, exactly as the file held it — still encrypted by its
         /// own passphrase if it had one.
-        key: String,
+        key: SecretString,
         /// Omitted when absent, like the variant above: a passphrase the member chose not
         /// to store is asked for at connect time and never written here.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        passphrase: Option<String>,
+        passphrase: Option<SecretString>,
     },
     /// Authenticate via a running SSH agent (`SSH_AUTH_SOCK`). The private key
     /// never leaves the agent — this is also the only way to use hardware keys
@@ -379,21 +387,21 @@ impl AuthMethod {
     pub fn with_session_secret(self, secret: String) -> Self {
         match self {
             AuthMethod::Password { password: None } => AuthMethod::Password {
-                password: Some(secret),
+                password: Some(SecretString::new(secret)),
             },
             AuthMethod::PublicKey {
                 key_path,
                 passphrase: None,
             } => AuthMethod::PublicKey {
                 key_path,
-                passphrase: Some(secret),
+                passphrase: Some(SecretString::new(secret)),
             },
             AuthMethod::VaultKey {
                 key,
                 passphrase: None,
             } => AuthMethod::VaultKey {
                 key,
-                passphrase: Some(secret),
+                passphrase: Some(SecretString::new(secret)),
             },
             already => already,
         }
@@ -552,6 +560,50 @@ impl Connection {
 mod tests {
     use super::*;
 
+    /// Compiles only for a type that wipes itself when dropped.
+    fn wiped_on_drop<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+
+    /// Every secret an `AuthMethod` can carry is wiped when it drops (ROADMAP, "Wipe an
+    /// SSH password and passphrase from memory after use"). A field turned back into a
+    /// plain `String` stops this from compiling, which is the point: the property lives in
+    /// the type, and reading freed memory to check it would be undefined behaviour.
+    #[test]
+    fn every_carried_secret_is_wiped_on_drop() {
+        let secret = || Some(SecretString::new("s".to_string()));
+        match (AuthMethod::Password { password: secret() }) {
+            AuthMethod::Password { password: Some(p) } => wiped_on_drop(&p),
+            _ => unreachable!(),
+        }
+        match (AuthMethod::PublicKey {
+            key_path: "/k".into(),
+            passphrase: secret(),
+        }) {
+            AuthMethod::PublicKey {
+                passphrase: Some(p),
+                ..
+            } => wiped_on_drop(&p),
+            _ => unreachable!(),
+        }
+        match (AuthMethod::VaultKey {
+            key: SecretString::new("k".to_string()),
+            passphrase: secret(),
+        }) {
+            AuthMethod::VaultKey {
+                key,
+                passphrase: Some(p),
+            } => {
+                wiped_on_drop(&key);
+                wiped_on_drop(&p);
+            }
+            _ => unreachable!(),
+        }
+        // A session secret takes the same type on its way in.
+        match (AuthMethod::Password { password: None }).with_session_secret("t".to_string()) {
+            AuthMethod::Password { password: Some(p) } => wiped_on_drop(&p),
+            _ => unreachable!(),
+        }
+    }
+
     const MARKER: &str = "-----BEGIN OPENSSH PRIVATE KEY-----\nSECRET-KEY-BYTES-DO-NOT-LEAK\n";
 
     fn vault_key_connection() -> Connection {
@@ -562,8 +614,8 @@ mod tests {
             port: 22,
             username: "root".into(),
             auth_method: AuthMethod::VaultKey {
-                key: MARKER.into(),
-                passphrase: Some("PASSPHRASE-DO-NOT-LEAK".into()),
+                key: MARKER.to_string().into(),
+                passphrase: Some("PASSPHRASE-DO-NOT-LEAK".to_string().into()),
             },
             color: None,
             icon: None,
@@ -606,8 +658,11 @@ mod tests {
         // blob: the round trip returns exactly what went in.
         match Connection::decrypt_credentials(&ciphertext, &nonce, &master).expect("decrypted") {
             AuthMethod::VaultKey { key, passphrase } => {
-                assert_eq!(key, MARKER);
-                assert_eq!(passphrase.as_deref(), Some("PASSPHRASE-DO-NOT-LEAK"));
+                assert_eq!(key.as_str(), MARKER);
+                assert_eq!(
+                    passphrase.as_deref().map(String::as_str),
+                    Some("PASSPHRASE-DO-NOT-LEAK")
+                );
             }
             other => panic!("round-tripped into {other:?}"),
         }
@@ -634,8 +689,8 @@ mod tests {
     #[test]
     fn debug_prints_the_method_and_never_the_secret() {
         let key = AuthMethod::VaultKey {
-            key: MARKER.into(),
-            passphrase: Some("PASSPHRASE-DO-NOT-LEAK".into()),
+            key: MARKER.to_string().into(),
+            passphrase: Some("PASSPHRASE-DO-NOT-LEAK".to_string().into()),
         };
         let rendered = format!("{key:?}");
         assert!(
@@ -652,7 +707,7 @@ mod tests {
         );
 
         let password = AuthMethod::Password {
-            password: Some("PASSPHRASE-DO-NOT-LEAK".into()),
+            password: Some("PASSPHRASE-DO-NOT-LEAK".to_string().into()),
         };
         assert!(!format!("{password:?}").contains("PASSPHRASE-DO-NOT-LEAK"));
 
@@ -660,7 +715,7 @@ mod tests {
         // the one thing these lines are read for.
         let on_disk = AuthMethod::PublicKey {
             key_path: "/home/me/.ssh/id_ed25519".into(),
-            passphrase: Some("PASSPHRASE-DO-NOT-LEAK".into()),
+            passphrase: Some("PASSPHRASE-DO-NOT-LEAK".to_string().into()),
         };
         let rendered = format!("{on_disk:?}");
         assert!(

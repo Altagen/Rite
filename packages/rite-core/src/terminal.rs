@@ -13,7 +13,7 @@ use std::sync::Arc;
 use tokio::sync::{Mutex, mpsc};
 use uuid::Uuid;
 
-use crate::connection::{AuthMethod, Connection};
+use crate::connection::{AuthMethod, Connection, SecretString};
 use crate::db::Database;
 use crate::events::{KbdPrompt, SharedEvents, SharedInteractive};
 use crate::known_hosts::{self, HostKeyVerificationResult};
@@ -565,27 +565,33 @@ async fn authenticate_session(
                     "this machine keeps no password — one must be supplied for the session"
                 ));
             };
-            session.authenticate_password(username, password).await?
+            // russh takes its own `String` copy, which this crate cannot wipe; the record's
+            // copy is a `SecretString` and is wiped when the method drops.
+            session
+                .authenticate_password(username, password.as_str())
+                .await?
         }
         // Two sources, one key: a file this process can read (a desktop, where the key
         // stays on the person's disk) or the record itself (a browser, whose files the
         // server cannot reach — ADR 0024). Everything after decoding is identical, so it
         // is written once: the RSA hash rule is easy to get right in one branch and wrong
         // in the other.
-        AuthMethod::PublicKey {
-            key_path,
-            passphrase,
-        }
-        | AuthMethod::VaultKey {
-            key: key_path,
-            passphrase,
-        } => {
-            let pem = match auth_method {
-                AuthMethod::VaultKey { key, .. } => key.clone(),
-                // `key_path` is the path here; read it from this machine.
-                _ => String::from_utf8(tokio::fs::read(key_path).await?)?,
+        AuthMethod::PublicKey { .. } | AuthMethod::VaultKey { .. } => {
+            let (pem, passphrase) = match auth_method {
+                AuthMethod::VaultKey { key, passphrase } => (key.clone(), passphrase),
+                // `key_path` is the path here; read it from this machine. The text is a
+                // private key, so it is wiped on drop like the carried one.
+                AuthMethod::PublicKey {
+                    key_path,
+                    passphrase,
+                } => (
+                    SecretString::new(String::from_utf8(tokio::fs::read(key_path).await?)?),
+                    passphrase,
+                ),
+                _ => unreachable!("the outer arm matched one of the two"),
             };
-            let key = russh::keys::decode_secret_key(&pem, passphrase.as_deref())?;
+            let key =
+                russh::keys::decode_secret_key(&pem, passphrase.as_ref().map(|p| p.as_str()))?;
             // RSA keys must be signed with rsa-sha2-256/512: modern OpenSSH rejects
             // the legacy SHA-1 "ssh-rsa" signature. Non-RSA keys ignore the hash.
             let hash_alg = if matches!(key.algorithm(), russh::keys::Algorithm::Rsa { .. }) {
@@ -676,7 +682,7 @@ async fn authenticate_session(
     if !auth_result.success() {
         tracing::info!("[terminal.rs] Primary auth incomplete, trying keyboard-interactive");
         let stored_password = match auth_method {
-            AuthMethod::Password { password } => password.as_deref(),
+            AuthMethod::Password { password } => password.as_ref().map(|p| p.as_str()),
             _ => None,
         };
         let authed =
