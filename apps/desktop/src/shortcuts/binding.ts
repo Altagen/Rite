@@ -89,9 +89,20 @@ export function formatBinding(binding: Binding): string {
   return parts.join('+');
 }
 
-/** How a binding reads on this platform — what the settings table and tooltips show. */
+/** The arrow keys as their caps print them; `ArrowLeft` is the DOM's name, not a label. */
+const KEY_GLYPHS: Record<string, string> = {
+  ArrowLeft: '←',
+  ArrowRight: '→',
+  ArrowUp: '↑',
+  ArrowDown: '↓',
+};
+
+/** How a binding reads on this platform — what the settings table and tooltips show.
+ *  Display only: the stored text stays `formatBinding`'s, which the parser reads back. */
 export function displayBinding(binding: Binding, isMac: boolean): string {
-  return formatBinding(binding).replace('Mod', isMac ? 'Cmd' : 'Ctrl');
+  const parts = formatBinding(binding).split('+');
+  const key = parts.pop()!;
+  return [...parts, KEY_GLYPHS[key] ?? key].join('+').replace('Mod', isMac ? 'Cmd' : 'Ctrl');
 }
 
 /**

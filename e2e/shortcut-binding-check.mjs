@@ -99,6 +99,15 @@ check('what the user reads says Cmd on a Mac and Ctrl elsewhere', () => {
   assert.equal(displayBinding(b, PC), 'Ctrl+W');
 });
 
+check('an arrow reads as its glyph, and is still stored by its DOM name', () => {
+  const b = parseBinding('Mod+Alt+ArrowLeft');
+  assert.equal(displayBinding(b, PC), 'Ctrl+Alt+←');
+  assert.equal(displayBinding(parseBinding('Mod+Alt+ArrowDown'), MAC), 'Cmd+Alt+↓');
+  assert.equal(formatBinding(b), 'Mod+Alt+ArrowLeft');
+  // A chord ending in `+` itself is not a glyph case and must survive the split.
+  assert.equal(displayBinding(parseBinding('Mod+Shift+?'), PC), 'Ctrl+Shift+?');
+});
+
 console.log('\nmatching — where the platform bugs live:');
 
 check('Mod is Ctrl on a PC and Cmd on a Mac', () => {
@@ -211,7 +220,11 @@ console.log('\nthe shipped defaults:');
 check('every default parses', () => {
   for (const command of SHORTCUT_COMMANDS) {
     if (command.defaultBinding === undefined) continue;
-    assert.notEqual(parseBinding(command.defaultBinding), null, `${command.id}: ${command.defaultBinding}`);
+    assert.notEqual(
+      parseBinding(command.defaultBinding),
+      null,
+      `${command.id}: ${command.defaultBinding}`,
+    );
   }
 });
 
@@ -230,7 +243,11 @@ check('no default takes a chord the terminal needs', () => {
   // Mod+Shift+V is paste in gnome-terminal, konsole and xfce4-terminal, and the
   // vertical split used to be bound to exactly that.
   for (const [id, binding] of Object.entries(defaultBindings())) {
-    assert.equal(isReservedText(formatBinding(binding)), false, `${id} takes ${formatBinding(binding)}`);
+    assert.equal(
+      isReservedText(formatBinding(binding)),
+      false,
+      `${id} takes ${formatBinding(binding)}`,
+    );
   }
 });
 
@@ -247,7 +264,7 @@ check('copy and paste are reserved on every platform', () => {
    and z, which are the tty driver's own (SIGINT, SIGTSTP). So where Mod is Ctrl there is
    no bare Mod+letter left to take, and three shipped defaults had taken three of them:
    `Mod+W` over unix-word-rubout, `Mod+F` over forward-char, `Mod+K` over kill-line. */
-check('where Mod is Ctrl, no bare Mod+letter is the app\'s to take', () => {
+check("where Mod is Ctrl, no bare Mod+letter is the app's to take", () => {
   for (const letter of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
     assert.equal(
       isReservedText(`Mod+${letter}`, false),
@@ -301,7 +318,10 @@ check('the table carries one, so the optional field is exercised', () => {
   // Named rather than counted, so adding one is a decision somebody writes down here:
   // a chord-less command is reachable only from the palette, and shipping one by accident
   // means shipping something nobody can find.
-  assert.deepEqual(chordless.map((c) => c.id), ['settings.open', 'terminal.broadcast']);
+  assert.deepEqual(
+    chordless.map((c) => c.id),
+    ['settings.open', 'terminal.broadcast'],
+  );
 });
 
 check('it is still a command, so a chord can be assigned to it later', () => {
@@ -311,6 +331,9 @@ check('it is still a command, so a chord can be assigned to it later', () => {
   // lives in `store.ts`, which imports zustand and cannot be loaded here; what this holds
   // is that the list it reads contains every command and not only the bound ones.
   assert.ok(COMMAND_IDS.includes('settings.open'));
-  assert.deepEqual(COMMAND_IDS, SHORTCUT_COMMANDS.map((c) => c.id));
+  assert.deepEqual(
+    COMMAND_IDS,
+    SHORTCUT_COMMANDS.map((c) => c.id),
+  );
   assert.ok(COMMAND_IDS.length > Object.keys(defaultBindings()).length);
 });
