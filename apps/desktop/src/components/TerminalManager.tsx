@@ -15,7 +15,14 @@ import { Backend } from '../utils/backend';
 import { PaneContainer } from './PaneContainer';
 import { LayoutsMenu } from './LayoutsMenu';
 import { Tab } from '../types/pane';
-import { getAllSessions, getFocusedPane, getFirstLeafPane } from '../utils/paneTree';
+import {
+  getAllSessions,
+  getFocusedPane,
+  getFirstLeafPane,
+  isLeaf,
+  paneInDirection,
+  type FocusDirection,
+} from '../utils/paneTree';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { PaneDragProvider } from '../contexts/PaneDragContext';
 import { errorHandler, ErrorSeverity, ErrorCategory } from '../utils/errorHandler';
@@ -234,6 +241,16 @@ export function TerminalManager({
     () => focusedPane && void onSplitPane(focusedPane.id, 'vertical'),
     !!focusedPane,
   );
+  const focusToward = (direction: FocusDirection) => {
+    if (!focusedPane) return;
+    const next = paneInDirection(paneTree, focusedPane.id, direction);
+    if (next) onFocusPane(next.id);
+  };
+  const canMoveFocus = !!focusedPane && !!paneTree && !isLeaf(paneTree);
+  useShortcut('pane.focusLeft', () => focusToward('left'), canMoveFocus);
+  useShortcut('pane.focusRight', () => focusToward('right'), canMoveFocus);
+  useShortcut('pane.focusUp', () => focusToward('up'), canMoveFocus);
+  useShortcut('pane.focusDown', () => focusToward('down'), canMoveFocus);
 
   const handleDragStart = (e: React.DragEvent, tabId: string) => {
     setDraggedTabId(tabId);

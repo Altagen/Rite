@@ -590,6 +590,22 @@
         "search": {
           "label": "Search in pane",
           "description": "Opens the find bar over the focused terminal."
+        },
+        "focusLeft": {
+          "label": "Focus the pane on the left",
+          "description": "Moves the keyboard to the pane beside the focused one, on its left."
+        },
+        "focusRight": {
+          "label": "Focus the pane on the right",
+          "description": "Moves the keyboard to the pane beside the focused one, on its right."
+        },
+        "focusUp": {
+          "label": "Focus the pane above",
+          "description": "Moves the keyboard to the pane above the focused one."
+        },
+        "focusDown": {
+          "label": "Focus the pane below",
+          "description": "Moves the keyboard to the pane below the focused one."
         }
       },
       "vault": {

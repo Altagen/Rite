@@ -37,6 +37,7 @@ import {
   updateSession,
   extractPane,
   reorganizePane,
+  paneInDirection,
 } from '../apps/desktop/src/utils/paneTree.ts';
 
 const session = (name) => ({ id: `s-${name}`, connectionId: `c-${name}`, connectionName: name });
@@ -230,7 +231,10 @@ check('reorganising decides direction and order from the drop position', () => {
   let placed = findPaneById(out, out.children[0].id);
   assert.equal(out.children[0].type, 'split');
   assert.equal(out.children[0].direction, 'horizontal');
-  assert.deepEqual(getAllSessions(out.children[0]).map((s) => s.connectionName), ['c', 'a']);
+  assert.deepEqual(
+    getAllSessions(out.children[0]).map((s) => s.connectionName),
+    ['c', 'a'],
+  );
 
   // Dropping it below instead: vertical split, source second.
   ({ tree } = build());
@@ -238,7 +242,10 @@ check('reorganising decides direction and order from the drop position', () => {
   cPane = getAllPanes(tree).find((p) => p.session.connectionName === 'c');
   out = reorganizePane(tree, cPane.id, aPane.id, 'bottom');
   assert.equal(out.children[0].direction, 'vertical');
-  assert.deepEqual(getAllSessions(out.children[0]).map((s) => s.connectionName), ['a', 'c']);
+  assert.deepEqual(
+    getAllSessions(out.children[0]).map((s) => s.connectionName),
+    ['a', 'c'],
+  );
 
   // Every pane survives a move — a reorganise must never drop one.
   assert.equal(getAllPanes(out).length, 3);
@@ -287,7 +294,10 @@ const mockLeaf = (name) => ({ id: `m-${name}`, type: 'sftp', isFocused: false })
 check('isLeaf answers about shape, not about kind', () => {
   assert.equal(isLeaf(createTerminalPane(session('a'))), true);
   assert.equal(isLeaf(mockLeaf('a')), true);
-  assert.equal(isLeaf(createSplitPane('horizontal', createTerminalPane(session('a')), mockLeaf('b'))), false);
+  assert.equal(
+    isLeaf(createSplitPane('horizontal', createTerminalPane(session('a')), mockLeaf('b'))),
+    false,
+  );
 });
 
 check('a leaf of an unknown kind is a leaf to every traversal', () => {
@@ -350,12 +360,20 @@ check('the session helpers pass over a leaf that holds no session', () => {
 
   assert.deepEqual(names(tree), ['a']);
   assert.deepEqual(getSessionsInPane(tree, m.id), []);
-  assert.deepEqual(getSessionsInPane(tree, t.id).map((s) => s.connectionName), ['a']);
+  assert.deepEqual(
+    getSessionsInPane(tree, t.id).map((s) => s.connectionName),
+    ['a'],
+  );
 
   const renamed = updateSession(tree, 's-a', (s) => ({ ...s, connectionName: 'renamed' }));
   assert.deepEqual(names(renamed), ['renamed']);
   assert.deepEqual(renamed.children[1], m);
-  assert.equal(updateSession(m, 's-a', () => { throw new Error('must not be called'); }), m);
+  assert.equal(
+    updateSession(m, 's-a', () => {
+      throw new Error('must not be called');
+    }),
+    m,
+  );
 });
 
 // A kind that holds a session, which `mockLeaf` above deliberately does not. The agent
@@ -387,7 +405,10 @@ check('a leaf of another kind that holds a session is counted with the terminals
   const tree = createSplitPane('horizontal', t, g);
 
   assert.deepEqual(names(tree), ['a', 'b']);
-  assert.deepEqual(getSessionsInPane(tree, g.id).map((s) => s.connectionName), ['b']);
+  assert.deepEqual(
+    getSessionsInPane(tree, g.id).map((s) => s.connectionName),
+    ['b'],
+  );
 });
 
 check('and it is updated like one, whatever the kind', () => {
@@ -438,6 +459,117 @@ check('closing a split by its id: a child collapses, the root does not', () => {
   assert.deepEqual(names(tree), ['a', 'c', 'b']);
   assert.deepEqual(names(closePane(tree, tree.children[0].id)), ['b']);
   assert.deepEqual(leafIds(closePane(tree, tree.id)), leafIds(tree));
+});
+
+// ── Moving focus by direction (pane.focusLeft/Right/Up/Down) ──────────────────────
+const leaf = (name) => createTerminalPane(session(name));
+const toward = (tree, from, dir) => {
+  const id = getAllPanes(tree).find((p) => p.session.connectionName === from).id;
+  return paneInDirection(tree, id, dir)?.session.connectionName ?? null;
+};
+
+check('side by side: right goes right, left comes back, the edges go nowhere', () => {
+  const tree = createSplitPane('horizontal', leaf('a'), leaf('b'));
+  assert.equal(toward(tree, 'a', 'right'), 'b');
+  assert.equal(toward(tree, 'b', 'left'), 'a');
+  assert.equal(toward(tree, 'a', 'left'), null);
+  assert.equal(toward(tree, 'b', 'right'), null);
+  assert.equal(toward(tree, 'a', 'up'), null);
+  assert.equal(toward(tree, 'a', 'down'), null);
+});
+
+check('stacked: down goes down, up comes back', () => {
+  const tree = createSplitPane('vertical', leaf('top'), leaf('bottom'));
+  assert.equal(toward(tree, 'top', 'down'), 'bottom');
+  assert.equal(toward(tree, 'bottom', 'up'), 'top');
+  assert.equal(toward(tree, 'top', 'right'), null);
+});
+
+check('a 2x2 grid built as two columns crosses subtrees, which a sibling walk cannot', () => {
+  // Columns first: the top-right pane is not top-left's sibling, it is its cousin.
+  const tree = createSplitPane(
+    'horizontal',
+    createSplitPane('vertical', leaf('tl'), leaf('bl')),
+    createSplitPane('vertical', leaf('tr'), leaf('br')),
+  );
+  assert.equal(toward(tree, 'tl', 'right'), 'tr');
+  assert.equal(toward(tree, 'bl', 'right'), 'br');
+  assert.equal(toward(tree, 'tr', 'left'), 'tl');
+  assert.equal(toward(tree, 'br', 'up'), 'tr');
+  assert.equal(toward(tree, 'tl', 'down'), 'bl');
+});
+
+check('from a tall pane, the neighbour level with its middle wins', () => {
+  // a | (b over c), with b taking 70%: a's middle (0.5) is inside b.
+  const tree = createSplitPane(
+    'horizontal',
+    leaf('a'),
+    createSplitPane('vertical', leaf('b'), leaf('c'), 0.7),
+  );
+  assert.equal(toward(tree, 'a', 'right'), 'b');
+  // With b at 30%, the middle is in c.
+  const other = createSplitPane(
+    'horizontal',
+    leaf('a'),
+    createSplitPane('vertical', leaf('b'), leaf('c'), 0.3),
+  );
+  assert.equal(toward(other, 'a', 'right'), 'c');
+  // And both come back to a.
+  assert.equal(toward(tree, 'c', 'left'), 'a');
+  assert.equal(toward(other, 'b', 'left'), 'a');
+});
+
+check('straight across beats a bigger neighbour beside the line', () => {
+  // a | (b 45% over (c 10% over d)): a's middle (0.5) falls in the thin c, while b
+  // shares more of a's edge. Straight across wins, so the arrow goes where the eye does.
+  const tree = createSplitPane(
+    'horizontal',
+    leaf('a'),
+    createSplitPane(
+      'vertical',
+      leaf('b'),
+      createSplitPane('vertical', leaf('c'), leaf('d'), 0.1 / 0.55),
+      0.45,
+    ),
+  );
+  assert.equal(toward(tree, 'a', 'right'), 'c');
+});
+
+check('a pane meeting this one only at a corner is never the answer', () => {
+  // (a over b) | (c over d), all halves: d touches a's right edge only at a's corner.
+  const tree = createSplitPane(
+    'horizontal',
+    createSplitPane('vertical', leaf('a'), leaf('b')),
+    createSplitPane('vertical', leaf('c'), leaf('d')),
+  );
+  assert.equal(toward(tree, 'a', 'right'), 'c');
+  assert.equal(toward(tree, 'b', 'right'), 'd');
+  assert.equal(toward(tree, 'd', 'left'), 'b');
+});
+
+check('a tie on both counts goes to the leftmost or topmost pane', () => {
+  // (a1 | a2) over b: b's middle sits exactly on the a1/a2 border and both share as much
+  // of b's top edge. Without a fixed rule the answer would hang on the tree's order.
+  const tree = createSplitPane(
+    'vertical',
+    createSplitPane('horizontal', leaf('a1'), leaf('a2')),
+    leaf('b'),
+  );
+  assert.equal(toward(tree, 'b', 'up'), 'a1');
+  // The same tie sideways: (c1 over c2) right of e goes to the top one.
+  const side = createSplitPane(
+    'horizontal',
+    leaf('e'),
+    createSplitPane('vertical', leaf('c1'), leaf('c2')),
+  );
+  assert.equal(toward(side, 'e', 'right'), 'c1');
+});
+
+check('an unknown pane, an empty tree and a lone pane all answer null', () => {
+  const lone = leaf('only');
+  assert.equal(paneInDirection(null, 'x', 'left'), null);
+  assert.equal(paneInDirection(lone, 'nope', 'left'), null);
+  assert.equal(paneInDirection(lone, lone.id, 'right'), null);
 });
 
 console.log(failures === 0 ? '\npane tree: all checks passed' : `\npane tree: ${failures} FAILED`);

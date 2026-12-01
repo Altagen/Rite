@@ -590,6 +590,22 @@
         "search": {
           "label": "Rechercher dans le panneau",
           "description": "Ouvre la barre de recherche par-dessus le terminal actif."
+        },
+        "focusLeft": {
+          "label": "Panneau de gauche",
+          "description": "Donne le clavier au panneau à gauche du panneau actif."
+        },
+        "focusRight": {
+          "label": "Panneau de droite",
+          "description": "Donne le clavier au panneau à droite du panneau actif."
+        },
+        "focusUp": {
+          "label": "Panneau du dessus",
+          "description": "Donne le clavier au panneau au-dessus du panneau actif."
+        },
+        "focusDown": {
+          "label": "Panneau du dessous",
+          "description": "Donne le clavier au panneau sous le panneau actif."
         }
       },
       "vault": {
