@@ -648,7 +648,8 @@ profile exists, and it would teach the wrong shape in the meantime.
 - [ ] Terminal zoom mode (focus one pane fullscreen temporarily)
 - [ ] Pane synchronization by selection — the mode ships scoped to a tab's panes, as
       tmux's `synchronize-panes` is; choosing arbitrary panes across tabs is the rest
-- [ ] Smart pane focus navigation (vim-like hjkl or arrow keys)
+- [x] Pane focus navigation — 0.2.11: Ctrl+Alt+arrows (Cmd+Option on a Mac) move the
+      keyboard to the pane on that side, by geometry, no wrap; remappable
 - [ ] Pane history/undo (restore closed panes)
 - [ ] Tab groups/workspaces (organize tabs into projects)
 - [ ] Session restore on app restart (persist all tabs and panes)
