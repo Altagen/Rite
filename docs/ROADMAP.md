@@ -150,8 +150,9 @@ code.
   compile error rather than a pane that renders as nothing — and with a second kind
   added and nothing else touched, that missing line is the *only* thing the compiler
   asks for.
-- [ ] Command palette: searching more than commands. The palette itself ships (Mod+K,
-      every command that has a handler, availability answering itself), and these are the
+- [ ] Command palette: searching more than commands. The palette itself ships
+      (Mod+Shift+Space since 0.2.11, every command that has a handler, availability
+      answering itself), and these are the
       two sources it does not reach yet
   - [x] Connection search — 0.2.10: a saved machine is found by name, address,
         collection or label once something is typed, after the commands; Enter connects
@@ -212,7 +213,7 @@ code.
 - [x] Known-hosts management — Settings → SSH lists what the caller trusts and forgets a
   key (`GET`/`DELETE /api/ssh/host-keys`, per member, ADR 0021 addendum), so a rotated key
   becomes a first contact again. Shipped with the per-member trust; ticked, and given its
-  UI test, in 0.2.10
+  UI test, in 0.2.10. Sorted and filterable since 0.2.11
 - [ ] Secure credential storage review
 
 ### 🖥️ Terminal Improvements (Priority: HIGH)
@@ -257,7 +258,8 @@ code.
   - [ ] Basic preferences (theme, font)
 - [ ] Error handling improvements
 - [x] Quick switcher — Ctrl+Tab and Ctrl+Shift+Tab step through the strip and wrap; both
-      remappable. 0.2.10 walked the tabs most recent first, which read as the wrong direction
+      remappable. The WebUI uses Alt+PageDown and Alt+PageUp, since the browser keeps
+      Ctrl+Tab. 0.2.10 walked the tabs most recent first, which read as the wrong direction
 
 ### 🎨 Styling: one place for it (Priority: HIGH)
 
