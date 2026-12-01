@@ -60,6 +60,7 @@ export function getTerminalThemeName(): TerminalThemeName {
 
 /** What a terminal looks like when the workspace document says nothing. */
 export const DEFAULT_FONT_SIZE = 14;
+export const DEFAULT_FONT_FAMILY = 'JetBrains Mono, Fira Code, monospace';
 
 /**
  * The look the workspace document asks for (`[terminal]`, ADR 0023), as xterm options.
@@ -68,6 +69,9 @@ export const DEFAULT_FONT_SIZE = 14;
 export function terminalLook(t: TerminalSection) {
   return {
     fontSize: t.fontSize ?? DEFAULT_FONT_SIZE,
+    // The chosen fonts first, the shipped ones behind: a name this machine lacks falls
+    // through to a monospace face instead of the browser's proportional default.
+    fontFamily: t.fontFamily ? `${t.fontFamily}, ${DEFAULT_FONT_FAMILY}` : DEFAULT_FONT_FAMILY,
     cursorStyle: t.cursorStyle ?? 'block',
     cursorBlink: t.cursorBlink ?? true,
   } as const;
@@ -98,7 +102,6 @@ class TerminalPool {
     const themeName = getTerminalThemeName();
     const term = new XTerm({
       ...terminalLook(useLayouts.getState().terminal),
-      fontFamily: 'JetBrains Mono, Fira Code, monospace',
       theme: THEMES[themeName],
       scrollback: 10000,
       allowTransparency: themeName === 'translucent',

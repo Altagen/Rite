@@ -308,6 +308,8 @@
     "knownHostsForgetErr": "Impossible d'oublier cet hôte",
     "knownHostsSeen": "vu {when}",
     "knownHostsNever": "pas revu depuis l'approbation",
+    "knownHostsFilter": "Filtrer par hôte, port ou empreinte",
+    "knownHostsNoMatch": "Aucun hôte de confiance ne correspond.",
     "copyMode": "Copier et coller",
     "copyModeNameChord": "Raccourci",
     "copyModeNameSelect": "Sélectionner pour copier",
@@ -324,6 +326,9 @@
     "copyModeNameRightCopyPaste": "Le clic droit copie, puis colle",
     "copyModeRightCopyPaste": "Sélectionner ne fait rien en soi. Le clic droit copie la sélection et la lève ; sans sélection, il colle. Windows Terminal et mintty.",
     "fontSize": "Taille de police du terminal",
+    "fontFamily": "Police du terminal",
+    "fontFamilyDesc": "Noms de polices séparés par des virgules, essayés dans l'ordre avant les polices livrées. Vide : JetBrains Mono.",
+    "fontFamilyRefused": "Lettres, chiffres, espaces, virgules, points et tirets uniquement.",
     "terminalLookFile": "Défini dans le document workspace.",
     "terminalLookDefault": "La valeur livrée par défaut.",
     "cursorStyle": "Forme du curseur",
@@ -585,6 +590,22 @@
         "search": {
           "label": "Rechercher dans le panneau",
           "description": "Ouvre la barre de recherche par-dessus le terminal actif."
+        },
+        "focusLeft": {
+          "label": "Panneau de gauche",
+          "description": "Donne le clavier au panneau à gauche du panneau actif."
+        },
+        "focusRight": {
+          "label": "Panneau de droite",
+          "description": "Donne le clavier au panneau à droite du panneau actif."
+        },
+        "focusUp": {
+          "label": "Panneau du dessus",
+          "description": "Donne le clavier au panneau au-dessus du panneau actif."
+        },
+        "focusDown": {
+          "label": "Panneau du dessous",
+          "description": "Donne le clavier au panneau sous le panneau actif."
         }
       },
       "vault": {
@@ -618,13 +639,13 @@
         }
       },
       "tab": {
-        "recent": {
-          "label": "Onglet précédent",
-          "description": "Revient à l'onglet utilisé avant celui-ci ; maintenu, chaque appui remonte d'un cran."
+        "next": {
+          "label": "Onglet suivant",
+          "description": "L'onglet à droite dans la barre ; après le dernier, le premier."
         },
-        "recentBack": {
-          "label": "Onglet précédent, dans l'autre sens",
-          "description": "Parcourt les onglets récents dans l'ordre inverse."
+        "previous": {
+          "label": "Onglet précédent",
+          "description": "L'onglet à gauche dans la barre ; avant le premier, le dernier."
         }
       }
     },

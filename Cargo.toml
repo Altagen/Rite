@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.10"
+version = "0.2.11"
 edition = "2024"
 rust-version = "1.85"
 authors = ["Ange Cesari"]
@@ -29,7 +29,7 @@ toml = "1.2"
 # Crypto
 argon2 = "0.5"
 chacha20poly1305 = "0.11"
-zeroize = { version = "1.8", features = ["derive"] }
+zeroize = { version = "1.8", features = ["derive", "serde"] }
 
 # SSH
 russh = "0.65"

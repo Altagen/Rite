@@ -150,14 +150,15 @@ code.
   compile error rather than a pane that renders as nothing — and with a second kind
   added and nothing else touched, that missing line is the *only* thing the compiler
   asks for.
-- [ ] Command palette: searching more than commands. The palette itself ships (Mod+K,
-      every command that has a handler, availability answering itself), and these are the
+- [ ] Command palette: searching more than commands. The palette itself ships
+      (Mod+Shift+Space since 0.2.11, every command that has a handler, availability
+      answering itself), and these are the
       two sources it does not reach yet
   - [x] Connection search — 0.2.10: a saved machine is found by name, address,
         collection or label once something is typed, after the commands; Enter connects
   - [ ] Command history search
 - [ ] **Terminal customization**
-  - [ ] Font family selection — a value in the profile, not a picker (see Layouts)
+  - [x] Font family selection — 0.2.11: `[terminal] fontFamily`, a typed font list, not a picker
   - [x] Font size adjustment — 0.2.10: `[terminal] fontSize`, written by Settings
   - [ ] Color scheme selector — two themes, app and terminal, as token sets (see Layouts)
   - [x] Cursor style configuration — 0.2.10: `[terminal] cursorStyle` and `cursorBlink`
@@ -174,23 +175,21 @@ code.
       it dies with it — no secret at rest, and the operator chooses the password. It
       changes the bootstrap contract (what a fresh instance accepts, and from whom), so it
       needs an ADR before any code
-- [ ] **Wipe an SSH password and passphrase from memory after use.** Two different
-      protections get confused here, so both are written down.
-      - **Never logged — DONE, for both.** `AuthMethod` has a hand-written `Debug`
+- [x] **Wipe an SSH password and passphrase from memory after use** — 0.2.11, for the Rust
+      side. Two different protections get confused here, so both are written down.
+      - **Never logged — done, for both.** `AuthMethod` has a hand-written `Debug`
         (`connection.rs`), written because the derived one printed the password and the
-        passphrase. Nothing about that is pending.
-      - **Zeroized in memory — done for KEYS only.** `MasterKey` is `ZeroizeOnDrop` and
-        the server's held vault key is `Zeroizing<[u8; 32]>`, wiped on lock, logout and
-        idle, with tests. An SSH password and a key passphrase are `Option<String>` and
-        are dropped without being wiped.
-      - **The browser half cannot be done at all**, and that bounds the item: a JavaScript
-        string is immutable and the garbage collector copies it where it likes, so a
-        password typed in the web UI cannot be wiped by anyone. Whatever is built here
-        covers the Rust side, and saying otherwise would promise more than the platform
-        allows.
-      - Cost, measured rather than guessed: `password` appears 28 times in
-        `connection.rs` alone and the value crosses serde, the vault, the HTTP API and the
-        TypeScript boundary — so a zeroizing wrapper means custom serde, not a type swap.
+        passphrase.
+      - **Zeroized in memory — done.** `MasterKey` is `ZeroizeOnDrop` and the server's held
+        vault key is `Zeroizing<[u8; 32]>`, wiped on lock, logout and idle. Since 0.2.11 an
+        SSH password, a key passphrase and a carried private key are `SecretString`
+        (`Zeroizing<String>`, serialised as the same JSON string), and so is a key file
+        read from disk to authenticate. `every_carried_secret_is_wiped_on_drop` stops
+        compiling if one goes back to a plain `String`.
+      - **What it cannot reach**, and nothing in Rust can: the HTTP body that brought the
+        value, the buffers serde passed it through, the `String` copy `russh` takes to
+        authenticate, and anything a browser held — a JavaScript string is immutable and
+        the garbage collector copies it where it likes.
 - [ ] **Throttle logins by address, not only by username** — decided and deferred, see
       ADR 0026. The counter keys on the username, so five failures against one account
       lock it; a single common password tried against a thousand *different* usernames
@@ -214,7 +213,7 @@ code.
 - [x] Known-hosts management — Settings → SSH lists what the caller trusts and forgets a
   key (`GET`/`DELETE /api/ssh/host-keys`, per member, ADR 0021 addendum), so a rotated key
   becomes a first contact again. Shipped with the per-member trust; ticked, and given its
-  UI test, in 0.2.10
+  UI test, in 0.2.10. Sorted and filterable since 0.2.11
 - [ ] Secure credential storage review
 
 ### 🖥️ Terminal Improvements (Priority: HIGH)
@@ -258,8 +257,9 @@ code.
       UI; what is missing is a first-run path offering preferences and an import
   - [ ] Basic preferences (theme, font)
 - [ ] Error handling improvements
-- [x] Quick switcher (Ctrl+Tab for recent tabs) — 0.2.10: most recent first, held to walk
-      further, Ctrl+Shift+Tab the other way; both remappable
+- [x] Quick switcher — Ctrl+Tab and Ctrl+Shift+Tab step through the strip and wrap; both
+      remappable. The WebUI uses Alt+PageDown and Alt+PageUp, since the browser keeps
+      Ctrl+Tab. 0.2.10 walked the tabs most recent first, which read as the wrong direction
 
 ### 🎨 Styling: one place for it (Priority: HIGH)
 
@@ -648,7 +648,8 @@ profile exists, and it would teach the wrong shape in the meantime.
 - [ ] Terminal zoom mode (focus one pane fullscreen temporarily)
 - [ ] Pane synchronization by selection — the mode ships scoped to a tab's panes, as
       tmux's `synchronize-panes` is; choosing arbitrary panes across tabs is the rest
-- [ ] Smart pane focus navigation (vim-like hjkl or arrow keys)
+- [x] Pane focus navigation — 0.2.11: Ctrl+Alt+arrows (Cmd+Option on a Mac) move the
+      keyboard to the pane on that side, by geometry, no wrap; remappable
 - [ ] Pane history/undo (restore closed panes)
 - [ ] Tab groups/workspaces (organize tabs into projects)
 - [ ] Session restore on app restart (persist all tabs and panes)

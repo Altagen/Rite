@@ -1612,7 +1612,87 @@ def scenario_design(wid):
         shot("design-deleted")
 
 
+def scenario_chords(wid):
+    """The default chords, pressed as real keys in WebKitGTK.
+
+    The browser suite runs Chromium, and two engines disagree about keys: WebKitGTK reports
+    Shift+Tab as `key: 'Unidentified'`, so Ctrl+Shift+Tab shipped dead in 0.2.10 while
+    every Playwright test of it passed. This presses the chords the way a person does.
+
+    Locked first, with no vault, because the workspace works without one (base-first,
+    ADR 0014) and these chords used to switch off there; then with a vault open.
+    """
+    print("\nchords — real keys in the real webview")
+    for i in range(3):
+        check(f"terminal {i + 1} opens", open_terminal())
+    focus(wid)
+    tabs = "JSON.stringify([...document.querySelectorAll('[data-testid=tab]')].map(t => t.dataset.active === 'true'))"
+    palette = "!!document.querySelector('[data-testid=command-palette]')"
+
+    def active():
+        return json.loads(js(tabs)).index(True)
+
+    def walk(state):
+        js("document.querySelector('.xterm-helper-textarea')?.focus(); 1")
+        start = active()
+        press("ctrl+Tab")
+        check(f"{state}: Ctrl+Tab steps right", active() == (start + 1) % 3, f"{start} -> {active()}")
+        press("ctrl+shift+Tab")
+        check(f"{state}: Ctrl+Shift+Tab steps back", active() == start, f"-> {active()}")
+        press("ctrl+shift+space")
+        check(f"{state}: Ctrl+Shift+Space opens the palette", js(palette))
+        press("Escape")
+        check(f"{state}: Escape closes it", not js(palette))
+
+    walk("no vault")
+
+    # A vault, through the same screens a person meets: the sidebar's button, the dialog's
+    # submit, then the master password twice.
+    click_text("Create local vault")
+    time.sleep(0.8)
+    js(
+        "(() => { const bs = Array.from(document.querySelectorAll('button'))"
+        "   .filter(b => (b.textContent || '').trim() === 'Create vault');"
+        " bs[bs.length - 1]?.click(); })()"
+    )
+    time.sleep(1.5)
+    for sel in ("#password", "#confirmPassword"):
+        js(
+            "(() => { const i = document.querySelector('" + sel + "'); if (!i) return;"
+            " Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')"
+            "   .set.call(i, 'bench-vault-123');"
+            " i.dispatchEvent(new Event('input', { bubbles: true })); })()"
+        )
+        time.sleep(0.3)
+    js("document.querySelector('form button[type=submit]')?.click(); 1")
+    time.sleep(2.5)
+    check("a vault is open", js("!!document.querySelector('[data-testid=vault-pastille]') && !document.querySelector('[data-testid=vault-primary-action]')"))
+    # The window moves onto the new vault and starts with no pane, so three again.
+    for i in range(3):
+        check(f"terminal {i + 1} opens in the vault", open_terminal())
+    focus(wid)
+    walk("vault open")
+
+    # Ctrl+Alt+arrows between panes. Measured as the terminal holding the keyboard, not the
+    # ring: a split used to leave the ring on the new pane and the keys in the old one.
+    held = "[...document.querySelectorAll('.xterm')].findIndex(e => e.contains(document.activeElement))"
+    count = "document.querySelectorAll('.xterm').length"
+    before = js(count)
+    press("ctrl+shift+h")
+    time.sleep(2.5)
+    check("Ctrl+Shift+H splits the pane", js(count) == before + 1, f"{before} -> {js(count)}")
+    right = js(held)
+    # DOM order is left, right: the new pane is at the old count.
+    check("the new pane holds the keyboard", right == before, f"index {right}")
+    press("ctrl+alt+Left")
+    check("Ctrl+Alt+Left moves the keyboard left", js(held) == right - 1, f"{right} -> {js(held)}")
+    press("ctrl+alt+Right")
+    check("Ctrl+Alt+Right moves it back", js(held) == right, f"-> {js(held)}")
+    shot("chords")
+
+
 SCENARIOS = {
+    "chords": scenario_chords,
     "design": scenario_design,
     "probe": scenario_probe,
     "size": scenario_size,

@@ -347,7 +347,7 @@ fn hop(port: u16) -> (Connection, AuthMethod) {
     (
         jump_connection(port),
         AuthMethod::Password {
-            password: Some(PASS.into()),
+            password: Some(PASS.to_string().into()),
         },
     )
 }
@@ -400,7 +400,7 @@ fn test_connection(port: u16) -> Connection {
         port,
         username: USER.into(),
         auth_method: AuthMethod::Password {
-            password: Some(PASS.into()),
+            password: Some(PASS.to_string().into()),
         },
         metadata: ConnectionMetadata {
             color: None,
@@ -439,7 +439,7 @@ async fn ssh_session_connects_authenticates_and_round_trips() {
     let session = SshSession::connect(
         test_connection(port),
         AuthMethod::Password {
-            password: Some(PASS.into()),
+            password: Some(PASS.to_string().into()),
         },
         events,
         pool,
@@ -568,7 +568,7 @@ async fn open_saved_machine(
             port,
             username: USER.into(),
             auth_method: AuthMethod::Password {
-                password: Some(PASS.into()),
+                password: Some(PASS.to_string().into()),
             },
             color: None,
             icon: None,
@@ -634,7 +634,7 @@ async fn ssh_session_runs_one_program_under_a_pty() {
     let session = SshSession::connect(
         test_connection(port),
         AuthMethod::Password {
-            password: Some(PASS.into()),
+            password: Some(PASS.to_string().into()),
         },
         events,
         pool,
@@ -717,7 +717,7 @@ async fn ssh_session_rejects_changed_host_key() {
     let result = SshSession::connect(
         test_connection(port),
         AuthMethod::Password {
-            password: Some(PASS.into()),
+            password: Some(PASS.to_string().into()),
         },
         events,
         pool,
@@ -813,7 +813,7 @@ async fn ssh_session_fails_cleanly_on_refused_connection() {
     let result = SshSession::connect(
         test_connection(dead_port),
         AuthMethod::Password {
-            password: Some(PASS.into()),
+            password: Some(PASS.to_string().into()),
         },
         events,
         pool,
@@ -983,7 +983,7 @@ async fn ssh_session_completes_keyboard_interactive_via_provider() {
     let session = SshSession::connect(
         test_connection(port),
         AuthMethod::Password {
-            password: Some(PASS.into()),
+            password: Some(PASS.to_string().into()),
         },
         events,
         pool,
@@ -1019,7 +1019,7 @@ async fn ssh_session_autoanswers_keyboard_interactive_password() {
     let session = SshSession::connect(
         test_connection(port),
         AuthMethod::Password {
-            password: Some(PASS.into()),
+            password: Some(PASS.to_string().into()),
         },
         events,
         pool,
@@ -1234,7 +1234,7 @@ async fn ssh_session_connects_through_a_jump_host() {
     let session = SshSession::connect(
         test_connection(target_port),
         AuthMethod::Password {
-            password: Some(PASS.into()),
+            password: Some(PASS.to_string().into()),
         },
         events,
         pool,
@@ -1244,7 +1244,7 @@ async fn ssh_session_connects_through_a_jump_host() {
         vec![(
             jump_connection(bastion_port),
             AuthMethod::Password {
-                password: Some(PASS.into()),
+                password: Some(PASS.to_string().into()),
             },
         )],
         RemoteProgram::Shell,
@@ -1290,7 +1290,7 @@ async fn ssh_session_connects_through_two_jump_hosts() {
     let session = SshSession::connect(
         test_connection(target_port),
         AuthMethod::Password {
-            password: Some(PASS.into()),
+            password: Some(PASS.to_string().into()),
         },
         events,
         pool,
@@ -1301,13 +1301,13 @@ async fn ssh_session_connects_through_two_jump_hosts() {
             (
                 jump_connection(b1_port),
                 AuthMethod::Password {
-                    password: Some(PASS.into()),
+                    password: Some(PASS.to_string().into()),
                 },
             ),
             (
                 jump_connection(b2_port),
                 AuthMethod::Password {
-                    password: Some(PASS.into()),
+                    password: Some(PASS.to_string().into()),
                 },
             ),
         ],
@@ -1380,7 +1380,7 @@ async fn local_port_forward_tunnels_tcp() {
             port: ssh_port,
             username: USER.into(),
             auth_method: AuthMethod::Password {
-                password: Some(PASS.into()),
+                password: Some(PASS.to_string().into()),
             },
             color: None,
             icon: None,
@@ -1459,7 +1459,7 @@ async fn quick_remote_command_captures_output_and_exit_status() {
         .run_quick_remote_command(
             test_connection(port),
             AuthMethod::Password {
-                password: Some(PASS.into()),
+                password: Some(PASS.to_string().into()),
             },
             events.clone(),
             "docker ps",
@@ -1479,7 +1479,7 @@ async fn quick_remote_command_captures_output_and_exit_status() {
         .run_quick_remote_command(
             test_connection(port),
             AuthMethod::Password {
-                password: Some(PASS.into()),
+                password: Some(PASS.to_string().into()),
             },
             events,
             "fail",
@@ -1515,7 +1515,7 @@ async fn a_silent_command_still_reports_that_it_succeeded() {
         .run_quick_remote_command(
             test_connection(port),
             AuthMethod::Password {
-                password: Some(PASS.into()),
+                password: Some(PASS.to_string().into()),
             },
             events,
             "silent",
@@ -1549,7 +1549,7 @@ async fn quick_remote_command_runs_through_a_jump_host() {
         .run_quick_remote_command(
             test_connection(target_port),
             AuthMethod::Password {
-                password: Some(PASS.into()),
+                password: Some(PASS.to_string().into()),
             },
             events,
             "systemctl list-units",
@@ -1588,7 +1588,7 @@ async fn quick_session_connects_through_a_jump_host() {
         .create_quick_ssh_session(
             test_connection(target_port),
             AuthMethod::Password {
-                password: Some(PASS.into()),
+                password: Some(PASS.to_string().into()),
             },
             events,
             None,
@@ -1660,7 +1660,7 @@ async fn quick_local_forward_tunnels_tcp_through_a_jump_host() {
         .start_quick_local_forward(
             test_connection(ssh_port),
             AuthMethod::Password {
-                password: Some(PASS.into()),
+                password: Some(PASS.to_string().into()),
             },
             vec![hop(bastion_port)],
             "127.0.0.1",

@@ -260,7 +260,7 @@ interface LayoutsState {
   /** Write one more `[terminal]` key, or remove it with `null` to fall back to the
    *  shipped behaviour. Same arrangement as the two above. */
   setTerminalKey: (
-    key: 'fontSize' | 'cursorStyle' | 'cursorBlink' | 'pasteConfirm',
+    key: 'fontSize' | 'fontFamily' | 'cursorStyle' | 'cursorBlink' | 'pasteConfirm',
     value: string | boolean | null,
   ) => Promise<void>;
   /** Flip the reader's switch, then re-read. */

@@ -5,7 +5,7 @@
  */
 
 import type { SplitTarget } from '../types/pane';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
@@ -173,6 +173,36 @@ export function Terminal({
     connectionNameRef.current = connectionName;
   }, [connectionId, connectionName]);
 
+  // Read inside the attach's async closure, which outlives the render that started it.
+  // A layout effect, so it is current before the attach's requestAnimationFrame runs.
+  const isFocusedRef = useRef(isFocused);
+  useLayoutEffect(() => {
+    isFocusedRef.current = isFocused;
+  }, [isFocused]);
+
+  /**
+   * Whether this pane may take the focus now, after an attach that awaited the backend.
+   *
+   * Only from nothing or from another terminal. By the time a reattach resolves the palette
+   * or a dialog may have opened, and taking the focus from its input left the palette open
+   * with the keys going to the shell.
+   *
+   * And never when the tree says another pane is the focused one. A split remounts the pane
+   * that was split, whose reattach then took the keyboard back from the pane just opened:
+   * the ring on one pane, the keys going to the other. `undefined` is a caller that does not
+   * track focus, which keeps the old behaviour.
+   */
+  const mayTakeFocus = () => {
+    if (isFocusedRef.current === false) return false;
+    const active = document.activeElement;
+    return (
+      !active ||
+      active === document.body ||
+      active.classList.contains('xterm-helper-textarea') ||
+      !!terminalRef.current?.contains(active)
+    );
+  };
+
   // Helper to focus the terminal's textarea
   const focusTerminalTextarea = () => {
     if (!terminalRef.current) return;
@@ -255,8 +285,10 @@ export function Terminal({
     const term = xtermRef.current;
     if (!term) return;
     const want = terminalLook(look);
-    const resized = term.options.fontSize !== want.fontSize;
+    const resized =
+      term.options.fontSize !== want.fontSize || term.options.fontFamily !== want.fontFamily;
     term.options.fontSize = want.fontSize;
+    term.options.fontFamily = want.fontFamily;
     term.options.cursorStyle = want.cursorStyle;
     // A pane that ended stays still: its cursor blinks again on reconnect, not before.
     if (!term.options.disableStdin) term.options.cursorBlink = want.cursorBlink;
@@ -338,7 +370,7 @@ export function Terminal({
       // IMPORTANT: Focus the terminal after reattach/init to enable keyboard input
       // We use requestAnimationFrame to ensure the DOM is fully rendered
       requestAnimationFrame(() => {
-        // Focus the terminal
+        if (!mayTakeFocus()) return;
         term.focus();
         focusTerminalTextarea();
       });
@@ -634,6 +666,7 @@ export function Terminal({
         // Focus the terminal when reattaching
         if (xtermRef.current) {
           requestAnimationFrame(() => {
+            if (!mayTakeFocus()) return;
             xtermRef.current?.focus();
             focusTerminalTextarea();
           });

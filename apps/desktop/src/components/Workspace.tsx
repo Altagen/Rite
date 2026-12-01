@@ -218,13 +218,14 @@ export function Workspace({
   // The palette, and one action reachable only through it. Registering `settings.open`
   // here is what makes it runnable at all: the registry holds a command while a mounted
   // component implements it, and this is the component that always is (see
-  // `shortcuts/registry.ts`). Both are off while the vault is locked — nothing behind the
-  // lock screen is worth running, and listing it would say otherwise.
+  // `shortcuts/registry.ts`). They run locked too: the workspace is usable without a vault
+  // (base-first, ADR 0014), and with these off a fresh install had no palette, no Settings
+  // chord and no Ctrl+Tab until a vault existed.
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [cheatsheetOpen, setCheatsheetOpen] = useState(false);
-  useShortcut('palette.open', () => setPaletteOpen(true), !isLocked);
-  useShortcut('settings.open', () => setShowSettings(true), !isLocked);
-  useShortcut('shortcuts.cheatsheet', () => setCheatsheetOpen(true), !isLocked);
+  useShortcut('palette.open', () => setPaletteOpen(true));
+  useShortcut('settings.open', () => setShowSettings(true));
+  useShortcut('shortcuts.cheatsheet', () => setCheatsheetOpen(true));
 
   /**
    * Broadcasting: every keystroke in the active tab also reaches its other panes.
@@ -244,7 +245,7 @@ export function Workspace({
   useShortcut(
     'terminal.broadcast',
     () => activeTabId && toggleBroadcast(activeTabId, activeSessions(activeTabId)),
-    !isLocked && !!activeTabId,
+    !!activeTabId,
   );
   useEffect(() => {
     if (!broadcastTab) return;
@@ -278,62 +279,20 @@ export function Workspace({
   );
 
   /**
-   * Ctrl+Tab: back to the tab used before this one, the way a browser or an editor does.
+   * Ctrl+Tab: the next tab in the strip, Ctrl+Shift+Tab the one before, wrapping at the ends.
    *
-   * Tabs are remembered most recent first. While the modifier is held each press walks one
-   * further down that order, which stays frozen for the walk — or the second press would
-   * come straight back to where the first one left. Letting go of the modifier ends the
-   * walk and puts the tab it stopped on first. Run from the palette, with no key held,
-   * a press is a whole walk on its own.
+   * Strip order, not most-recent-first. 0.2.10 shipped the recent order, and with tabs
+   * opened left to right its first press went left, which read as the wrong direction.
    */
-  const recentTabsRef = useRef<string[]>([]);
-  const tabWalkRef = useRef<{ order: string[]; at: number } | null>(null);
-  useEffect(() => {
-    if (!activeTabId || tabWalkRef.current) return;
-    recentTabsRef.current = [
-      activeTabId,
-      ...recentTabsRef.current.filter((id) => id !== activeTabId),
-    ];
-  }, [activeTabId]);
-  const endTabWalk = () => {
-    const walk = tabWalkRef.current;
-    if (!walk) return;
-    tabWalkRef.current = null;
-    const landed = walk.order[walk.at];
-    recentTabsRef.current = [landed, ...recentTabsRef.current.filter((id) => id !== landed)];
+  const stepTab = (dir: 1 | -1) => {
+    const at = tabGroups.findIndex((t) => t.id === activeTabId);
+    const next = tabGroups[(Math.max(0, at) + dir + tabGroups.length) % tabGroups.length];
+    if (!next) return;
+    setActiveTabId(next.id);
+    setMainView('terminal');
   };
-  const stepRecentTab = (dir: 1 | -1, event?: KeyboardEvent) => {
-    if (!tabWalkRef.current) {
-      const live = tabGroups.map((t) => t.id);
-      const order = recentTabsRef.current.filter((id) => live.includes(id));
-      // A tab never shown yet comes after every one that was, in the strip's order.
-      for (const id of live) if (!order.includes(id)) order.push(id);
-      const at = Math.max(0, order.indexOf(activeTabId ?? ''));
-      tabWalkRef.current = { order, at };
-    }
-    const walk = tabWalkRef.current;
-    if (walk.order.length > 1) {
-      walk.at = (walk.at + dir + walk.order.length) % walk.order.length;
-      setActiveTabId(walk.order[walk.at]);
-      setMainView('terminal');
-    }
-    if (!event) endTabWalk();
-  };
-  useShortcut('tab.recent', (e) => stepRecentTab(1, e), !isLocked && tabGroups.length > 1);
-  useShortcut('tab.recentBack', (e) => stepRecentTab(-1, e), !isLocked && tabGroups.length > 1);
-  useEffect(() => {
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'Control' || e.key === 'Meta') endTabWalk();
-    };
-    // A window that loses the focus mid-walk never hears the key come up.
-    const onBlur = () => endTabWalk();
-    window.addEventListener('keyup', onKeyUp, { capture: true });
-    window.addEventListener('blur', onBlur);
-    return () => {
-      window.removeEventListener('keyup', onKeyUp, { capture: true });
-      window.removeEventListener('blur', onBlur);
-    };
-  }, []);
+  useShortcut('tab.next', () => stepTab(1), tabGroups.length > 1);
+  useShortcut('tab.previous', () => stepTab(-1), tabGroups.length > 1);
   // Which machine the agent manager is looking at. Lifted out of the view so leaving it
   // and coming back does not throw away a choice — and an answer that cost a round trip
   // is kept by the view itself, keyed by the same id.

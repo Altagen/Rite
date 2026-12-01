@@ -308,6 +308,8 @@
     "knownHostsForgetErr": "Could not forget this host",
     "knownHostsSeen": "seen {when}",
     "knownHostsNever": "not seen since it was trusted",
+    "knownHostsFilter": "Filter by host, port or fingerprint",
+    "knownHostsNoMatch": "No trusted host matches.",
     "copyMode": "Copy and paste",
     "copyModeNameChord": "Chord",
     "copyModeNameSelect": "Select to copy",
@@ -324,6 +326,9 @@
     "copyModeNameRightCopyPaste": "Right click copies, then pastes",
     "copyModeRightCopyPaste": "Selecting does nothing on its own. A right click copies the selection and lets it go; with nothing selected it pastes. Windows Terminal and mintty.",
     "fontSize": "Terminal font size",
+    "fontFamily": "Terminal font",
+    "fontFamilyDesc": "Font names, comma-separated, tried in order before the shipped fonts. Empty: JetBrains Mono.",
+    "fontFamilyRefused": "Letters, digits, spaces, commas, dots and hyphens only.",
     "terminalLookFile": "Set in the workspace document.",
     "terminalLookDefault": "The shipped default.",
     "cursorStyle": "Cursor shape",
@@ -585,6 +590,22 @@
         "search": {
           "label": "Search in pane",
           "description": "Opens the find bar over the focused terminal."
+        },
+        "focusLeft": {
+          "label": "Focus the pane on the left",
+          "description": "Moves the keyboard to the pane beside the focused one, on its left."
+        },
+        "focusRight": {
+          "label": "Focus the pane on the right",
+          "description": "Moves the keyboard to the pane beside the focused one, on its right."
+        },
+        "focusUp": {
+          "label": "Focus the pane above",
+          "description": "Moves the keyboard to the pane above the focused one."
+        },
+        "focusDown": {
+          "label": "Focus the pane below",
+          "description": "Moves the keyboard to the pane below the focused one."
         }
       },
       "vault": {
@@ -618,13 +639,13 @@
         }
       },
       "tab": {
-        "recent": {
-          "label": "Previous tab",
-          "description": "Back to the tab used before this one; held, each press goes one further."
+        "next": {
+          "label": "Next tab",
+          "description": "The tab to the right in the strip; from the last, the first."
         },
-        "recentBack": {
-          "label": "Previous tab, the other way",
-          "description": "Walks the recent tabs in the opposite order."
+        "previous": {
+          "label": "Previous tab",
+          "description": "The tab to the left in the strip; from the first, the last."
         }
       }
     },

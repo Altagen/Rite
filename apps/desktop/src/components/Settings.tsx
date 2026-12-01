@@ -16,6 +16,7 @@ import { DEFAULT_CLIPBOARD_MODE } from '../utils/terminalClipboard';
 import {
   FILE_COPY_MODES,
   FILE_CURSOR_STYLES,
+  isFontFamily,
   type FileCopyMode,
   type FileCursorStyle,
 } from '../store/layoutsFormat';
@@ -262,6 +263,13 @@ export function Settings({ onClose, connections, libraryReadable }: SettingsProp
   const terminalFile = useLayouts((st) => st.terminal);
   const setTerminalKey = useLayouts((st) => st.setTerminalKey);
   const look = terminalLook(terminalFile);
+  // The font list being typed, written on blur like the new-tab directory: a draft the
+  // parser would refuse is shown as refused and never reaches the document.
+  const [fontFamilyDraft, setFontFamilyDraft] = useState('');
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync to async-loaded value
+    setFontFamilyDraft(terminalFile.fontFamily ?? '');
+  }, [terminalFile.fontFamily]);
   const layoutsVerdictNow = useLayouts((st) => st.verdict);
   const layoutsEnabled = useLayouts((st) => st.enabled);
   const layoutsPrefer = useLayouts((st) => st.prefer);
@@ -581,6 +589,28 @@ export function Settings({ onClose, connections, libraryReadable }: SettingsProp
                   />
                 </SettingsControl>
               </SettingsRow>
+              <SettingsField label={t('settings.fontFamily')} hint={t('settings.fontFamilyDesc')}>
+                <input
+                  value={fontFamilyDraft}
+                  disabled={!hasWorkspaceFile}
+                  onChange={(e) => setFontFamilyDraft(e.target.value)}
+                  onBlur={() => {
+                    const v = fontFamilyDraft.trim();
+                    const now = terminalFile.fontFamily ?? '';
+                    if (v === now) return;
+                    if (v === '') void setTerminalKey('fontFamily', null);
+                    else if (isFontFamily(v)) void setTerminalKey('fontFamily', v);
+                  }}
+                  placeholder="Iosevka, Hack"
+                  className="w-full rounded border border-border bg-input px-3 py-2 font-mono text-sm disabled:cursor-not-allowed disabled:opacity-50"
+                  data-testid="font-family"
+                />
+                {fontFamilyDraft.trim() !== '' && !isFontFamily(fontFamilyDraft.trim()) && (
+                  <p className="mt-1 text-xs text-amber-500" data-testid="font-family-refused">
+                    {t('settings.fontFamilyRefused')}
+                  </p>
+                )}
+              </SettingsField>
               <SettingsRow title={t('settings.cursorStyle')}>
                 <SettingsControl>
                   <Dropdown<FileCursorStyle>

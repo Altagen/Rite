@@ -99,6 +99,15 @@ check('what the user reads says Cmd on a Mac and Ctrl elsewhere', () => {
   assert.equal(displayBinding(b, PC), 'Ctrl+W');
 });
 
+check('an arrow reads as its glyph, and is still stored by its DOM name', () => {
+  const b = parseBinding('Mod+Alt+ArrowLeft');
+  assert.equal(displayBinding(b, PC), 'Ctrl+Alt+←');
+  assert.equal(displayBinding(parseBinding('Mod+Alt+ArrowDown'), MAC), 'Cmd+Alt+↓');
+  assert.equal(formatBinding(b), 'Mod+Alt+ArrowLeft');
+  // A chord ending in `+` itself is not a glyph case and must survive the split.
+  assert.equal(displayBinding(parseBinding('Mod+Shift+?'), PC), 'Ctrl+Shift+?');
+});
+
 console.log('\nmatching — where the platform bugs live:');
 
 check('Mod is Ctrl on a PC and Cmd on a Mac', () => {
@@ -123,6 +132,25 @@ check('holding both Ctrl and Cmd does not fire a Mod binding', () => {
   const b = parseBinding('Mod+W');
   assert.equal(matchesBinding(ev('w', { meta: true, ctrl: true }), b, MAC), false);
   assert.equal(matchesBinding(ev('w', { ctrl: true, meta: true }), b, PC), false);
+});
+
+check('WebKitGTK names Shift+Tab "Unidentified", and Mod+Shift+Tab still fires', () => {
+  // GTK sends ISO_Left_Tab, which WebKitGTK reports as key 'Unidentified', code 'Tab'.
+  // Chromium says 'Tab', so only the desktop missed it: Ctrl+Shift+Tab did nothing.
+  const webkit = { ...ev('Unidentified', { ctrl: true, shift: true }), code: 'Tab' };
+  assert.equal(matchesBinding(webkit, parseBinding('Mod+Shift+Tab'), PC), true);
+  assert.deepEqual(bindingFromEvent(webkit, PC), parseBinding('Mod+Shift+Tab'));
+  // Only Tab is filled in: another unidentified key stays unidentified.
+  const other = { ...ev('Unidentified', { ctrl: true }), code: 'KeyQ' };
+  assert.equal(matchesBinding(other, parseBinding('Mod+Q'), PC), false);
+});
+
+check('the space bar is the key Space, matched and recorded under that name', () => {
+  const b = parseBinding('Mod+Shift+Space');
+  assert.equal(matchesBinding(ev(' ', { ctrl: true, shift: true }), b, PC), true);
+  assert.deepEqual(bindingFromEvent(ev(' ', { ctrl: true, shift: true }), PC), b);
+  assert.equal(formatBinding(b), 'Mod+Shift+Space');
+  assert.equal(matchesBinding(ev(' ', { ctrl: true }), b, PC), false);
 });
 
 check('an extra modifier the binding did not ask for does not fire it', () => {
@@ -192,7 +220,11 @@ console.log('\nthe shipped defaults:');
 check('every default parses', () => {
   for (const command of SHORTCUT_COMMANDS) {
     if (command.defaultBinding === undefined) continue;
-    assert.notEqual(parseBinding(command.defaultBinding), null, `${command.id}: ${command.defaultBinding}`);
+    assert.notEqual(
+      parseBinding(command.defaultBinding),
+      null,
+      `${command.id}: ${command.defaultBinding}`,
+    );
   }
 });
 
@@ -211,7 +243,11 @@ check('no default takes a chord the terminal needs', () => {
   // Mod+Shift+V is paste in gnome-terminal, konsole and xfce4-terminal, and the
   // vertical split used to be bound to exactly that.
   for (const [id, binding] of Object.entries(defaultBindings())) {
-    assert.equal(isReservedText(formatBinding(binding)), false, `${id} takes ${formatBinding(binding)}`);
+    assert.equal(
+      isReservedText(formatBinding(binding)),
+      false,
+      `${id} takes ${formatBinding(binding)}`,
+    );
   }
 });
 
@@ -228,7 +264,7 @@ check('copy and paste are reserved on every platform', () => {
    and z, which are the tty driver's own (SIGINT, SIGTSTP). So where Mod is Ctrl there is
    no bare Mod+letter left to take, and three shipped defaults had taken three of them:
    `Mod+W` over unix-word-rubout, `Mod+F` over forward-char, `Mod+K` over kill-line. */
-check('where Mod is Ctrl, no bare Mod+letter is the app\'s to take', () => {
+check("where Mod is Ctrl, no bare Mod+letter is the app's to take", () => {
   for (const letter of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') {
     assert.equal(
       isReservedText(`Mod+${letter}`, false),
@@ -247,9 +283,26 @@ check('on a Mac the same chords are free, because Cmd is not Ctrl', () => {
 });
 
 check('the Mod+Shift space stays available, which is where the defaults live', () => {
-  for (const chord of ['Mod+Shift+W', 'Mod+Shift+F', 'Mod+Shift+K', 'Mod+Shift+D']) {
+  for (const chord of ['Mod+Shift+W', 'Mod+Shift+F', 'Mod+Shift+Space', 'Mod+Shift+D']) {
     assert.equal(isReservedText(chord, false), false, `${chord} must remain assignable`);
   }
+});
+
+check('a browser chord parses, is not reserved, and clashes with no other default there', () => {
+  const browser = SHORTCUT_COMMANDS.filter((c) => c.browserBinding !== undefined);
+  assert.ok(browser.length > 0, 'no command carries a browser chord, so this checks nothing');
+  const table = Object.fromEntries(
+    SHORTCUT_COMMANDS.filter((c) => (c.browserBinding ?? c.defaultBinding) !== undefined).map(
+      (c) => [c.id, parseBinding(c.browserBinding ?? c.defaultBinding)],
+    ),
+  );
+  for (const c of browser) {
+    assert.ok(table[c.id], `${c.id}: ${c.browserBinding} does not parse`);
+    assert.equal(isReservedText(c.browserBinding, false), false, `${c.browserBinding} is reserved`);
+    // The reason it exists: the browser keeps Ctrl+Tab, so the browser chord must not be one.
+    assert.notEqual(table[c.id].key.toLowerCase(), 'tab', `${c.id} still needs Tab in a browser`);
+  }
+  assert.deepEqual(findConflicts(table), []);
 });
 
 console.log(`\n${passed} checks passed`);
@@ -265,7 +318,10 @@ check('the table carries one, so the optional field is exercised', () => {
   // Named rather than counted, so adding one is a decision somebody writes down here:
   // a chord-less command is reachable only from the palette, and shipping one by accident
   // means shipping something nobody can find.
-  assert.deepEqual(chordless.map((c) => c.id), ['settings.open', 'terminal.broadcast']);
+  assert.deepEqual(
+    chordless.map((c) => c.id),
+    ['settings.open', 'terminal.broadcast'],
+  );
 });
 
 check('it is still a command, so a chord can be assigned to it later', () => {
@@ -275,6 +331,9 @@ check('it is still a command, so a chord can be assigned to it later', () => {
   // lives in `store.ts`, which imports zustand and cannot be loaded here; what this holds
   // is that the list it reads contains every command and not only the bound ones.
   assert.ok(COMMAND_IDS.includes('settings.open'));
-  assert.deepEqual(COMMAND_IDS, SHORTCUT_COMMANDS.map((c) => c.id));
+  assert.deepEqual(
+    COMMAND_IDS,
+    SHORTCUT_COMMANDS.map((c) => c.id),
+  );
   assert.ok(COMMAND_IDS.length > Object.keys(defaultBindings()).length);
 });

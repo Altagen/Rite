@@ -20,7 +20,7 @@ test('a trusted host is listed in Settings, and forgetting it removes the key', 
 
   await page.goto('/');
   await expect(page.getByTestId('vault-pastille')).toBeVisible({ timeout: 15_000 });
-  await page.keyboard.press('Control+Shift+K');
+  await page.keyboard.press('Control+Shift+Space');
   await page.getByTestId('palette-input').fill(name);
   await expect(page.getByTestId('palette-row')).toHaveCount(1, { timeout: 15_000 });
   await page.keyboard.press('Enter');

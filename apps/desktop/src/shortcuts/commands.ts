@@ -29,6 +29,11 @@ export interface ShortcutCommand {
    * table that required one would either invent bad ones or hide the actions.
    */
   defaultBinding?: string;
+  /**
+   * The default in a browser tab, when the desktop's cannot reach the page there. Chrome and
+   * Firefox keep Ctrl+Tab for their own tabs and never hand it to a page.
+   */
+  browserBinding?: string;
 }
 
 /**
@@ -53,6 +58,15 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   { id: 'pane.splitVertical', defaultBinding: 'Mod+Shift+D' },
   // Ctrl+Shift+F is find in gnome-terminal; Ctrl+F alone is readline's `forward-char`.
   { id: 'pane.search', defaultBinding: 'Mod+Shift+F' },
+  // Moving between panes, by direction. Ctrl+Alt+arrow and not Ctrl+arrow or Alt+arrow:
+  // those two are readline's and fish's word motions, which xterm encodes as ESC[1;5D and
+  // ESC[1;3D. Ctrl+Alt+arrow (ESC[1;7D) is bound by neither, is free in gnome-terminal,
+  // konsole and xfce4-terminal, and KGlobalAccel reported all four free on Plasma 6. On a
+  // Mac it reads Cmd+Option+arrow, which is iTerm2's own chord for the same thing.
+  { id: 'pane.focusLeft', defaultBinding: 'Mod+Alt+ArrowLeft' },
+  { id: 'pane.focusRight', defaultBinding: 'Mod+Alt+ArrowRight' },
+  { id: 'pane.focusUp', defaultBinding: 'Mod+Alt+ArrowUp' },
+  { id: 'pane.focusDown', defaultBinding: 'Mod+Alt+ArrowDown' },
   // Locking is a safety reflex — the thing you do when you stand up — and it had no chord
   // at all while four pane commands did. It needs one now that the button moved into the
   // pastille's menu: a keystroke is better than the single click it replaced, and much
@@ -66,7 +80,14 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   // broken, whatever the muscle memory says. Taken on the window in the capture phase like
   // the rest, because it has to open from inside a terminal — which claims most of the
   // keyboard, and that is the point.
-  { id: 'palette.open', defaultBinding: 'Mod+Shift+K' },
+  //
+  // Then `Mod+Shift+K`, until 0.2.11: on an MSI GK30 it never reached the page, nor Brave's,
+  // while Mod+Shift+J and Mod+Shift+O did. evtest showed why: the keyboard itself lets go
+  // of Left Shift in the same report that K goes down, and sometimes drops the K as well —
+  // matrix key-blocking, before any software. U and P go the same way. A default has to
+  // survive the keyboards people own. `Mod+Shift+Space` came through intact there, is free
+  // in gnome-terminal, konsole and xfce4-terminal, and sends nothing a shell reads.
+  { id: 'palette.open', defaultBinding: 'Mod+Shift+Space' },
   // Ships WITHOUT a chord, which is the point of the palette: this is worth finding and
   // not worth one of the few good chords. A person who disagrees can assign one in
   // Settings, where it appears beside the rest.
@@ -81,12 +102,12 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   // is impossible to miss and one click to stop is worth more than a chord nobody
   // remembers under pressure. The palette finds it; a chord can be assigned in Settings.
   { id: 'terminal.broadcast' },
-  // A browser's and an editor's chord for the previous tab. Ctrl+Tab reaches a shell as a
+  // A browser's chord for the next and the previous tab. Ctrl+Tab reaches a shell as a
   // plain Tab, which the Tab key already sends, so the terminal loses nothing. On a Mac,
   // Cmd+Tab is the system's application switcher and never arrives: a chord can be
   // assigned there in Settings.
-  { id: 'tab.recent', defaultBinding: 'Mod+Tab' },
-  { id: 'tab.recentBack', defaultBinding: 'Mod+Shift+Tab' },
+  { id: 'tab.next', defaultBinding: 'Mod+Tab', browserBinding: 'Alt+PageDown' },
+  { id: 'tab.previous', defaultBinding: 'Mod+Shift+Tab', browserBinding: 'Alt+PageUp' },
 ];
 
 /** Every command id, whether or not it ships with a chord. */

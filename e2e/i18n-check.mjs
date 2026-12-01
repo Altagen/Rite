@@ -267,9 +267,12 @@ const ALLOWED = new Map([
   ['utils/agentAdapters.ts: [ternary-else] Antigravity', "a vendor's product name"],
   ['utils/agentAdapters.ts: [ternary-else] Hermes', "a vendor's product name"],
   // A CSS font-family stack. Font names are not translated.
-  ['utils/terminalPool.ts: [ternary-else] JetBrains Mono, Fira Code, monospace', 'CSS font stack'],
+  ['components/Settings.tsx: [attr] Iosevka, Hack', 'font names as an example, not interface text'],
   ['shortcuts/commands.ts: [ternary-else] Mod+Tab', 'a key chord, not interface text'],
+  ['shortcuts/binding.ts: [ternary-else] Unidentified', 'a KeyboardEvent.key value WebKitGTK reports, not interface text'],
   ['shortcuts/commands.ts: [ternary-else] Mod+Shift+Tab', 'a key chord, not interface text'],
+  ['shortcuts/commands.ts: [ternary-else] Alt+PageDown', 'a key chord, not interface text'],
+  ['shortcuts/commands.ts: [ternary-else] Alt+PageUp', 'a key chord, not interface text'],
   // A key name is not a word: `Cmd` on a Mac, `Ctrl` elsewhere, and the chords the
   // keyboard table ships as defaults. Translating one would name a key nobody has.
   ['components/ShortcutsSettings.tsx: [ternary-else] Ctrl', 'a key name'],
@@ -279,7 +282,11 @@ const ALLOWED = new Map([
   ['shortcuts/commands.ts: [ternary-else] Mod+Shift+D', 'a default chord'],
   ['shortcuts/commands.ts: [ternary-else] Mod+Shift+F', 'a default chord'],
   ['shortcuts/commands.ts: [ternary-else] Mod+Shift+L', 'a default chord'],
-  ['shortcuts/commands.ts: [ternary-else] Mod+Shift+K', 'a default chord'],
+  ['shortcuts/commands.ts: [ternary-else] Mod+Shift+Space', 'a default chord'],
+  ['shortcuts/commands.ts: [ternary-else] Mod+Alt+ArrowLeft', 'a default chord'],
+  ['shortcuts/commands.ts: [ternary-else] Mod+Alt+ArrowRight', 'a default chord'],
+  ['shortcuts/commands.ts: [ternary-else] Mod+Alt+ArrowUp', 'a default chord'],
+  ['shortcuts/commands.ts: [ternary-else] Mod+Alt+ArrowDown', 'a default chord'],
   ['shortcuts/commands.ts: [ternary-else] Mod+Shift+?', 'a default chord'],
   // A language is named in its own language, or the list is useless to the only person
   // who needs it: someone looking for a language they cannot find under its English name.

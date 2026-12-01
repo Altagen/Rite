@@ -359,6 +359,100 @@ export function getAllPanes(tree: LayoutTree): LeafPaneNode[] {
   return [...getAllPanes(tree.children[0]), ...getAllPanes(tree.children[1])];
 }
 
+/** Where keyboard focus can move from a pane. */
+export type FocusDirection = 'left' | 'right' | 'up' | 'down';
+
+interface PaneRect {
+  leaf: LeafPaneNode;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/**
+ * Every leaf with the rectangle it fills, in a unit square.
+ *
+ * Computed from the ratios rather than read from the DOM, so the answer is the tree's
+ * and the standalone check can hold it. `horizontal` lays its children side by side
+ * (`flex-row` in SplitPane), `vertical` stacks them. The divider's few pixels are left
+ * out: neighbours share an edge here, which is what "adjacent" needs.
+ */
+function paneRects(
+  node: AnyPaneNode,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  out: PaneRect[],
+) {
+  if (isLeaf(node)) {
+    out.push({ leaf: node, x0, y0, x1, y1 });
+    return;
+  }
+  if (node.direction === 'horizontal') {
+    const xm = x0 + (x1 - x0) * node.ratio;
+    paneRects(node.children[0], x0, y0, xm, y1, out);
+    paneRects(node.children[1], xm, y0, x1, y1, out);
+  } else {
+    const ym = y0 + (y1 - y0) * node.ratio;
+    paneRects(node.children[0], x0, y0, x1, ym, out);
+    paneRects(node.children[1], x0, ym, x1, y1, out);
+  }
+}
+
+/**
+ * The pane that keyboard focus moves to from `fromId`, going `direction`, or null.
+ *
+ * Geometric, not structural: the sibling in the tree is often not the pane on screen
+ * next to this one — in a 2×2 grid built as two columns, the pane to the right of the
+ * top-left one lives in the other subtree. So: the panes whose near edge lies on this
+ * one's far edge. Of those, the one level with this pane's middle wins, then the one
+ * sharing the most edge, then the topmost or leftmost. A pane that meets this one only
+ * at a corner shares no edge and sorts last; in a tiling it is never alone on that side,
+ * so it never wins.
+ *
+ * No wrap at the edge. Tabs wrap because a strip is a line; panes are a plane, and
+ * jumping from the right edge to the left one would land somewhere unrelated.
+ */
+export function paneInDirection(
+  tree: LayoutTree,
+  fromId: string,
+  direction: FocusDirection,
+): LeafPaneNode | null {
+  if (!tree) return null;
+  const rects: PaneRect[] = [];
+  paneRects(tree, 0, 0, 1, 1, rects);
+  const from = rects.find((r) => r.leaf.id === fromId);
+  if (!from) return null;
+
+  const EPS = 1e-6;
+  const horizontal = direction === 'left' || direction === 'right';
+  const lo = (r: PaneRect) => (horizontal ? r.y0 : r.x0);
+  const hi = (r: PaneRect) => (horizontal ? r.y1 : r.x1);
+  const touches = (r: PaneRect) => {
+    switch (direction) {
+      case 'left':
+        return Math.abs(r.x1 - from.x0) < EPS;
+      case 'right':
+        return Math.abs(r.x0 - from.x1) < EPS;
+      case 'up':
+        return Math.abs(r.y1 - from.y0) < EPS;
+      case 'down':
+        return Math.abs(r.y0 - from.y1) < EPS;
+    }
+  };
+  const overlap = (r: PaneRect) => Math.min(hi(r), hi(from)) - Math.max(lo(r), lo(from));
+  const middle = (lo(from) + hi(from)) / 2;
+  const level = (r: PaneRect) => lo(r) <= middle + EPS && middle - EPS <= hi(r);
+
+  const candidates = rects.filter((r) => r !== from && touches(r));
+  candidates.sort(
+    (a, b) => Number(level(b)) - Number(level(a)) || overlap(b) - overlap(a) || lo(a) - lo(b),
+  );
+  return candidates[0]?.leaf ?? null;
+}
+
 /**
  * Update split ratio for a split pane
  */

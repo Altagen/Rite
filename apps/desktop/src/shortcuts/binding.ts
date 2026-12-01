@@ -24,6 +24,8 @@ export interface Binding {
 /** The parts of a keyboard event this engine looks at. */
 export interface KeyEventLike {
   key: string;
+  /** The physical key. Optional because only `eventKey` reads it, and only as a fallback. */
+  code?: string;
   ctrlKey: boolean;
   metaKey: boolean;
   shiftKey: boolean;
@@ -31,6 +33,21 @@ export interface KeyEventLike {
 }
 
 const MODIFIERS = new Set(['mod', 'shift', 'alt']);
+
+/**
+ * The key an event names, with WebKitGTK's one blind spot filled in.
+ *
+ * GTK turns Shift+Tab into the keysym `ISO_Left_Tab`, and WebKitGTK reports that as
+ * `key: 'Unidentified'` with `code: 'Tab'`. Chromium says `Tab`, so the browser suite never
+ * saw it, and on the desktop `Mod+Shift+Tab` matched nothing at all.
+ */
+export function eventKey(event: KeyEventLike): string {
+  if (event.key === 'Unidentified' && event.code === 'Tab') return 'Tab';
+  // The space bar is spelled `Space` in a binding: `Mod+Shift+ ` cannot be written, stored
+  // or read back, since the parser trims it away.
+  if (event.key === ' ') return 'Space';
+  return event.key;
+}
 
 /**
  * Parse `Mod+Shift+H` into a binding, or null if it is not one.
@@ -72,9 +89,20 @@ export function formatBinding(binding: Binding): string {
   return parts.join('+');
 }
 
-/** How a binding reads on this platform — what the settings table and tooltips show. */
+/** The arrow keys as their caps print them; `ArrowLeft` is the DOM's name, not a label. */
+const KEY_GLYPHS: Record<string, string> = {
+  ArrowLeft: '←',
+  ArrowRight: '→',
+  ArrowUp: '↑',
+  ArrowDown: '↓',
+};
+
+/** How a binding reads on this platform — what the settings table and tooltips show.
+ *  Display only: the stored text stays `formatBinding`'s, which the parser reads back. */
 export function displayBinding(binding: Binding, isMac: boolean): string {
-  return formatBinding(binding).replace('Mod', isMac ? 'Cmd' : 'Ctrl');
+  const parts = formatBinding(binding).split('+');
+  const key = parts.pop()!;
+  return [...parts, KEY_GLYPHS[key] ?? key].join('+').replace('Mod', isMac ? 'Cmd' : 'Ctrl');
 }
 
 /**
@@ -94,7 +122,7 @@ export function matchesBinding(event: KeyEventLike, binding: Binding, isMac: boo
   if (event.altKey !== binding.alt) return false;
   // Shift changes what `key` reports ('h' becomes 'H'), and so does the layout for
   // some keys, so the comparison is case-insensitive in both directions.
-  return event.key.toLowerCase() === binding.key.toLowerCase();
+  return eventKey(event).toLowerCase() === binding.key.toLowerCase();
 }
 
 /**
@@ -121,7 +149,7 @@ export function findConflicts(bindings: Record<string, Binding>): string[] {
  * typing in every terminal in the app.
  */
 export function bindingFromEvent(event: KeyEventLike, isMac: boolean): Binding | null {
-  const key = event.key;
+  const key = eventKey(event);
   if (key === 'Control' || key === 'Meta' || key === 'Shift' || key === 'Alt') return null;
   const binding: Binding = {
     mod: isMac ? event.metaKey : event.ctrlKey,
