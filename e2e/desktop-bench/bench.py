@@ -1672,6 +1672,22 @@ def scenario_chords(wid):
         check(f"terminal {i + 1} opens in the vault", open_terminal())
     focus(wid)
     walk("vault open")
+
+    # Ctrl+Alt+arrows between panes. Measured as the terminal holding the keyboard, not the
+    # ring: a split used to leave the ring on the new pane and the keys in the old one.
+    held = "[...document.querySelectorAll('.xterm')].findIndex(e => e.contains(document.activeElement))"
+    count = "document.querySelectorAll('.xterm').length"
+    before = js(count)
+    press("ctrl+shift+h")
+    time.sleep(2.5)
+    check("Ctrl+Shift+H splits the pane", js(count) == before + 1, f"{before} -> {js(count)}")
+    right = js(held)
+    # DOM order is left, right: the new pane is at the old count.
+    check("the new pane holds the keyboard", right == before, f"index {right}")
+    press("ctrl+alt+Left")
+    check("Ctrl+Alt+Left moves the keyboard left", js(held) == right - 1, f"{right} -> {js(held)}")
+    press("ctrl+alt+Right")
+    check("Ctrl+Alt+Right moves it back", js(held) == right, f"-> {js(held)}")
     shot("chords")
 
 
