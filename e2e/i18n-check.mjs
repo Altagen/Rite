@@ -283,6 +283,10 @@ const ALLOWED = new Map([
   ['shortcuts/commands.ts: [ternary-else] Mod+Shift+F', 'a default chord'],
   ['shortcuts/commands.ts: [ternary-else] Mod+Shift+L', 'a default chord'],
   ['shortcuts/commands.ts: [ternary-else] Mod+Shift+Space', 'a default chord'],
+  ['shortcuts/commands.ts: [ternary-else] Mod+Alt+ArrowLeft', 'a default chord'],
+  ['shortcuts/commands.ts: [ternary-else] Mod+Alt+ArrowRight', 'a default chord'],
+  ['shortcuts/commands.ts: [ternary-else] Mod+Alt+ArrowUp', 'a default chord'],
+  ['shortcuts/commands.ts: [ternary-else] Mod+Alt+ArrowDown', 'a default chord'],
   ['shortcuts/commands.ts: [ternary-else] Mod+Shift+?', 'a default chord'],
   // A language is named in its own language, or the list is useless to the only person
   // who needs it: someone looking for a language they cannot find under its English name.

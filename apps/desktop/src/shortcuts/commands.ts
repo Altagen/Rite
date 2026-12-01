@@ -58,6 +58,15 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   { id: 'pane.splitVertical', defaultBinding: 'Mod+Shift+D' },
   // Ctrl+Shift+F is find in gnome-terminal; Ctrl+F alone is readline's `forward-char`.
   { id: 'pane.search', defaultBinding: 'Mod+Shift+F' },
+  // Moving between panes, by direction. Ctrl+Alt+arrow and not Ctrl+arrow or Alt+arrow:
+  // those two are readline's and fish's word motions, which xterm encodes as ESC[1;5D and
+  // ESC[1;3D. Ctrl+Alt+arrow (ESC[1;7D) is bound by neither, is free in gnome-terminal,
+  // konsole and xfce4-terminal, and KGlobalAccel reported all four free on Plasma 6. On a
+  // Mac it reads Cmd+Option+arrow, which is iTerm2's own chord for the same thing.
+  { id: 'pane.focusLeft', defaultBinding: 'Mod+Alt+ArrowLeft' },
+  { id: 'pane.focusRight', defaultBinding: 'Mod+Alt+ArrowRight' },
+  { id: 'pane.focusUp', defaultBinding: 'Mod+Alt+ArrowUp' },
+  { id: 'pane.focusDown', defaultBinding: 'Mod+Alt+ArrowDown' },
   // Locking is a safety reflex — the thing you do when you stand up — and it had no chord
   // at all while four pane commands did. It needs one now that the button moved into the
   // pastille's menu: a keystroke is better than the single click it replaced, and much
