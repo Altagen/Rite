@@ -14,6 +14,7 @@
 
 import { useCallback, useRef, useState } from 'react';
 import type { VocabEntry } from './labelsFormat';
+import { SftpApi } from '../utils/sftpApi';
 import { Backend, type LocalCollection } from '../utils/backend';
 import {
   type ConnectionInfo,
@@ -177,6 +178,12 @@ export function useLocalCollectionsSource(): ConnectionsSource {
     [refresh],
   );
 
+  const openFiles = useCallback(async (c: ConnectionInfo) => {
+    const secret = await sessionSecretFor(c);
+    if (secret === null) throw new Error('cancelled');
+    return (await SftpApi.open(c.id, secret ?? undefined)).sftpId;
+  }, []);
+
   const createCollection = useCallback(
     async (name: string, color: string | null, hc: boolean | null) => {
       const created = await Backend.Local.createCollection(name, color);
@@ -315,6 +322,7 @@ export function useLocalCollectionsSource(): ConnectionsSource {
     select,
     remove,
     connect,
+    openFiles,
     create,
     update,
     reveal,

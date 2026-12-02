@@ -82,6 +82,7 @@ import { VaultRemoveDialog } from './VaultRemoveDialog';
 import { CreateVaultDialog } from './CreateVaultDialog';
 import { transport } from '../utils/transport';
 import { Toast } from './Toast';
+import { FilesSessions } from '../utils/filesSessions';
 import { ErrorBoundary } from './ErrorBoundary';
 import { AnyPaneNode, SplitDirection, Tab, type SplitTarget } from '../types/pane';
 import {
@@ -814,6 +815,20 @@ export function Workspace({
       }
     }
   };
+
+  // Files panes open machines through whichever source this context uses (ADR 0034).
+  useEffect(() => {
+    const open = conns.openFiles;
+    FilesSessions.setOpener(
+      open
+        ? (id: string) => {
+            const c = conns.connections.find((x) => x.id === id);
+            if (!c) return Promise.reject(new Error('connection is not available'));
+            return open(c);
+          }
+        : null,
+    );
+  }, [conns.openFiles, conns.connections]);
 
   /**
    * Browse a machine's files (ADR 0034): on the desktop, this computer and the machine side

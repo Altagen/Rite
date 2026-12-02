@@ -8,10 +8,23 @@
 import { SftpApi } from './sftpApi';
 
 const sessions = new Map<string, string>();
+/**
+ * How the active connection source opens a machine's files (`ConnectionsSource.openFiles`),
+ * set by the workspace: the pane knows a connection id, the source knows how to open it
+ * in this context — asking for a secret, or decrypting a shared record.
+ */
+let opener: ((connectionId: string) => Promise<string>) | null = null;
 /** Opens in flight, so a pane mounted twice — a re-render, a moved tab — opens once. */
 const opening = new Map<string, Promise<string>>();
 
 export const FilesSessions = {
+  setOpener(fn: ((connectionId: string) => Promise<string>) | null) {
+    opener = fn;
+  },
+  /** Open through the active source, or by id against this server when none is set. */
+  openMachine(connectionId: string): Promise<string> {
+    return opener ? opener(connectionId) : SftpApi.open(connectionId).then((o) => o.sftpId);
+  },
   get: (paneId: string) => sessions.get(paneId),
   /** The pane's session: the one it has, the one being opened, or a new one. */
   open(paneId: string, start: () => Promise<string>): Promise<string> {

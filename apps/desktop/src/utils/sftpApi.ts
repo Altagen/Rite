@@ -75,6 +75,21 @@ export const SftpApi = {
   ): Promise<{ sftpId: string; home: string }> {
     return (await call('/api/sftp/open', jsonBody({ connectionId, sessionSecret }))).json();
   },
+  /**
+   * Open on a target the client decrypted (shared instance, or the desktop in a remote
+   * context): Quick SSH's request, answered with a files channel.
+   */
+  async openQuick(target: {
+    host: string;
+    port: number;
+    username: string;
+    authMethod: unknown;
+    jumps?: unknown[];
+    collectionId?: string;
+    itemId?: string;
+  }): Promise<{ sftpId: string; home: string }> {
+    return (await call('/api/sftp/open-quick', jsonBody({ jumps: [], ...target }))).json();
+  },
   async close(sftpId: string): Promise<void> {
     await call(`/api/sftp/${sftpId}`, { method: 'DELETE' }).catch(() => undefined);
   },

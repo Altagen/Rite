@@ -96,9 +96,8 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
     setOpening(true);
     setOpenError(null);
     try {
-      const id = await FilesSessions.open(
-        node.id,
-        async () => (await SftpApi.open(side.connectionId)).sftpId,
+      const id = await FilesSessions.open(node.id, () =>
+        FilesSessions.openMachine(side.connectionId),
       );
       setSftpId(id);
     } catch (e) {

@@ -215,6 +215,13 @@ export interface ConnectionsSource {
    * so an agent's resume line has to be named here. Absent ⇒ the account's login shell.
    */
   connect: (conn: ConnectionInfo, command?: string) => Promise<string>;
+  /**
+   * Open an SFTP session on this machine (ADR 0034) and return its id — the files-pane
+   * counterpart of `connect`, with the same secret handling: a local vault asks for what
+   * the record does not keep, an instance's records are decrypted here and sent as Quick
+   * SSH's are.
+   */
+  openFiles?: (conn: ConnectionInfo) => Promise<string>;
   create: (input: CreateConnectionInput) => Promise<void>;
   update: (input: UpdateConnectionInput) => Promise<void>;
   /**
