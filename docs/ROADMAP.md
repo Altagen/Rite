@@ -482,6 +482,8 @@ Shipped on the branch:
 - [x] "Files" on a machine row and on its dashboard
 - [x] The first pane without a terminal session: broadcast, tab plans and splits no longer
       assume every pane holds one
+- [x] Measured in WebKitGTK on the desktop bench (`RITE_BENCH_NET=host sh e2e/desktop-bench/run.sh files`):
+      a vault, a machine, the pair opened, a drag with the real pointer, "Send to"
 
 Left for 0.3.0:
 - [ ] Host-key prompt: an unknown host in strict mode shows the modal and the pane retries
@@ -502,8 +504,9 @@ Left for 0.3.0:
       (they are planned as shells on the same side until then); a palette command
 - [ ] A machine declared SFTP opens a files pane rather than a terminal
 - [ ] A common pane title bar, shared by every kind
+- [ ] A tab's icon follows what its panes are (a files tab shows the terminal icon today)
 - [ ] Deleting a non-empty folder without "recursive" answers 409, not a server error
-- [ ] User documentation; the desktop bench scenario on `services`
+- [ ] User documentation
 
 After 0.3.0:
 - [ ] Automation: scheduled actions on a batch of machines, built on snippets and split
