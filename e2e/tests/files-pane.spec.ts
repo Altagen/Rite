@@ -1,0 +1,135 @@
+import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
+import { mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { ensureCollection, createMachine } from './support/localVault';
+
+/**
+ * The files pane (ADR 0034), driven through the screen against the SSH harness.
+ *
+ * On the desktop, "Files" on a machine opens this computer and the machine side by side;
+ * a row dragged from one pane lands in the directory the other shows, and "Send to" does
+ * the same from a menu. In a browser there is no local side, and a file comes from the
+ * page's own picker.
+ *
+ * The server the suite runs (`e2e/serve.sh`) has its HOME at RITE_E2E_HOME, so "this
+ * computer" is that directory here — written by this test, nowhere real.
+ */
+const E2E_HOME = process.env.RITE_E2E_HOME ?? '/tmp/rite-e2e-home';
+
+const panes = (page: Page) => page.getByTestId('files-pane');
+const remotePane = (page: Page) => page.locator('[data-testid="files-pane"][data-side="remote"]');
+const localPane = (page: Page) => page.locator('[data-testid="files-pane"][data-side="local"]');
+const row = (pane: ReturnType<typeof remotePane>, name: string) =>
+  pane.locator(`[data-testid="files-row"][data-name="${name}"]`);
+
+async function withAcceptedHostKeys<T>(api: APIRequestContext, run: () => Promise<T>): Promise<T> {
+  const res = await api.get('/api/settings/host_key_verification_mode');
+  const before = res.ok() ? ((await res.json()).value as string | null) : null;
+  await api.put('/api/settings/host_key_verification_mode', { data: { value: 'accept' } });
+  try {
+    return await run();
+  } finally {
+    if (before) await api.put('/api/settings/host_key_verification_mode', { data: { value: before } });
+  }
+}
+
+async function asDesktop(page: Page) {
+  await page.addInitScript(() => {
+    (window as unknown as { __RITE_TOKEN__?: string }).__RITE_TOKEN__ = 'e2e-native';
+  });
+}
+
+async function openFiles(page: Page, machineName: string) {
+  await page.goto('/');
+  const item = page.getByText(machineName, { exact: true }).first();
+  await expect(item).toBeVisible({ timeout: 15_000 });
+  await item.click(); // single click: the machine's dashboard
+  await page.getByTestId('dash-files').click();
+}
+
+test('desktop: this computer and the machine side by side, a drag and a send between them', async ({
+  page,
+  request,
+}) => {
+  await withAcceptedHostKeys(request, async () => {
+    const stamp = Date.now();
+    const machine = `files-${stamp}`;
+    const collection = await ensureCollection(request, 'e2e-files');
+    await createMachine(request, collection, { name: machine });
+
+    // Something on "this computer" to send.
+    const localDir = `${E2E_HOME}/files-e2e-${stamp}`;
+    mkdirSync(localDir, { recursive: true });
+    writeFileSync(`${localDir}/from-local.txt`, 'made on this computer\n');
+
+    await asDesktop(page);
+    await openFiles(page, machine);
+    await expect(panes(page)).toHaveCount(2, { timeout: 20_000 });
+    await expect(localPane(page).getByTestId('files-title')).toHaveText('This computer');
+    await expect(remotePane(page).getByTestId('files-title')).toHaveText(machine);
+    await expect(remotePane(page).getByTestId('files-path')).toContainText('home', { timeout: 20_000 });
+
+    // A folder on the machine, made in place, then entered.
+    const remoteDir = `rite-ui-${stamp}`;
+    await remotePane(page).getByRole('button', { name: 'New folder' }).click();
+    await remotePane(page).getByTestId('files-name-input').fill(remoteDir);
+    await remotePane(page).getByTestId('files-name-input').press('Enter');
+    await expect(row(remotePane(page), remoteDir)).toBeVisible();
+    await row(remotePane(page), remoteDir).dblclick();
+    await expect(remotePane(page).getByTestId('files-path')).toContainText(remoteDir);
+
+    // The local pane opens at this computer's home; the file is one folder down.
+    await expect(localPane(page).getByTestId('files-path')).toContainText('rite-e2e-home');
+    await row(localPane(page), `files-e2e-${stamp}`).dblclick();
+    await expect(row(localPane(page), 'from-local.txt')).toBeVisible();
+
+    // Drag the local file onto the machine's pane: it lands in the directory shown.
+    await row(localPane(page), 'from-local.txt').dragTo(remotePane(page).getByTestId('files-list'));
+    await expect(remotePane(page).getByTestId('files-status')).toHaveAttribute('data-status', 'done', {
+      timeout: 20_000,
+    });
+    await expect(row(remotePane(page), 'from-local.txt')).toBeVisible();
+
+    // And back the other way through "Send to", under a name that is not taken here.
+    await row(remotePane(page), 'from-local.txt').click();
+    await remotePane(page).getByRole('button', { name: 'Rename' }).click();
+    await remotePane(page).getByTestId('files-name-input').fill('round-trip.txt');
+    await remotePane(page).getByTestId('files-name-input').press('Enter');
+    await row(remotePane(page), 'round-trip.txt').click();
+    await remotePane(page).getByTestId('files-send-to').click();
+    await remotePane(page).getByRole('button', { name: /This computer/ }).click();
+    await expect(row(localPane(page), 'round-trip.txt')).toBeVisible({ timeout: 20_000 });
+    expect(readFileSync(`${localDir}/round-trip.txt`, 'utf8')).toBe('made on this computer\n');
+
+    // The machine's folder goes, with what is in it.
+    await remotePane(page).getByRole('button', { name: 'Parent folder' }).click();
+    await row(remotePane(page), remoteDir).click();
+    await remotePane(page).getByRole('button', { name: 'Delete' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+    await expect(row(remotePane(page), remoteDir)).toHaveCount(0);
+
+    if (existsSync(localDir)) rmSync(localDir, { recursive: true });
+  });
+});
+
+test('browser: the machine alone, and a file from the page picker', async ({ page, request }) => {
+  await withAcceptedHostKeys(request, async () => {
+    const machine = `files-web-${Date.now()}`;
+    const collection = await ensureCollection(request, 'e2e-files');
+    await createMachine(request, collection, { name: machine });
+
+    await openFiles(page, machine);
+    await expect(panes(page)).toHaveCount(1, { timeout: 20_000 });
+    await expect(remotePane(page).getByTestId('files-path')).toContainText('home', { timeout: 20_000 });
+
+    const name = `picked-${Date.now()}.txt`;
+    await remotePane(page)
+      .getByTestId('files-upload-input')
+      .setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('from the picker\n') });
+    await expect(row(remotePane(page), name)).toBeVisible({ timeout: 20_000 });
+
+    await row(remotePane(page), name).click();
+    await remotePane(page).getByRole('button', { name: 'Delete' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+    await expect(row(remotePane(page), name)).toHaveCount(0);
+  });
+});
