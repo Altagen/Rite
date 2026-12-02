@@ -8,9 +8,27 @@
 import { SftpApi } from './sftpApi';
 
 const sessions = new Map<string, string>();
+/** Opens in flight, so a pane mounted twice — a re-render, a moved tab — opens once. */
+const opening = new Map<string, Promise<string>>();
 
 export const FilesSessions = {
   get: (paneId: string) => sessions.get(paneId),
+  /** The pane's session: the one it has, the one being opened, or a new one. */
+  open(paneId: string, start: () => Promise<string>): Promise<string> {
+    const have = sessions.get(paneId);
+    if (have) return Promise.resolve(have);
+    let pending = opening.get(paneId);
+    if (!pending) {
+      pending = start()
+        .then((id) => {
+          sessions.set(paneId, id);
+          return id;
+        })
+        .finally(() => opening.delete(paneId));
+      opening.set(paneId, pending);
+    }
+    return pending;
+  },
   set: (paneId: string, sftpId: string) => {
     sessions.set(paneId, sftpId);
   },
