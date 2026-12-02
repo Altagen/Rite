@@ -498,7 +498,7 @@ Left for 0.3.0:
       unpacked on the target over the remote exec) for thousands of small files
 - [ ] A transfer queue: progress in bytes, cancel, several at once; on a taken name
       replace / rename / skip, once for all
-- [ ] Writing on this computer from its pane (new folder, rename, delete)
+- [x] Writing on this computer from its pane (new folder, rename, delete)
 - [ ] A large browser download streamed rather than assembled in memory
 - [ ] `kind = "files"` in `[[layout.pane]]`; duplicating a tab keeps its files panes
       (they are planned as shells on the same side until then); a palette command
