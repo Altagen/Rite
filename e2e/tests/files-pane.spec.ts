@@ -176,3 +176,30 @@ test('an unknown host key: the pane waits, the modal trusts it, the pane opens a
       await request.put('/api/settings/host_key_verification_mode', { data: { value: mode } });
   }
 });
+
+test('a machine that keeps no password asks for it when its files open', async ({
+  page,
+  request,
+}) => {
+  await withAcceptedHostKeys(request, async () => {
+    const machine = `files-ask-${Date.now()}`;
+    const collection = await ensureCollection(request, 'e2e-files');
+    await createMachine(request, collection, { name: machine, needsPassword: true });
+
+    // From the row's own button: a dashboard would ask for the password first, for its probes.
+    await page.goto('/');
+    await page
+      .getByText(machine, { exact: true })
+      .locator('xpath=ancestor::*[.//*[@data-testid="lib-files"]][1]')
+      .getByTestId('lib-files')
+      .click();
+    const prompt = page.getByTestId('password-prompt');
+    await expect(prompt).toBeVisible({ timeout: 20_000 });
+    await expect(prompt).toContainText(machine);
+    await page.getByTestId('password-input').fill('ritepass123');
+    await page.getByTestId('password-submit').click();
+    await expect(remotePane(page).getByTestId('files-path')).toContainText('home', {
+      timeout: 20_000,
+    });
+  });
+});

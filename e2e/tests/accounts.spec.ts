@@ -399,6 +399,49 @@ test('web member workspace: personal connections, zero-knowledge, server-execute
   expect((req.postDataJSON() as { host: string }).host).toBe('web-secret-host');
 });
 
+test("a member browses a machine's files: decrypted in the browser, opened by the server (ADR 0034)", async ({
+  page,
+}) => {
+  await page.goto('/');
+  await expect(page.getByText('Sign in to the server')).toBeVisible({ timeout: 15_000 });
+  await page.locator('#username').fill('carol');
+  await page.locator('#password').fill(CAROL_NEW);
+  await page.getByRole('button', { name: /^sign in$/i }).click();
+  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+
+  // A machine on the SSH harness, sealed in carol's Personal collection.
+  await page.getByRole('button', { name: 'Add to collection' }).first().click();
+  await page.getByRole('button', { name: 'New machine here' }).click();
+  await page.getByPlaceholder('My Server').fill('files-harness');
+  await page.getByPlaceholder('example.com or 192.168.1.1').fill(SSH.hostname);
+  await page.locator('input[type="number"]').first().fill(String(SSH.port));
+  await page.getByPlaceholder('user').fill(SSH.username);
+  await page.getByPlaceholder('Password', { exact: true }).fill(SSH.password);
+  await page.getByRole('button', { name: 'Save Connection' }).click();
+  await expect(page.getByText('files-harness')).toBeVisible({ timeout: 15_000 });
+
+  // The server cannot read the vault, so the browser hands it the decrypted target.
+  const opened = page.waitForRequest(
+    (r) => r.url().endsWith('/api/sftp/open-quick') && r.method() === 'POST',
+  );
+  const machineRow = page
+    .getByText('files-harness', { exact: true })
+    .locator('xpath=ancestor::*[.//*[@data-testid="lib-files"]][1]');
+  await machineRow.getByTestId('lib-files').click();
+  expect(((await opened).postDataJSON() as { host: string }).host).toBe(SSH.hostname);
+
+  // A server keeps its own known_hosts per member: trust the key, the pane opens alone.
+  const trust = page.getByRole('dialog').getByRole('button', { name: /trust & connect/i });
+  await expect(trust).toBeVisible({ timeout: 20_000 });
+  await trust.click();
+  const pane = page.locator('[data-testid="files-pane"][data-side="remote"]');
+  await expect(pane.getByTestId('files-path')).toContainText('home', { timeout: 25_000 });
+  // A browser has no local side.
+  await expect(page.getByTestId('files-pane')).toHaveCount(1);
+});
+
 test('collections: shared zero-knowledge with roles + RBAC (ADR 0016)', async ({ request }) => {
   const sodium = requireFromApp('libsodium-wrappers');
   await sodium.ready;
