@@ -34,6 +34,7 @@ use tokio::sync::broadcast;
 mod assets;
 pub mod config;
 mod probe;
+mod sftp_api;
 mod tls_pin;
 mod vault_conn;
 mod ws_events;
@@ -916,6 +917,16 @@ pub fn build_router(state: ServerState) -> Router {
         .route("/api/labels", get(get_labels))
         .route("/api/admin/labels", put(set_labels))
         .route("/api/terminal/local", post(create_local))
+        // SFTP and the client's own files (ADR 0034).
+        .route("/api/sftp/open", post(sftp_api::open))
+        .route("/api/sftp/{id}", delete(sftp_api::close))
+        .route("/api/sftp/{id}/list", get(sftp_api::list))
+        .route("/api/sftp/{id}/download", get(sftp_api::download))
+        .route("/api/sftp/{id}/upload", put(sftp_api::upload))
+        .route("/api/sftp/{id}/mkdir", post(sftp_api::mkdir))
+        .route("/api/sftp/{id}/rename", post(sftp_api::rename))
+        .route("/api/sftp/{id}/delete", post(sftp_api::remove))
+        .route("/api/files/local/list", get(sftp_api::local_list))
         .route("/api/terminal/preconnect", post(run_preconnect))
         .route("/api/forwards", get(list_forwards).post(start_forward))
         .route("/api/forwards/quick", post(start_quick_forward))
@@ -1244,6 +1255,21 @@ async fn served_locally(state: &ServerState, path: &str) -> bool {
         || path == "/api/agents/manage-quick"
         || path == "/api/agents/manage-local"
     {
+        return true;
+    }
+    // SFTP opens where SSH opens (ADR 0034 §3): from the client, with the client's vault.
+    // A session this server holds is driven here; one it does not hold is not its own.
+    if let Some(rest) = path.strip_prefix("/api/sftp") {
+        return match rest {
+            "/open" => true,
+            _ => {
+                let id = rest.trim_start_matches('/').split('/').next().unwrap_or("");
+                !id.is_empty() && state.sessions.has_sftp(id).await
+            }
+        };
+    }
+    // The client's own disk is the client's (ADR 0034 §2): never the instance's.
+    if path == "/api/files/local" || path.starts_with("/api/files/local/") {
         return true;
     }
     let Some(rest) = path.strip_prefix("/api/terminal") else {

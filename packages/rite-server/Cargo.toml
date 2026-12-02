@@ -21,6 +21,7 @@ rustls-pki-types = "1"
 webpki-roots = "1"
 sha2 = "0.11"
 futures-util = "0.3"
+tokio-util = { version = "0.7", features = ["io"] }
 zeroize = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
