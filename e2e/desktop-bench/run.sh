@@ -59,7 +59,9 @@ mkdir -p "$BENCH/.home" "$BENCH/out"
 # than asserted. Behind a flag because every other scenario wants an empty machine.
 [ -n "${RITE_BENCH_AGENTS:-}" ] && sh "$BENCH/seed-agents.sh" "$BENCH/.home"
 
-exec podman run --rm \
+# RITE_BENCH_NET=host shares the host's network, so the window reaches the SSH harness
+# on 127.0.0.1:2222 (`sh e2e/harness-up.sh`) — what the `files` scenario connects to.
+exec podman run --rm ${RITE_BENCH_NET:+--network="$RITE_BENCH_NET"} \
   -v "$REPO":/workspace:Z \
   -v "$DIST":/dist:Z \
   -v "$BENCH/.home":/bench:Z \

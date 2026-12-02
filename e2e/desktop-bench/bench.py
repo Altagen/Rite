@@ -1691,8 +1691,159 @@ def scenario_chords(wid):
     shot("chords")
 
 
+def api(method, path, body=None, raw=None, timeout=30):
+    """Call the client's own server from inside the page, with the page's token."""
+    if raw is not None:
+        payload = f", body: {json.dumps(raw)}, headers: {{authorization: 'Bearer ' + window.__RITE_TOKEN__}}"
+    elif body is not None:
+        payload = (", headers: {'content-type': 'application/json', authorization: 'Bearer ' + window.__RITE_TOKEN__},"
+                   f" body: {json.dumps(json.dumps(body))}")
+    else:
+        payload = ", headers: {authorization: 'Bearer ' + window.__RITE_TOKEN__}"
+    return js(
+        f"(async () => {{ const r = await fetch({json.dumps(path)}, {{method: {json.dumps(method)}{payload}}});"
+        " const t = await r.text(); let v = t; try { v = JSON.parse(t); } catch (e) {}"
+        " return {status: r.status, body: v}; })()",
+        timeout=timeout,
+    )
+
+
+def create_local_vault():
+    """A vault through the screens a person meets: the sidebar's button, the dialog's
+    submit, then the master password twice."""
+    click_text("Create local vault")
+    time.sleep(0.8)
+    js(
+        "(() => { const bs = Array.from(document.querySelectorAll('button'))"
+        "   .filter(b => (b.textContent || '').trim() === 'Create vault');"
+        " bs[bs.length - 1]?.click(); })()"
+    )
+    time.sleep(1.5)
+    for sel in ("#password", "#confirmPassword"):
+        js(
+            "(() => { const i = document.querySelector('" + sel + "'); if (!i) return;"
+            " Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')"
+            "   .set.call(i, 'bench-vault-123');"
+            " i.dispatchEvent(new Event('input', { bubbles: true })); })()"
+        )
+        time.sleep(0.3)
+    js("document.querySelector('form button[type=submit]')?.click(); 1")
+    time.sleep(2.5)
+    return js("!!document.querySelector('[data-testid=vault-pastille]')"
+              " && !document.querySelector('[data-testid=vault-primary-action]')")
+
+
+def real_drag(wid, src_selector, dst_selector):
+    """Drag with the real pointer, from the middle of one element to the middle of
+    another. WebKitGTK starts an HTML5 drag from GTK's own motion events, so it is a
+    pointer that has to move, in steps, with the button held — not dispatched events."""
+    rects = js(
+        "(() => { const r = (s) => { const e = document.querySelector(s); if (!e) return null;"
+        " const b = e.getBoundingClientRect(); return {x: Math.round(b.left + b.width/2),"
+        " y: Math.round(b.top + b.height/2)}; };"
+        f" return {{src: r({json.dumps(src_selector)}), dst: r({json.dumps(dst_selector)})}}; }})()"
+    )
+    if not rects or not rects["src"] or not rects["dst"]:
+        return False
+    geo = x("xdotool", "getwindowgeometry", "--shell", wid)
+    org = dict(l.split("=", 1) for l in geo.splitlines() if "=" in l)
+    ox, oy = int(org["X"]), int(org["Y"])
+    sx, sy = ox + rects["src"]["x"], oy + rects["src"]["y"]
+    dx, dy = ox + rects["dst"]["x"], oy + rects["dst"]["y"]
+    subprocess.run(["xdotool", "mousemove", str(sx), str(sy)], check=False)
+    subprocess.run(["xdotool", "mousedown", "1"], check=False)
+    time.sleep(0.3)
+    steps = 12
+    for i in range(1, steps + 1):
+        subprocess.run(["xdotool", "mousemove",
+                        str(sx + (dx - sx) * i // steps), str(sy + (dy - sy) * i // steps)], check=False)
+        time.sleep(0.08)
+    time.sleep(0.4)
+    subprocess.run(["xdotool", "mouseup", "1"], check=False)
+    time.sleep(1.5)
+    return True
+
+
+def scenario_files(wid):
+    """The files panes (ADR 0034) in the real webview, against the SSH harness.
+
+    Needs `RITE_BENCH_NET=host` and `sh e2e/harness-up.sh`: the machine is riteuser on
+    127.0.0.1:2222. A vault, a machine, "Files" from its dashboard, then the two gestures
+    that Chromium cannot vouch for here — a drag between panes with the real pointer, and
+    "Send to" — each checked on disk or by listing.
+    """
+    print("\nfiles panes — real webview, real sftp-server")
+    focus(wid)
+    check("a vault is created", create_local_vault())
+
+    api("PUT", "/api/settings/host_key_verification_mode", {"value": "accept"})
+    col = api("POST", "/api/local/collections", {"name": "bench-files"})
+    check("a collection is created", col["status"] in (200, 201), str(col))
+    machine = api("POST", f"/api/local/collections/{col['body']['id']}/machines", {
+        "name": "harness", "protocol": "ssh", "hostname": "127.0.0.1", "port": 2222,
+        "username": "riteuser", "authMethod": {"type": "password", "password": "ritepass123"},
+        "color": None, "icon": None, "folder": None, "notes": None,
+        "sshKeepAliveOverride": None, "sshKeepAliveInterval": None, "preconnect": None,
+        "jump": None, "forwards": [], "hc": None,
+    })
+    check("a machine is created", machine["status"] in (200, 201), str(machine)[:200])
+    machine_id = machine["body"]["id"] if isinstance(machine["body"], dict) else None
+
+    stamp = str(int(time.time()))
+    local_name = f"bench-drag-{stamp}.txt"
+    with open(f"/bench/{local_name}", "w") as f:
+        f.write("dragged in webkitgtk\n")
+    remote_name = f"bench-sent-{stamp}.txt"
+    side = api("POST", "/api/sftp/open", {"connectionId": machine_id})
+    check("an sftp session opens from the client", side["status"] == 200, str(side)[:200])
+    sid = side["body"]["sftpId"]
+    home = side["body"]["home"]
+    up = api("PUT", f"/api/sftp/{sid}/upload?dir={home}&name={remote_name}", raw="sent back with Send to\n")
+    check("a remote file is prepared", up["status"] == 200, str(up)[:200])
+
+    # The library has to see the new machine: reload, the vault stays open.
+    js("location.reload(); 1")
+    time.sleep(4)
+    # The row's own Files button, which is one of the two ways in.
+    js("document.querySelector('[data-testid=lib-files]')?.click(); 1")
+    time.sleep(3)
+    panes = js("document.querySelectorAll('[data-testid=files-pane]').length")
+    check("Files opens this computer and the machine side by side", panes == 2, f"{panes} panes")
+    remote_path = js("document.querySelector('[data-testid=files-pane][data-side=remote] [data-testid=files-path]')?.textContent || ''")
+    check("the machine's pane lists its home", "riteuser" in remote_path, remote_path)
+    local_row = f"[data-testid=files-pane][data-side=local] [data-testid=files-row][data-name='{local_name}']"
+    check("this computer's pane shows the file", js(f"!!document.querySelector({json.dumps(local_row)})"))
+    shot("files-open")
+
+    # The real pointer drags the local file onto the machine's list.
+    real_drag(wid, local_row, "[data-testid=files-pane][data-side=remote] [data-testid=files-list]")
+    time.sleep(1.5)
+    listed = api("GET", f"/api/sftp/{sid}/list?path={home}")
+    names = [e["name"] for e in listed["body"].get("entries", [])] if isinstance(listed["body"], dict) else []
+    check("a real drag copies the file onto the machine", local_name in names, f"{names}")
+    status = js("document.querySelector('[data-testid=files-pane][data-side=remote] [data-testid=files-status]')?.dataset.status || ''")
+    check("and the pane says it is done", status == "done", status)
+
+    # "Send to" brings the remote file to this computer.
+    js(f"document.querySelector(\"[data-testid=files-pane][data-side=remote] [data-testid=files-row][data-name='{remote_name}']\")?.click(); 1")
+    time.sleep(0.4)
+    js("document.querySelector('[data-testid=files-pane][data-side=remote] [data-testid=files-send-to]')?.click(); 1")
+    time.sleep(0.4)
+    js("(() => { const b = Array.from(document.querySelectorAll('[data-testid=files-pane][data-side=remote] button'))"
+       ".find(b => (b.textContent || '').startsWith('This computer')); b?.click(); })()")
+    time.sleep(2)
+    got = open(f"/bench/{remote_name}").read() if os.path.exists(f"/bench/{remote_name}") else None
+    check("Send to writes it on this computer", got == "sent back with Send to\n", repr(got))
+    shot("files")
+
+    for name in (local_name, remote_name):
+        api("POST", f"/api/sftp/{sid}/delete", {"path": f"{home}/{name}"})
+    api("DELETE", f"/api/sftp/{sid}")
+
+
 SCENARIOS = {
     "chords": scenario_chords,
+    "files": scenario_files,
     "design": scenario_design,
     "probe": scenario_probe,
     "size": scenario_size,
