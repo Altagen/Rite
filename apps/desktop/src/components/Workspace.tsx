@@ -1327,10 +1327,17 @@ export function Workspace({
     setHostKeyBusy(true);
     try {
       await Backend.Ssh.acceptHostKey(hostKeyPrompt.host, hostKeyPrompt.port);
+      const { host, port } = hostKeyPrompt;
       setHostKeyPrompt(null);
-      if (lastConnectionRef.current) {
+      // Whatever was waiting on this key retries: a files pane listens for this (ADR 0034).
+      window.dispatchEvent(new CustomEvent('rite-host-key-accepted', { detail: { host, port } }));
+      const last = lastConnectionRef.current;
+      // The terminal retries only if the prompt was its own. A files pane raises the same
+      // prompt, and retrying the last terminal connection then opened a terminal nobody
+      // asked for — on another machine, if that is where the last one went.
+      if (last && last.hostname === host && last.port === port) {
         // Pre-connect already ran before the host-key prompt — go straight to SSH.
-        await doConnect(lastConnectionRef.current);
+        await doConnect(last);
       }
     } catch (error) {
       console.error('[Workspace] Failed to accept host key:', error);

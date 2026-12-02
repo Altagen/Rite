@@ -96,8 +96,10 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
     setOpening(true);
     setOpenError(null);
     try {
-      const { sftpId: id } = await SftpApi.open(side.connectionId);
-      FilesSessions.set(node.id, id);
+      const id = await FilesSessions.open(
+        node.id,
+        async () => (await SftpApi.open(side.connectionId)).sftpId,
+      );
       setSftpId(id);
     } catch (e) {
       setOpenError(message(e));
@@ -105,6 +107,14 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
       setOpening(false);
     }
   }, [side, node.id]);
+
+  // A host key trusted in the modal: a pane that failed on it opens again on its own.
+  useEffect(() => {
+    if (!openError) return;
+    const retry = () => void open();
+    window.addEventListener('rite-host-key-accepted', retry);
+    return () => window.removeEventListener('rite-host-key-accepted', retry);
+  }, [openError, open]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- async initial load
@@ -531,7 +541,7 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
         {openError && (
           <div className="p-4">
             <p className="mb-2 text-destructive" data-testid="files-open-error">
-              {openError}
+              {/Disconnect/i.test(openError) ? t('files.hostKeyWait') : openError}
             </p>
             <button
               type="button"

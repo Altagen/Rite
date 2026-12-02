@@ -28,7 +28,8 @@ async function withAcceptedHostKeys<T>(api: APIRequestContext, run: () => Promis
   try {
     return await run();
   } finally {
-    if (before) await api.put('/api/settings/host_key_verification_mode', { data: { value: before } });
+    if (before)
+      await api.put('/api/settings/host_key_verification_mode', { data: { value: before } });
   }
 }
 
@@ -66,7 +67,9 @@ test('desktop: this computer and the machine side by side, a drag and a send bet
     await expect(panes(page)).toHaveCount(2, { timeout: 20_000 });
     await expect(localPane(page).getByTestId('files-title')).toHaveText('This computer');
     await expect(remotePane(page).getByTestId('files-title')).toHaveText(machine);
-    await expect(remotePane(page).getByTestId('files-path')).toContainText('home', { timeout: 20_000 });
+    await expect(remotePane(page).getByTestId('files-path')).toContainText('home', {
+      timeout: 20_000,
+    });
 
     // A folder on the machine, made in place, then entered.
     const remoteDir = `rite-ui-${stamp}`;
@@ -84,9 +87,13 @@ test('desktop: this computer and the machine side by side, a drag and a send bet
 
     // Drag the local file onto the machine's pane: it lands in the directory shown.
     await row(localPane(page), 'from-local.txt').dragTo(remotePane(page).getByTestId('files-list'));
-    await expect(remotePane(page).getByTestId('files-status')).toHaveAttribute('data-status', 'done', {
-      timeout: 20_000,
-    });
+    await expect(remotePane(page).getByTestId('files-status')).toHaveAttribute(
+      'data-status',
+      'done',
+      {
+        timeout: 20_000,
+      },
+    );
     await expect(row(remotePane(page), 'from-local.txt')).toBeVisible();
 
     // And back the other way through "Send to", under a name that is not taken here.
@@ -96,7 +103,9 @@ test('desktop: this computer and the machine side by side, a drag and a send bet
     await remotePane(page).getByTestId('files-name-input').press('Enter');
     await row(remotePane(page), 'round-trip.txt').click();
     await remotePane(page).getByTestId('files-send-to').click();
-    await remotePane(page).getByRole('button', { name: /This computer/ }).click();
+    await remotePane(page)
+      .getByRole('button', { name: /This computer/ })
+      .click();
     await expect(row(localPane(page), 'round-trip.txt')).toBeVisible({ timeout: 20_000 });
     expect(readFileSync(`${localDir}/round-trip.txt`, 'utf8')).toBe('made on this computer\n');
 
@@ -119,7 +128,9 @@ test('browser: the machine alone, and a file from the page picker', async ({ pag
 
     await openFiles(page, machine);
     await expect(panes(page)).toHaveCount(1, { timeout: 20_000 });
-    await expect(remotePane(page).getByTestId('files-path')).toContainText('home', { timeout: 20_000 });
+    await expect(remotePane(page).getByTestId('files-path')).toContainText('home', {
+      timeout: 20_000,
+    });
 
     const name = `picked-${Date.now()}.txt`;
     await remotePane(page)
@@ -132,4 +143,36 @@ test('browser: the machine alone, and a file from the page picker', async ({ pag
     await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
     await expect(row(remotePane(page), name)).toHaveCount(0);
   });
+});
+
+test('an unknown host key: the pane waits, the modal trusts it, the pane opens alone', async ({
+  page,
+  request,
+}) => {
+  // Strict mode, and an address no other spec reaches the harness by, so the key is unknown.
+  const before = await request.get('/api/settings/host_key_verification_mode');
+  const mode = before.ok() ? ((await before.json()).value as string | null) : null;
+  await request.put('/api/settings/host_key_verification_mode', { data: { value: 'strict' } });
+  try {
+    const machine = `files-strict-${Date.now()}`;
+    const collection = await ensureCollection(request, 'e2e-files');
+    await createMachine(request, collection, { name: machine, hostname: '127.0.0.2' });
+
+    await openFiles(page, machine);
+    await expect(remotePane(page).getByTestId('files-open-error')).toContainText('host key', {
+      timeout: 20_000,
+    });
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText('127.0.0.2:2222')).toBeVisible();
+    await dialog.getByRole('button', { name: /trust & connect/i }).click();
+
+    await expect(remotePane(page).getByTestId('files-path')).toContainText('home', {
+      timeout: 20_000,
+    });
+    // The terminal retry is for a prompt the terminal raised: no shell opened here.
+    await expect(page.locator('.xterm')).toHaveCount(0);
+  } finally {
+    if (mode)
+      await request.put('/api/settings/host_key_verification_mode', { data: { value: mode } });
+  }
 });

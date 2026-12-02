@@ -1850,6 +1850,7 @@
     "open": "Files",
     "openTitle": "Browse files: this computer and the machine, side by side",
     "replace": "Replace",
-    "hint": "Double-click a folder to open it; drag a file onto another pane to copy it there"
+    "hint": "Double-click a folder to open it; drag a file onto another pane to copy it there",
+    "hostKeyWait": "The machine’s host key is waiting to be trusted"
   }
 }
