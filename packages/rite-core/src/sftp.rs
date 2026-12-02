@@ -35,6 +35,8 @@ pub enum SftpRefusal {
     BadName(String),
     /// Something this module will not do whatever is asked: deleting `/` recursively.
     Forbidden(String),
+    /// A directory that still holds something, removed without `recursive`.
+    NotEmpty(String),
 }
 
 impl fmt::Display for SftpRefusal {
@@ -43,6 +45,7 @@ impl fmt::Display for SftpRefusal {
             Self::Exists(p) => write!(f, "{p} already exists"),
             Self::BadName(n) => write!(f, "not a usable name: {n:?}"),
             Self::Forbidden(why) => write!(f, "{why}"),
+            Self::NotEmpty(p) => write!(f, "{p} is not empty"),
         }
     }
 }
@@ -327,6 +330,15 @@ impl SftpConnection {
             Box::pin(self.remove_tree(&canonical)).await?;
             return Ok(());
         }
+        // SFTP answers a non-empty directory with a generic failure; say what it is.
+        let holds_something = self
+            .sftp
+            .read_dir(path)
+            .await?
+            .any(|e| !matches!(e.file_name().to_string().as_str(), "." | ".."));
+        if holds_something {
+            anyhow::bail!(SftpRefusal::NotEmpty(path.to_string()));
+        }
         self.sftp.remove_dir(path).await?;
         Ok(())
     }
@@ -376,7 +388,7 @@ pub fn classify(err: &anyhow::Error) -> FailureKind {
     for cause in err.chain() {
         if let Some(refusal) = cause.downcast_ref::<SftpRefusal>() {
             return match refusal {
-                SftpRefusal::Exists(_) => FailureKind::Exists,
+                SftpRefusal::Exists(_) | SftpRefusal::NotEmpty(_) => FailureKind::Exists,
                 SftpRefusal::BadName(_) | SftpRefusal::Forbidden(_) => FailureKind::BadRequest,
             };
         }

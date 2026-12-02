@@ -98,7 +98,8 @@ test('a remote directory can be listed, written, read back, renamed and removed'
     expect((await request.get(`${api('download')}?path=${encodeURIComponent(`${dir}/nope`)}`)).status()).toBe(404);
 
     // A directory with files in it goes only when asked recursively.
-    expect((await request.post(api('delete'), { data: { path: dir } })).ok()).toBeFalsy();
+    // …and says why when it is not: 409, the directory is not empty — not a server error.
+    expect((await request.post(api('delete'), { data: { path: dir } })).status()).toBe(409);
     expect((await request.post(api('delete'), { data: { path: dir, recursive: true } })).status()).toBe(204);
     expect((await request.get(`${api('list')}?path=${encodeURIComponent(dir)}`)).status()).toBe(404);
     // Never the start directory itself, whatever is asked.
