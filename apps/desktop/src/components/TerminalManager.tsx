@@ -19,6 +19,7 @@ import {
   getAllSessions,
   getFocusedPane,
   getFirstLeafPane,
+  getAllPanes,
   isLeaf,
   paneInDirection,
   type FocusDirection,
@@ -561,7 +562,12 @@ export function TerminalManager({
                     strokeLinecap="round"
                     strokeLinejoin="round"
                     strokeWidth={2}
-                    d="M4 17l6-5-6-5M12 19h8"
+                    d={
+                      // A tab of file browsers says so; anything holding a shell is a terminal.
+                      getAllPanes(tab.paneTree).every((p) => p.type === 'files')
+                        ? 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z'
+                        : 'M4 17l6-5-6-5M12 19h8'
+                    }
                   />
                 </svg>
 
