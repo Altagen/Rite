@@ -927,6 +927,7 @@ pub fn build_router(state: ServerState) -> Router {
         .route("/api/sftp/{id}/rename", post(sftp_api::rename))
         .route("/api/sftp/{id}/delete", post(sftp_api::remove))
         .route("/api/files/local/list", get(sftp_api::local_list))
+        .route("/api/files/copy", post(sftp_api::copy))
         .route("/api/terminal/preconnect", post(run_preconnect))
         .route("/api/forwards", get(list_forwards).post(start_forward))
         .route("/api/forwards/quick", post(start_quick_forward))
@@ -1268,8 +1269,9 @@ async fn served_locally(state: &ServerState, path: &str) -> bool {
             }
         };
     }
-    // The client's own disk is the client's (ADR 0034 §2): never the instance's.
-    if path == "/api/files/local" || path.starts_with("/api/files/local/") {
+    // The client's own disk, and copies that touch it or relay between machines, are the
+    // client's (ADR 0034 §2, §5): never the instance's.
+    if path.starts_with("/api/files/") {
         return true;
     }
     let Some(rest) = path.strip_prefix("/api/terminal") else {
