@@ -498,6 +498,110 @@ pub(crate) async fn local_list(
     }
 }
 
+/// Refused on an instance with member accounts: this computer's disk is the desktop's.
+fn local_disk_refused() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({
+            "error": "this computer's files are the desktop client's own; an instance does not show its disk to members"
+        })),
+    )
+        .into_response()
+}
+
+/// Create a folder on this computer: `{ path }`.
+pub(crate) async fn local_mkdir(
+    State(state): State<ServerState>,
+    Json(req): Json<MkdirReq>,
+) -> Response {
+    if state.accounts {
+        return local_disk_refused();
+    }
+    if let Err(e) = sftp::check_name(&req.name) {
+        return failure(e.into());
+    }
+    let target = FsPath::new(&req.dir).join(&req.name);
+    if tokio::fs::try_exists(&target).await.unwrap_or(false) {
+        return failure(sftp::SftpRefusal::Exists(target.to_string_lossy().into_owned()).into());
+    }
+    match tokio::fs::create_dir(&target).await {
+        Ok(()) => Json(json!({ "path": target.to_string_lossy() })).into_response(),
+        Err(e) => io_failure(e),
+    }
+}
+
+/// Rename an entry on this computer, in its own folder: `{ path }`.
+pub(crate) async fn local_rename(
+    State(state): State<ServerState>,
+    Json(req): Json<RenameReq>,
+) -> Response {
+    if state.accounts {
+        return local_disk_refused();
+    }
+    if let Err(e) = sftp::check_name(&req.new_name) {
+        return failure(e.into());
+    }
+    let from = FsPath::new(&req.path);
+    let Some(parent) = from.parent() else {
+        return bad_request("nothing to rename");
+    };
+    let target = parent.join(&req.new_name);
+    if tokio::fs::try_exists(&target).await.unwrap_or(false) {
+        return failure(sftp::SftpRefusal::Exists(target.to_string_lossy().into_owned()).into());
+    }
+    match tokio::fs::rename(from, &target).await {
+        Ok(()) => Json(json!({ "path": target.to_string_lossy() })).into_response(),
+        Err(e) => io_failure(e),
+    }
+}
+
+/// Delete an entry on this computer — a folder with what it holds when `recursive`, never
+/// `/` or the home directory.
+pub(crate) async fn local_remove(
+    State(state): State<ServerState>,
+    Json(req): Json<DeleteReq>,
+) -> Response {
+    if state.accounts {
+        return local_disk_refused();
+    }
+    let path = PathBuf::from(&req.path);
+    let meta = match tokio::fs::symlink_metadata(&path).await {
+        Ok(m) => m,
+        Err(e) => return io_failure(e),
+    };
+    if !meta.is_dir() {
+        return match tokio::fs::remove_file(&path).await {
+            Ok(()) => StatusCode::NO_CONTENT.into_response(),
+            Err(e) => io_failure(e),
+        };
+    }
+    let canonical = tokio::fs::canonicalize(&path).await.unwrap_or(path.clone());
+    let home = dirs::home_dir();
+    if req.recursive {
+        if canonical.parent().is_none() || home.as_deref() == Some(canonical.as_path()) {
+            return failure(
+                sftp::SftpRefusal::Forbidden(format!(
+                    "refusing to delete {} with everything in it",
+                    canonical.display()
+                ))
+                .into(),
+            );
+        }
+        // `remove_dir_all` removes a link inside, not what it points to.
+        return match tokio::fs::remove_dir_all(&path).await {
+            Ok(()) => StatusCode::NO_CONTENT.into_response(),
+            Err(e) => io_failure(e),
+        };
+    }
+    match tokio::fs::remove_dir(&path).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => {
+            failure(sftp::SftpRefusal::NotEmpty(req.path.clone()).into())
+        }
+        Err(e) => io_failure(e),
+    }
+}
+
 /// Read a local directory into the listing shape the remote side uses.
 pub(crate) fn read_local_dir(path: &FsPath) -> std::io::Result<Listing> {
     let path = std::fs::canonicalize(path)?;
