@@ -486,11 +486,11 @@ Shipped on the branch:
       a vault, a machine, the pair opened, a drag with the real pointer, "Send to"
 
 Left for 0.3.0:
-- [ ] Host-key prompt: an unknown host in strict mode shows the modal and the pane retries
-      on its own (today: an error and a Retry button)
-- [ ] A machine with no stored secret asks for it (`askSecret`) when the pane opens
-- [ ] Browser on a shared instance: the vault is zero-knowledge, so the browser decrypts and
-      the server opens with the credentials it is handed, as Quick SSH does
+- [x] Host-key prompt: an unknown host shows the modal and the pane retries on its own;
+      the terminal no longer retries a connection the prompt was not about
+- [x] A machine with no stored secret asks for it (`askSecret`) when the pane opens
+- [x] Browser on a shared instance (and the desktop in a remote context): the record is
+      decrypted by the client and opened through `/api/sftp/open-quick`, Quick SSH's gate
 - [ ] Files dropped from the operating system onto the desktop window: the native drop
       event (real paths), measured on the desktop bench — WebKitGTK does not hand the page
       what Chromium does
@@ -504,8 +504,8 @@ Left for 0.3.0:
       (they are planned as shells on the same side until then); a palette command
 - [ ] A machine declared SFTP opens a files pane rather than a terminal
 - [ ] A common pane title bar, shared by every kind
-- [ ] A tab's icon follows what its panes are (a files tab shows the terminal icon today)
-- [ ] Deleting a non-empty folder without "recursive" answers 409, not a server error
+- [x] A tab's icon follows what its panes are
+- [x] Deleting a non-empty folder without "recursive" answers 409, not a server error
 - [ ] User documentation
 
 After 0.3.0:
