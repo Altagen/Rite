@@ -42,6 +42,10 @@ type Status =
 
 const isDirLike = (e: FileEntry) => e.kind === 'dir' || e.targetIsDir;
 
+/** Date and minutes, in the reader's locale: seconds crowded the name out of a narrow pane. */
+const shortDate = (seconds: number) =>
+  new Date(seconds * 1000).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -505,8 +509,11 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
             )}
           </div>
         ) : (
-          <div className="flex h-full items-center px-2 text-xs text-muted-foreground">
-            {t('files.hint')}
+          <div
+            className="flex h-full items-center truncate px-2 text-xs text-muted-foreground"
+            title={t('files.hint')}
+          >
+            <span className="truncate">{t('files.hint')}</span>
           </div>
         )}
       </div>
@@ -540,8 +547,8 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
             <thead className="sticky top-0 bg-card text-xs text-muted-foreground">
               <tr>
                 <th className="px-2 py-1 text-left font-normal">{t('files.name')}</th>
-                <th className="w-24 px-2 py-1 text-right font-normal">{t('files.size')}</th>
-                <th className="w-44 px-2 py-1 text-right font-normal">{t('files.modified')}</th>
+                <th className="w-20 px-2 py-1 text-right font-normal">{t('files.size')}</th>
+                <th className="w-36 px-2 py-1 text-right font-normal">{t('files.modified')}</th>
               </tr>
             </thead>
             <tbody>
@@ -566,7 +573,7 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
                       dropDir === path ? 'ring-2 ring-inset ring-primary' : ''
                     }`}
                   >
-                    <td className="truncate px-2 py-0.5">
+                    <td className="truncate px-2 py-0.5" title={entry.name}>
                       <span className="mr-1.5 inline-block w-4 text-center text-muted-foreground">
                         {isDir ? '▸' : entry.kind === 'symlink' ? '↪' : '·'}
                       </span>
@@ -576,7 +583,7 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
                       {isDir ? '' : humanSize(entry.size)}
                     </td>
                     <td className="whitespace-nowrap px-2 py-0.5 text-right tabular-nums text-muted-foreground">
-                      {entry.modified ? new Date(entry.modified * 1000).toLocaleString() : ''}
+                      {entry.modified ? shortDate(entry.modified) : ''}
                     </td>
                   </tr>
                 );
