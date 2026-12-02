@@ -458,20 +458,60 @@ adapters where seven existed. A preview cannot disagree with the screen it IS.
 **Goal:** Enhanced SSH features and basic SFTP support.
 
 
-### 📁 SFTP Core (Priority: MEDIUM)
-- [ ] **SFTP pane** — a browser as its own pane kind beside a terminal, not a menu
-      hanging off a machine (see *Pane or menu* above). **Pane kinds** are done, so
-      this registers a kind instead of touching the split tree.
-      `Protocol::SFTP` already exists in `connection.rs` and in the TypeScript
-      `Protocol` union, so a connection can be declared SFTP today with nothing
-      behind it — that surface is a promise currently unkept.
-- [ ] SFTP client implementation
-- [ ] List directory
-- [ ] Download files
-- [ ] Upload files
-- [ ] Delete files/directories
-- [ ] Create directories
-- [ ] File permissions display
+### 📁 Files: SFTP panes (0.3.0 — in progress, ADR 0034)
+
+A file browser is a pane kind, `files`: one side — this computer or one machine — at one
+path. "Files" on a machine opens the pair side by side (the machine alone in a browser,
+which has no local side). SFTP runs where SSH runs: from the client, through the same
+authenticated connection a terminal uses (keys, agent, jump hosts, host-key trust).
+*Pane or menu* is the rule that placed it: a view that belongs to a machine is a menu; a
+surface with a context of its own is a pane.
+
+Shipped on the branch:
+- [x] SFTP sessions on a saved machine (`/api/sftp/*`), served by the client on the desktop
+- [x] List, streamed download and upload (temporary name, renamed into place: a failure
+      leaves no partial file), new folder, rename, delete (recursive, never `/` or home)
+- [x] This computer's files (`/api/files/local/list`), desktop only — an instance with
+      accounts refuses it
+- [x] One streamed copy between any two sides (`/api/files/copy`): local → machine,
+      machine → local, machine → machine relayed by the client
+- [x] The pane: breadcrumb, parent, refresh, hidden files, new folder, rename, delete,
+      "Send to" another files pane, a fixed action bar, the last transfer's status
+- [x] Drag a file between panes, onto the directory shown or a folder row
+- [x] Files picked or dropped in a browser go to a machine's pane; a browser download
+- [x] "Files" on a machine row and on its dashboard
+- [x] The first pane without a terminal session: broadcast, tab plans and splits no longer
+      assume every pane holds one
+
+Left for 0.3.0:
+- [ ] Host-key prompt: an unknown host in strict mode shows the modal and the pane retries
+      on its own (today: an error and a Retry button)
+- [ ] A machine with no stored secret asks for it (`askSecret`) when the pane opens
+- [ ] Browser on a shared instance: the vault is zero-knowledge, so the browser decrypts and
+      the server opens with the credentials it is handed, as Quick SSH does
+- [ ] Files dropped from the operating system onto the desktop window: the native drop
+      event (real paths), measured on the desktop bench — WebKitGTK does not hand the page
+      what Chromium does
+- [ ] Directories: recursive copy, and the archive path (`.tar.gz` packed on the fly,
+      unpacked on the target over the remote exec) for thousands of small files
+- [ ] A transfer queue: progress in bytes, cancel, several at once; on a taken name
+      replace / rename / skip, once for all
+- [ ] Writing on this computer from its pane (new folder, rename, delete)
+- [ ] A large browser download streamed rather than assembled in memory
+- [ ] `kind = "files"` in `[[layout.pane]]`; duplicating a tab keeps its files panes
+      (they are planned as shells on the same side until then); a palette command
+- [ ] A machine declared SFTP opens a files pane rather than a terminal
+- [ ] A common pane title bar, shared by every kind
+- [ ] Deleting a non-empty folder without "recursive" answers 409, not a server error
+- [ ] User documentation; the desktop bench scenario on `services`
+
+After 0.3.0:
+- [ ] Automation: scheduled actions on a batch of machines, built on snippets and split
+      presets
+- [ ] Rename split presets ("Préréglages") to what they do — opening a pane that runs a
+      command ("Lanceurs"?), with the `preset =` key of layouts migrated
+- [ ] SCP as a fallback for a server without `sftp-server`
+- [ ] Dragging a file out of Rite onto the operating system (WebKitGTK has no reliable way)
 
 ### 🔄 Sync & Backup (Priority: MEDIUM)
 - [ ] Export vault (JSON + encrypted)
@@ -551,9 +591,7 @@ profile exists, and it would teach the wrong shape in the meantime.
   - [ ] Semantic shell integration (prompts, commands)
   - [ ] Command history persistence
 
-### 📂 SFTP Advanced (Priority: MEDIUM)
-- [ ] Drag & drop file upload
-- [ ] Drag & drop between SFTP panes
+### 📂 Files: beyond transfers (Priority: MEDIUM)
 - [ ] File permissions editor (chmod)
 - [ ] Integrated file editor
 - [ ] File diff viewer
