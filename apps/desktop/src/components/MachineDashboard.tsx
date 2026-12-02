@@ -46,6 +46,8 @@ interface Props {
   // All readable connections — jump hosts are referenced by id, resolved to names here.
   connections: ConnectionInfo[];
   onConnect: (c: ConnectionInfo) => void;
+  /** Browse this machine's files (ADR 0034). */
+  onFiles?: (c: ConnectionInfo) => void;
   onEdit: (c: ConnectionInfo) => void;
   onForward: (c: ConnectionInfo) => void;
   /** Start a forward through the active source (absent ⇒ this source can't). */
@@ -200,6 +202,7 @@ export function MachineDashboard({
   connection,
   connections,
   onConnect,
+  onFiles,
   onEdit,
   onForward,
   startForward,
@@ -341,6 +344,28 @@ export function MachineDashboard({
           </svg>
           {t('dash.edit')}
         </button>
+        {onFiles && (
+          <button
+            onClick={() => onFiles(connection)}
+            data-testid="dash-files"
+            title={t('files.openTitle')}
+            className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted"
+          >
+            <svg
+              className="h-4 w-4"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinejoin="round"
+                d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"
+              />
+            </svg>
+            {t('files.open')}
+          </button>
+        )}
         <button
           onClick={() => onConnect(connection)}
           className="flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90"

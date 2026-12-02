@@ -151,7 +151,26 @@ export interface SplitPaneNode extends PaneNodeBase {
  * `isLeaf()` and never asks which kind it is, except where it asks for the session a
  * leaf holds — and both of these hold one.
  */
-export type LeafPaneNode = TerminalPaneNode | AgentPaneNode;
+/**
+ * Which disk a files pane shows (ADR 0034 §2): this computer, or one saved machine.
+ * "This computer" exists on the desktop only; a browser has no local side.
+ */
+export type FilesSide =
+  { kind: 'local' } | { kind: 'remote'; connectionId: string; connectionName: string };
+
+/**
+ * A file browser (ADR 0034 §1): one side, at one path. Side by side is two of these in
+ * a split. The SFTP session it opens is held outside the tree (`filesSessions`), since
+ * it is a live handle and not part of what a layout or a tab describes.
+ */
+export interface FilesPaneNode extends LeafPaneNodeBase {
+  type: 'files';
+  side: FilesSide;
+  /** Where it opens; absent means home. */
+  startPath?: string;
+}
+
+export type LeafPaneNode = TerminalPaneNode | AgentPaneNode | FilesPaneNode;
 
 /**
  * Union type for any pane node

@@ -1,0 +1,59 @@
+/**
+ * The SFTP session each files pane holds, by pane id.
+ *
+ * Outside the pane tree because a session is a live handle, not part of what a tab or a
+ * layout describes — the same reason a terminal's PTY is not in the tree either. The pane
+ * opens it, its kind's `dispose` closes it.
+ */
+import { SftpApi } from './sftpApi';
+
+const sessions = new Map<string, string>();
+
+export const FilesSessions = {
+  get: (paneId: string) => sessions.get(paneId),
+  set: (paneId: string, sftpId: string) => {
+    sessions.set(paneId, sftpId);
+  },
+  async close(paneId: string) {
+    const id = sessions.get(paneId);
+    sessions.delete(paneId);
+    if (id) await SftpApi.close(id);
+  },
+};
+
+/** A files pane as other panes see it: where it is, so a copy can be aimed at it. */
+export interface MountedFilesPane {
+  paneId: string;
+  title: string;
+  /** `local`, or `remote:<connectionId>`: two panes with the same key show the same disk. */
+  sideKey: string;
+  sftpId?: string;
+  dir: string;
+}
+
+const mounted = new Map<string, MountedFilesPane>();
+const listeners = new Set<() => void>();
+const notify = () => listeners.forEach((l) => l());
+
+/** The files panes on screen, so "Send to" can list them and a copy can refresh them. */
+export const FilesPanes = {
+  update(pane: MountedFilesPane) {
+    mounted.set(pane.paneId, pane);
+    notify();
+  },
+  remove(paneId: string) {
+    mounted.delete(paneId);
+    notify();
+  },
+  all: () => [...mounted.values()],
+  subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  },
+  /** Something changed in `dir` on `sideKey`: panes showing it reload. */
+  changed(sideKey: string, dir: string) {
+    window.dispatchEvent(new CustomEvent('rite-files-changed', { detail: { sideKey, dir } }));
+  },
+};

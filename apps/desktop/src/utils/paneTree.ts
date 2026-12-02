@@ -8,6 +8,8 @@ import type {
   AgentConversation,
   AgentPaneNode,
   AnyPaneNode,
+  FilesPaneNode,
+  FilesSide,
   LeafPaneNode,
   TerminalPaneNode,
   SplitPaneNode,
@@ -76,6 +78,21 @@ export function createTerminalPane(session: TerminalSession, isFocused = false):
 /**
  * Create an agent pane node: a resumed conversation and the session it runs in.
  */
+/** A files pane (ADR 0034) on one side, at `startPath` or home. */
+export function createFilesPane(
+  side: FilesSide,
+  isFocused = false,
+  startPath?: string,
+): FilesPaneNode {
+  return {
+    id: generateId(),
+    type: 'files',
+    side,
+    isFocused,
+    ...(startPath ? { startPath } : {}),
+  };
+}
+
 export function createAgentPane(
   session: TerminalSession,
   agent: AgentConversation,
@@ -494,12 +511,9 @@ export function updateSession(
   if (!tree) return null;
 
   if (isLeaf(tree)) {
-    const session = paneSession(tree);
-    if (session && session.id === sessionId) {
-      return {
-        ...tree,
-        session: updater(session),
-      };
+    // Only a leaf that holds a session has one to update; a files pane holds none.
+    if ('session' in tree && tree.session.id === sessionId) {
+      return { ...tree, session: updater(tree.session) };
     }
     return tree;
   }

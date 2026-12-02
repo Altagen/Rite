@@ -26,7 +26,7 @@
  * Imports nothing at runtime, so `e2e/tab-plan-check.mjs` can load it with Node's type
  * stripping — the same reason `commands.ts` and `palette.ts` import nothing.
  */
-import type { AnyPaneNode, TerminalSession } from '../types/pane';
+import type { AnyPaneNode, LeafPaneNode } from '../types/pane';
 // With the extension, because this module is also loaded raw: `tab-plan-check.mjs`
 // hands it to Node, whose ESM loader resolves no extensions. Vite and tsc both accept
 // it (`allowImportingTsExtensions`), so one spelling serves both — which is what lets
@@ -49,8 +49,17 @@ const LOCAL = 'local';
  * being duplicated; replaying it would re-run a deploy, a `rm`, or whatever the preset
  * was, which is not what copying an arrangement means.
  */
-function paneFor(session: TerminalSession): LayoutPane {
-  const machine = session.connectionId === LOCAL ? undefined : session.connectionName.trim();
+function paneFor(leaf: LeafPaneNode): LayoutPane {
+  // A files pane has no layout form yet — `kind` in `[[layout.pane]]` is ADR 0034's next
+  // step — so it is planned as a shell on the same side: the right machine, not the right
+  // kind of pane, until then.
+  const connection =
+    'session' in leaf
+      ? { id: leaf.session.connectionId, name: leaf.session.connectionName }
+      : leaf.side.kind === 'remote'
+        ? { id: leaf.side.connectionId, name: leaf.side.connectionName }
+        : { id: LOCAL, name: '' };
+  const machine = connection.id === LOCAL ? undefined : connection.name.trim();
   return machine ? { machine, command: '' } : { command: '' };
 }
 
@@ -63,10 +72,10 @@ function paneFor(session: TerminalSession): LayoutPane {
  * that exist hold a session, and a kind that holds none will fail here loudly for the
  * same reason, which is better than a plan quietly naming the wrong machine.
  */
-function firstLeaf(node: AnyPaneNode): TerminalSession {
+function firstLeaf(node: AnyPaneNode): LeafPaneNode {
   let at = node;
   while (!isLeaf(at)) at = at.children[0];
-  return at.session;
+  return at;
 }
 
 /**

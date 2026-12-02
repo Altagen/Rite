@@ -87,12 +87,15 @@ import { AnyPaneNode, SplitDirection, Tab, type SplitTarget } from '../types/pan
 import {
   createTerminalPane,
   createAgentPane,
+  createFilesPane,
+  createSplitPane,
   splitPane,
   closePane,
   setFocusedPane,
   updateSplitRatio,
   getFocusedPane,
   getAllPanes,
+  getAllSessions,
   getSessionsInPane,
   extractPane,
   reorganizePane,
@@ -238,10 +241,9 @@ export function Workspace({
   const broadcastTab = useBroadcast((s) => s.tabId);
   const toggleBroadcast = useBroadcast((s) => s.toggle);
   const retargetBroadcast = useBroadcast((s) => s.retarget);
+  // Sessions, not panes: a files pane holds none and takes no keystrokes.
   const activeSessions = (tabId: string | null) =>
-    getAllPanes(tabGroups.find((t) => t.id === tabId)?.paneTree ?? null).map(
-      (pane) => pane.session.id,
-    );
+    getAllSessions(tabGroups.find((t) => t.id === tabId)?.paneTree ?? null).map((s) => s.id);
   useShortcut(
     'terminal.broadcast',
     () => activeTabId && toggleBroadcast(activeTabId, activeSessions(activeTabId)),
@@ -253,9 +255,9 @@ export function Workspace({
     // render, so listing it as a dependency would run this on every render — and leaving
     // it out would be a lie the linter is right to refuse. `tabGroups` is what changes
     // when a pane opens or closes, which is the only thing that can make the list wrong.
-    const sessions = getAllPanes(
+    const sessions = getAllSessions(
       tabGroups.find((t) => t.id === broadcastTab)?.paneTree ?? null,
-    ).map((pane) => pane.session.id);
+    ).map((s) => s.id);
     retargetBroadcast(broadcastTab, sessions);
   }, [broadcastTab, tabGroups, retargetBroadcast]);
 
@@ -813,6 +815,29 @@ export function Workspace({
     }
   };
 
+  /**
+   * Browse a machine's files (ADR 0034): on the desktop, this computer and the machine side
+   * by side; in a browser, which has no local side, the machine alone. Its own tab, with
+   * the machine's pane focused — that is where the gesture was aimed.
+   */
+  const handleOpenFiles = (connection: ConnectionInfo) => {
+    const remote = createFilesPane(
+      { kind: 'remote', connectionId: connection.id, connectionName: connection.name },
+      true,
+    );
+    const paneTree = isNativeShell()
+      ? createSplitPane('horizontal', createFilesPane({ kind: 'local' }), remote)
+      : remote;
+    const newTab: Tab = {
+      id: crypto.randomUUID(),
+      name: `${t('files.open')} — ${connection.name}`,
+      paneTree,
+    };
+    setTabGroups((prev) => [...prev, newTab]);
+    setActiveTabId(newTab.id);
+    setMainView('terminal');
+  };
+
   // Helper function to create a new tab group with a terminal session
   const addTerminalToTree = (session: TerminalSession) => {
     const newPane = createTerminalPane(session, true);
@@ -1360,7 +1385,8 @@ export function Workspace({
     // another computer, so there is nothing here to follow and the home directory answers
     // instead — the same as no pane at all. Passing its id would have the server find no
     // local session and start the shell wherever Rite stands, which is nobody's directory.
-    const following = standing?.session.connectionId === 'local' ? standing.session.id : undefined;
+    const standingSession = standing && 'session' in standing ? standing.session : undefined;
+    const following = standingSession?.connectionId === 'local' ? standingSession.id : undefined;
     const start = newTabCwdStart({
       asked: newTabCwd,
       runsHere: isNativeShell(),
@@ -1513,7 +1539,11 @@ export function Workspace({
       // anything else. A matching check here would be the same rule in two places — and
       // the one that cannot be skipped is the server's, because it is the side that can
       // read a directory at all.
-      const newSession = await sessionForTarget(target, undefined, cutPane?.session.id);
+      const newSession = await sessionForTarget(
+        target,
+        undefined,
+        cutPane && 'session' in cutPane ? cutPane.session.id : undefined,
+      );
 
       // Split the pane in the active tab's tree
       setTabGroups((prev) =>
@@ -1592,7 +1622,9 @@ export function Workspace({
         });
         if (!grown) continue;
         tree = grown;
-        const added = getAllPanes(tree).find((pane) => pane.session.id === session.id);
+        const added = getAllPanes(tree).find(
+          (pane) => 'session' in pane && pane.session.id === session.id,
+        );
         if (added) paneIds.set(step.pane, added.id);
       }
 
@@ -2554,6 +2586,7 @@ export function Workspace({
                   onEdit={handleEditConnection}
                   onDelete={handleDeleteConnection}
                   onConnect={handleConnect}
+                  onFiles={handleOpenFiles}
                   onForward={setForwardTarget}
                   onMoveMachine={setMoveMachineTarget}
                   onOpenCollection={handleOpenCollection}
@@ -2694,6 +2727,7 @@ export function Workspace({
                       connection={openMachine}
                       connections={conns.connections}
                       onConnect={handleConnect}
+                      onFiles={handleOpenFiles}
                       onEdit={handleEditConnection}
                       onForward={setForwardTarget}
                       startForward={conns.startForward}
