@@ -74,6 +74,51 @@ pub(crate) async fn open(
     Ok(Json(json!({ "sftpId": id, "home": home })).into_response())
 }
 
+/// Open an SFTP session on a target the client decrypted itself: `{ sftpId, home }`.
+///
+/// The browser on a shared instance, and the desktop in a remote context, hold the
+/// decrypted record — the server cannot read the vault (ADR 0011). So this is Quick SSH's
+/// route with a files channel instead of a shell: the same request, the same gate (an
+/// instance may forbid ad-hoc targets, and a collection item is checked against
+/// membership), the same refusal of a key path on a server.
+pub(crate) async fn open_quick(
+    State(state): State<ServerState>,
+    user: Option<Extension<Arc<User>>>,
+    Json(req): Json<QuickSshReq>,
+) -> Result<Response, AppError> {
+    if !ad_hoc_target_allowed(
+        &state,
+        as_user(&user),
+        req.collection_id.as_deref().zip(req.item_id.as_deref()),
+    )
+    .await?
+    {
+        return Ok(ad_hoc_refusal());
+    }
+    let auth = match quick_auth(&state, req.auth_method.clone()) {
+        Ok(auth) => auth,
+        Err(refusal) => return Ok(refusal.into_response()),
+    };
+    let hops = match quick_hops(&state, req.jumps) {
+        Ok(hops) => hops,
+        Err(refusal) => return Ok(refusal.into_response()),
+    };
+    let connection = quick_connection("quick", &req.host, req.port, &req.username, auth.clone());
+    let (id, home) = state
+        .sessions
+        .open_sftp_with(
+            connection,
+            auth,
+            state.events_sink(),
+            state.interactive_provider(as_user(&user)),
+            hops,
+            &host_key_owner(as_user(&user)),
+        )
+        .await?;
+    state.record_session_owner(&id, as_user(&user));
+    Ok(Json(json!({ "sftpId": id, "home": home })).into_response())
+}
+
 /// Close an SFTP session.
 pub(crate) async fn close(
     State(state): State<ServerState>,

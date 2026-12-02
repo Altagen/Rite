@@ -919,6 +919,7 @@ pub fn build_router(state: ServerState) -> Router {
         .route("/api/terminal/local", post(create_local))
         // SFTP and the client's own files (ADR 0034).
         .route("/api/sftp/open", post(sftp_api::open))
+        .route("/api/sftp/open-quick", post(sftp_api::open_quick))
         .route("/api/sftp/{id}", delete(sftp_api::close))
         .route("/api/sftp/{id}/list", get(sftp_api::list))
         .route("/api/sftp/{id}/download", get(sftp_api::download))
@@ -1262,7 +1263,7 @@ async fn served_locally(state: &ServerState, path: &str) -> bool {
     // A session this server holds is driven here; one it does not hold is not its own.
     if let Some(rest) = path.strip_prefix("/api/sftp") {
         return match rest {
-            "/open" => true,
+            "/open" | "/open-quick" => true,
             _ => {
                 let id = rest.trim_start_matches('/').split('/').next().unwrap_or("");
                 !id.is_empty() && state.sessions.has_sftp(id).await
