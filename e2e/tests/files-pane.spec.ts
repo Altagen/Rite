@@ -203,3 +203,40 @@ test('a machine that keeps no password asks for it when its files open', async (
     });
   });
 });
+
+test("desktop: this computer's pane writes too — a folder made, renamed and removed", async ({
+  page,
+  request,
+}) => {
+  await withAcceptedHostKeys(request, async () => {
+    const stamp = Date.now();
+    const machine = `files-local-${stamp}`;
+    const collection = await ensureCollection(request, 'e2e-files');
+    await createMachine(request, collection, { name: machine });
+    await asDesktop(page);
+    await openFiles(page, machine);
+    await expect(localPane(page).getByTestId('files-path')).toContainText('rite-e2e-home', {
+      timeout: 20_000,
+    });
+
+    const made = `local-dir-${stamp}`;
+    await localPane(page).getByRole('button', { name: 'New folder' }).click();
+    await localPane(page).getByTestId('files-name-input').fill(made);
+    await localPane(page).getByTestId('files-name-input').press('Enter');
+    await expect(row(localPane(page), made)).toBeVisible();
+    expect(existsSync(`${E2E_HOME}/${made}`)).toBeTruthy();
+
+    await row(localPane(page), made).click();
+    await localPane(page).getByRole('button', { name: 'Rename' }).click();
+    await localPane(page).getByTestId('files-name-input').fill(`${made}-renamed`);
+    await localPane(page).getByTestId('files-name-input').press('Enter');
+    await expect(row(localPane(page), `${made}-renamed`)).toBeVisible();
+    expect(existsSync(`${E2E_HOME}/${made}-renamed`)).toBeTruthy();
+
+    await row(localPane(page), `${made}-renamed`).click();
+    await localPane(page).getByRole('button', { name: 'Delete' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+    await expect(row(localPane(page), `${made}-renamed`)).toHaveCount(0);
+    expect(existsSync(`${E2E_HOME}/${made}-renamed`)).toBeFalsy();
+  });
+});

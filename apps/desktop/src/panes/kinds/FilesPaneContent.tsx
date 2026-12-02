@@ -230,15 +230,18 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
 
   /** The name typed in place: create the folder, or rename the selected entry. */
   const submitName = async () => {
-    if (!naming || !sftpId) return;
+    if (!naming || !canWrite) return;
     const name = naming.value.trim();
     const mode = naming.mode;
     setNaming(null);
     if (!name) return;
     try {
-      if (mode === 'mkdir') await SftpApi.mkdir(sftpId, dir, name);
+      if (mode === 'mkdir')
+        await (sftpId ? SftpApi.mkdir(sftpId, dir, name) : SftpApi.localMkdir(dir, name));
       else if (selectedEntry && name !== selectedEntry.name)
-        await SftpApi.rename(sftpId, joinPath(dir, selectedEntry.name), name);
+        await (sftpId
+          ? SftpApi.rename(sftpId, joinPath(dir, selectedEntry.name), name)
+          : SftpApi.localRename(joinPath(dir, selectedEntry.name), name));
       await load(dir);
     } catch (e) {
       setStatus({ kind: 'error', label: message(e) });
@@ -246,7 +249,7 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
   };
 
   const remove = async () => {
-    if (!selectedEntry || !sftpId) return;
+    if (!selectedEntry || !canWrite) return;
     const recursive = isDirLike(selectedEntry) && selectedEntry.kind === 'dir';
     const ask = recursive ? 'files.deleteDirAsk' : 'files.deleteAsk';
     const sure = await askConfirm({
@@ -256,7 +259,10 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
     });
     if (!sure) return;
     try {
-      await SftpApi.remove(sftpId, joinPath(dir, selectedEntry.name), recursive);
+      const path = joinPath(dir, selectedEntry.name);
+      await (sftpId
+        ? SftpApi.remove(sftpId, path, recursive)
+        : SftpApi.localRemove(path, recursive));
       await load(dir);
     } catch (e) {
       setStatus({ kind: 'error', label: message(e) });
@@ -316,7 +322,9 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
   };
 
   const fileSelected = !!selectedEntry && !isDirLike(selectedEntry);
-  const canWrite = side.kind === 'remote' && !!sftpId;
+  // A machine once its session is open; this computer always (its pane exists on the desktop only).
+  const canWrite = side.kind === 'local' || !!sftpId;
+  const canUpload = side.kind === 'remote' && !!sftpId;
 
   return (
     <div
@@ -399,6 +407,10 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
             >
               <path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2zM12 11v6M9 14h6" />
             </ToolButton>
+          </>
+        )}
+        {canUpload && (
+          <>
             <ToolButton
               label={t('files.uploadFromComputer')}
               onClick={() => fileInput.current?.click()}

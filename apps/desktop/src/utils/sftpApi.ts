@@ -145,6 +145,23 @@ export const SftpApi = {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   },
+  async localMkdir(dir: string, name: string): Promise<string> {
+    return (
+      (await (await call('/api/files/local/mkdir', jsonBody({ dir, name }))).json()) as {
+        path: string;
+      }
+    ).path;
+  },
+  async localRename(path: string, newName: string): Promise<string> {
+    return (
+      (await (await call('/api/files/local/rename', jsonBody({ path, newName }))).json()) as {
+        path: string;
+      }
+    ).path;
+  },
+  async localRemove(path: string, recursive = false): Promise<void> {
+    await call('/api/files/local/delete', jsonBody({ path, recursive }));
+  },
   async localList(path?: string): Promise<Listing> {
     return (await call(`/api/files/local/list?${q({ path })}`)).json();
   },
