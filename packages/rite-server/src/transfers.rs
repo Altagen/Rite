@@ -52,7 +52,15 @@ pub(crate) struct StartReq {
     on_conflict: OnConflict,
     #[serde(default)]
     mode: Mode,
+    /// A folder as one `.tar.gz` stream rather than file by file. Absent: chosen for a
+    /// folder of [`ARCHIVE_FROM`] files or more when a machine is involved and has `tar`.
+    #[serde(default)]
+    archive: Option<bool>,
 }
+
+/// From how many files a folder travels as an archive. Each file is a round trip over
+/// SFTP; a `tar` stream costs one, whatever the count.
+const ARCHIVE_FROM: u64 = 200;
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -78,6 +86,8 @@ struct View {
     path: String,
     /// A move: the original goes once the copy is complete.
     moving: bool,
+    /// One `.tar.gz` stream: `bytes` counts it compressed, and `total` is unknown (0).
+    archive: bool,
     error: Option<String>,
 }
 
@@ -87,6 +97,7 @@ struct Job {
     name: String,
     path: String,
     moving: bool,
+    archive: bool,
     total: u64,
     files_total: u64,
     bytes: AtomicU64,
@@ -108,6 +119,7 @@ impl Job {
             files_total: self.files_total,
             path: self.path.clone(),
             moving: self.moving,
+            archive: self.archive,
             error,
         }
     }
@@ -254,15 +266,45 @@ pub(crate) async fn start(
                 .into_response();
         }
     };
-    let total = plan.iter().map(|e| e.size).sum();
+    let total: u64 = plan.iter().map(|e| e.size).sum();
     let files_total = plan.iter().filter(|e| !e.dir).count() as u64;
+    let is_folder = plan.first().is_some_and(|e| e.dir);
+    let archive = match req.archive {
+        Some(false) => false,
+        Some(true) | None if !is_folder || matches!((&src, &dst), (Side::Local, Side::Local)) => {
+            if req.archive == Some(true) {
+                return bad_request(
+                    "only a folder going to or from a machine travels as an archive",
+                );
+            }
+            false
+        }
+        wanted => {
+            let enough = wanted == Some(true) || files_total >= ARCHIVE_FROM;
+            let tools = |side: &Side| {
+                let side = side.clone();
+                async move {
+                    match side {
+                        Side::Local => true,
+                        Side::Remote(c) => c.has_tools(&["tar", "gzip"]).await,
+                    }
+                }
+            };
+            let able = enough && tools(&src).await && tools(&dst).await;
+            if wanted == Some(true) && !able {
+                return bad_request("tar and gzip are needed on each machine for an archive");
+            }
+            able
+        }
+    };
     let job = Arc::new(Job {
         id: uuid::Uuid::new_v4().to_string(),
         owner: user.map(|u| u.id.clone()),
         name: target_name.clone(),
         path: target,
         moving,
-        total,
+        archive,
+        total: if archive { 0 } else { total },
         files_total,
         bytes: AtomicU64::new(0),
         files_done: AtomicU64::new(0),
@@ -282,17 +324,21 @@ pub(crate) async fn start(
     }
     let id = job.id.clone();
     tokio::spawn(async move {
-        let result = run(
-            &job,
-            &src,
-            &src_path,
-            &dst,
-            &dst_dir,
-            &target_name,
-            &plan,
-            replace,
-        )
-        .await;
+        let result = if archive {
+            run_archive(&job, &src, &src_path, &dst, &dst_dir, &target_name, replace).await
+        } else {
+            run(
+                &job,
+                &src,
+                &src_path,
+                &dst,
+                &dst_dir,
+                &target_name,
+                &plan,
+                replace,
+            )
+            .await
+        };
         // The original goes only now, after every file of the copy has landed; a cancel or
         // a failure before this point leaves it where it was.
         let result = match result {
@@ -551,6 +597,226 @@ async fn walk_remote(
         }
     }
     Ok(())
+}
+
+/// A folder as one `.tar.gz` stream: packed where it is, unpacked where it goes, never
+/// whole anywhere. It lands in a hidden folder beside its destination and is renamed into
+/// place once complete, so a cancel or a failure leaves nothing under the name asked for.
+/// Replacing merges into the folder that is there instead, as a copy does.
+async fn run_archive(
+    job: &Job,
+    src: &Side,
+    src_path: &str,
+    dst: &Side,
+    dst_dir: &str,
+    target_name: &str,
+    replace: bool,
+) -> Result<()> {
+    let (parent, name) = split_any(src, src_path);
+    let staging = join_any(dst, dst_dir, &format!(".rite-part-{}", &job.id[..8]));
+    let into = if replace {
+        dst_dir.to_string()
+    } else {
+        staging.clone()
+    };
+    let q = sftp::shell_quote;
+    let pack = format!("tar -czf - -C {} -- {}", q(&parent), q(&name));
+    let unpack = format!("mkdir -p {0} && tar -xzf - -C {0}", q(&into));
+
+    let streamed = async {
+        match (src, dst) {
+            (Side::Local, Side::Remote(d)) => {
+                let mut sink = d.run(&unpack).await?;
+                let (packed, packer) = pack_local(PathBuf::from(src_path), name.clone());
+                let sent = pump_into_channel(job, packed, &mut sink).await;
+                let packed = packer.await?;
+                sent?;
+                packed?;
+                finish_channel(&mut sink, "tar on the destination").await
+            }
+            (Side::Remote(s), Side::Local) => {
+                tokio::fs::create_dir_all(&into).await?;
+                let mut source = s.run(&pack).await?;
+                let (unpacked, unpacker) = unpack_local(PathBuf::from(&into));
+                let read = pump_from_channel(job, &mut source, unpacked).await;
+                let unpacked = unpacker.await?;
+                read?;
+                unpacked
+            }
+            (Side::Remote(s), Side::Remote(d)) => {
+                let mut source = s.run(&pack).await?;
+                let mut sink = d.run(&unpack).await?;
+                pump_channel_to_channel(job, &mut source, &mut sink).await?;
+                finish_channel(&mut sink, "tar on the destination").await
+            }
+            (Side::Local, Side::Local) => anyhow::bail!("an archive needs a machine on one side"),
+        }
+    }
+    .await;
+
+    let landed = match streamed {
+        Ok(()) if !replace => {
+            let unpacked = join_any(dst, &staging, &name);
+            let target = join_any(dst, dst_dir, target_name);
+            match dst {
+                Side::Local => tokio::fs::rename(&unpacked, &target)
+                    .await
+                    .map_err(Into::into),
+                Side::Remote(d) => d
+                    .move_to(&unpacked, dst_dir, target_name, false)
+                    .await
+                    .map(|_| ()),
+            }
+        }
+        other => other,
+    };
+    if !replace {
+        let _ = remove_source(dst, &staging).await;
+    }
+    landed
+}
+
+/// This computer's folder as a `.tar.gz` stream, packed on a blocking thread as it is read.
+fn pack_local(
+    path: PathBuf,
+    name: String,
+) -> (tokio::io::DuplexStream, tokio::task::JoinHandle<Result<()>>) {
+    let (reader, writer) = tokio::io::duplex(256 * 1024);
+    let packer = tokio::task::spawn_blocking(move || {
+        let out = tokio_util::io::SyncIoBridge::new(writer);
+        let gz = flate2::write::GzEncoder::new(out, flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        // A link is kept a link, never followed out of the folder.
+        tar.follow_symlinks(false);
+        tar.append_dir_all(&name, &path)?;
+        tar.into_inner()?.finish()?;
+        Ok(())
+    });
+    (reader, packer)
+}
+
+/// A `.tar.gz` stream unpacked into `dir` on this computer as it arrives. `tar` refuses an
+/// entry that would land outside `dir` (an absolute path, `..`), so an archive from a
+/// machine cannot write elsewhere on this one.
+fn unpack_local(dir: PathBuf) -> (tokio::io::DuplexStream, tokio::task::JoinHandle<Result<()>>) {
+    let (reader, writer) = tokio::io::duplex(256 * 1024);
+    let unpacker = tokio::task::spawn_blocking(move || {
+        let input = tokio_util::io::SyncIoBridge::new(reader);
+        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(input));
+        tar.set_preserve_permissions(true);
+        tar.set_overwrite(true);
+        tar.unpack(&dir)?;
+        Ok(())
+    });
+    (writer, unpacker)
+}
+
+use rite_core::sftp::{ChannelMsg, RemoteChannel};
+
+/// Feed a stream to a command's standard input, counting it, then close the input.
+async fn pump_into_channel(
+    job: &Job,
+    mut input: impl AsyncRead + Unpin,
+    channel: &mut RemoteChannel,
+) -> Result<()> {
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        if job.cancel.load(Ordering::Relaxed) {
+            let _ = channel.close().await;
+            anyhow::bail!("cancelled");
+        }
+        let n = input.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        channel.data(&buf[..n]).await?;
+        job.bytes.fetch_add(n as u64, Ordering::Relaxed);
+    }
+    channel.eof().await?;
+    Ok(())
+}
+
+/// Read a command's standard output into `out`, counting it; fail when the command does.
+async fn pump_from_channel(
+    job: &Job,
+    channel: &mut RemoteChannel,
+    mut out: impl AsyncWrite + Unpin,
+) -> Result<()> {
+    let mut stderr = Vec::new();
+    let mut status = None;
+    while let Some(msg) = channel.wait().await {
+        if job.cancel.load(Ordering::Relaxed) {
+            let _ = channel.close().await;
+            anyhow::bail!("cancelled");
+        }
+        match msg {
+            ChannelMsg::Data { ref data } => {
+                out.write_all(data).await?;
+                job.bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
+            }
+            ChannelMsg::ExtendedData { ref data, .. } => stderr.extend_from_slice(data),
+            ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
+            ChannelMsg::Close => break,
+            _ => {}
+        }
+    }
+    out.shutdown().await?;
+    check_status("tar on the source", status, &stderr)
+}
+
+/// One machine's `tar -c` straight into another's `tar -x`, through this server.
+async fn pump_channel_to_channel(
+    job: &Job,
+    source: &mut RemoteChannel,
+    sink: &mut RemoteChannel,
+) -> Result<()> {
+    let mut stderr = Vec::new();
+    let mut status = None;
+    while let Some(msg) = source.wait().await {
+        if job.cancel.load(Ordering::Relaxed) {
+            let _ = source.close().await;
+            let _ = sink.close().await;
+            anyhow::bail!("cancelled");
+        }
+        match msg {
+            ChannelMsg::Data { ref data } => {
+                sink.data(&data[..]).await?;
+                job.bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
+            }
+            ChannelMsg::ExtendedData { ref data, .. } => stderr.extend_from_slice(data),
+            ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
+            ChannelMsg::Close => break,
+            _ => {}
+        }
+    }
+    sink.eof().await?;
+    check_status("tar on the source", status, &stderr)
+}
+
+/// Wait for a command to end — `Close`, not `Eof`, carries the exit status after it.
+async fn finish_channel(channel: &mut RemoteChannel, what: &str) -> Result<()> {
+    let mut stderr = Vec::new();
+    let mut status = None;
+    while let Some(msg) = channel.wait().await {
+        match msg {
+            ChannelMsg::ExtendedData { ref data, .. } => stderr.extend_from_slice(data),
+            ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
+            ChannelMsg::Close => break,
+            _ => {}
+        }
+    }
+    check_status(what, status, &stderr)
+}
+
+fn check_status(what: &str, status: Option<u32>, stderr: &[u8]) -> Result<()> {
+    match status {
+        Some(0) => Ok(()),
+        other => anyhow::bail!(
+            "{what} failed ({}): {}",
+            other.map_or("no exit status".to_string(), |c| format!("exit {c}")),
+            String::from_utf8_lossy(stderr).trim()
+        ),
+    }
 }
 
 /// Two sides on the same disk: this computer twice, or one machine through two sessions.

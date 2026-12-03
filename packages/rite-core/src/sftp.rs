@@ -26,6 +26,10 @@ use crate::connection::{AuthMethod, Connection};
 use crate::events::{SharedEvents, SharedInteractive};
 use crate::terminal::{HostKeyTrust, SshClientHandler, establish_authenticated_handle};
 
+/// A command running on a machine, its input and output a stream ([`SftpConnection::run`]).
+pub type RemoteChannel = russh::Channel<client::Msg>;
+pub use russh::ChannelMsg;
+
 /// A refusal the caller should report as such, rather than as a failure of the session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SftpRefusal {
@@ -113,7 +117,7 @@ pub struct SftpConnection {
     sftp: SftpSession,
     // Held so the connection, and every hop of a jump chain, stays up while the session
     // does. Dropping them closes it.
-    _handle: client::Handle<SshClientHandler>,
+    handle: client::Handle<SshClientHandler>,
     _jumps: Vec<client::Handle<SshClientHandler>>,
 }
 
@@ -164,7 +168,7 @@ impl SftpConnection {
             home,
             machine,
             sftp,
-            _handle: handle,
+            handle,
             _jumps: jump_handles,
         })
     }
@@ -389,6 +393,35 @@ impl SftpConnection {
         Ok(target)
     }
 
+    /// Start `command` on this machine, over the session's own connection: the archive path
+    /// streams a `tar` through its channel. The caller reads and writes the channel.
+    pub async fn run(&self, command: &str) -> Result<russh::Channel<client::Msg>> {
+        let channel = self.handle.channel_open_session().await?;
+        channel.exec(true, command).await?;
+        Ok(channel)
+    }
+
+    /// Whether every one of `tools` is on this machine's `PATH`.
+    pub async fn has_tools(&self, tools: &[&str]) -> bool {
+        let probe = tools
+            .iter()
+            .map(|t| format!("command -v {} >/dev/null", shell_quote(t)))
+            .collect::<Vec<_>>()
+            .join(" && ");
+        let Ok(mut channel) = self.run(&probe).await else {
+            return false;
+        };
+        let mut status = None;
+        while let Some(msg) = channel.wait().await {
+            match msg {
+                russh::ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
+                russh::ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+        status == Some(0)
+    }
+
     /// Delete a file, a link, or a directory — with what it holds when `recursive`.
     pub async fn remove(&self, path: &str, recursive: bool) -> Result<()> {
         let path = path.trim_end_matches('/');
@@ -529,8 +562,20 @@ pub fn sort_entries(entries: &mut [RemoteEntry]) {
     });
 }
 
+/// One argument for a POSIX shell: single-quoted, a `'` inside written `'\''`.
+pub fn shell_quote(arg: &str) -> String {
+    format!("'{}'", arg.replace('\'', "'\\''"))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_shell_argument_survives_quotes_spaces_and_dollars() {
+        assert_eq!(shell_quote("plain"), "'plain'");
+        assert_eq!(shell_quote("it's $HOME"), "'it'\\''s $HOME'");
+        assert_eq!(shell_quote("a b; rm -rf /"), "'a b; rm -rf /'");
+    }
+
     use super::*;
 
     #[test]
