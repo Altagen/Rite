@@ -112,10 +112,9 @@ test('desktop: this computer and the machine side by side, a drag and a send bet
     await remotePane(page).getByTestId('files-name-input').fill('round-trip.txt');
     await remotePane(page).getByTestId('files-name-input').press('Enter');
     await row(remotePane(page), 'round-trip.txt').click();
+    // One pane across: the button names it and copies there at once.
+    await expect(remotePane(page).getByTestId('files-send-to')).toHaveText(/Copy to This computer/);
     await remotePane(page).getByTestId('files-send-to').click();
-    await remotePane(page)
-      .getByRole('button', { name: /This computer/ })
-      .click();
     await expect(row(localPane(page), 'round-trip.txt')).toBeVisible({ timeout: 20_000 });
     expect(readFileSync(`${localDir}/round-trip.txt`, 'utf8')).toBe('made on this computer\n');
 
@@ -137,7 +136,9 @@ test('browser: the machine alone, and a file from the page picker', async ({ pag
     await createMachine(request, collection, { name: machine });
 
     await openFiles(page, machine);
-    await expect(panes(page)).toHaveCount(1, { timeout: 20_000 });
+    // No local side in a browser: the other pane offers the machines to pick from.
+    await expect(panes(page)).toHaveCount(2, { timeout: 20_000 });
+    await expect(page.locator('[data-testid="files-pane"][data-side="pick"]')).toHaveCount(1);
     await expect(remotePane(page).getByTestId('files-path')).toContainText('home', {
       timeout: 20_000,
     });
@@ -270,9 +271,6 @@ test('desktop: a folder travels with what it holds, and a taken name asks once',
     // Send the folder to the machine: the panel follows it to the end.
     await row(localPane(page), folder).click();
     await localPane(page).getByTestId('files-send-to').click();
-    await localPane(page)
-      .getByRole('button', { name: new RegExp(machine) })
-      .click();
     const panel = page.getByTestId('transfers-panel');
     await expect(panel.locator('[data-testid="transfer-row"][data-state="done"]')).toHaveCount(1, {
       timeout: 20_000,
@@ -295,9 +293,6 @@ test('desktop: a folder travels with what it holds, and a taken name asks once',
     // Again: the name is taken, the pane asks once; keeping both makes "folder (1)".
     await row(localPane(page), folder).click();
     await localPane(page).getByTestId('files-send-to').click();
-    await localPane(page)
-      .getByRole('button', { name: new RegExp(machine) })
-      .click();
     await expect(localPane(page).getByTestId('files-conflict')).toBeVisible();
     await localPane(page).getByRole('button', { name: 'Keep both' }).click();
     await expect(row(remotePane(page), `${folder} (1)`)).toBeVisible({ timeout: 20_000 });
@@ -309,5 +304,114 @@ test('desktop: a folder travels with what it holds, and a taken name asks once',
     }
     await request.delete(`/api/sftp/${opened.sftpId}`);
     rmSync(`${E2E_HOME}/${folder}`, { recursive: true });
+  });
+});
+
+test('the Files button: a machine on each side, picked in place, and the actions of a file manager', async ({
+  page,
+  request,
+}) => {
+  await withAcceptedHostKeys(request, async () => {
+    const stamp = Date.now();
+    const left = `files-left-${stamp}`;
+    const right = `files-right-${stamp}`;
+    const collection = await ensureCollection(request, 'e2e-files');
+    const rightId = await createMachine(request, collection, { name: right });
+    await createMachine(request, collection, { name: left });
+
+    await asDesktop(page);
+    await page.goto('/');
+    await page.getByTestId('toolbar-files').click();
+
+    // This computer on the left, a list of machines on the right: one click opens one.
+    await expect(panes(page)).toHaveCount(2);
+    await expect(panes(page).nth(0)).toHaveAttribute('data-side', 'local');
+    const pick = panes(page).nth(1);
+    await expect(pick).toHaveAttribute('data-side', 'pick');
+    await pick.getByTestId('files-source-search').fill(right);
+    await pick.locator(`[data-testid="files-source"][data-name="${right}"]`).click();
+    const R = panes(page).nth(1);
+    await expect(R.getByTestId('files-title')).toHaveText(right);
+    await expect(R.getByTestId('files-path')).toContainText('home', { timeout: 20_000 });
+
+    // The left pane shows another machine instead, from its own header.
+    const L = panes(page).nth(0);
+    await L.getByTestId('files-source-button').click();
+    await L.locator(`[data-testid="files-source"][data-name="${left}"]`).click();
+    await expect(L).toHaveAttribute('data-side', 'remote');
+    await expect(L.getByTestId('files-title')).toHaveText(left);
+    await expect(L.getByTestId('files-path')).toContainText('home', { timeout: 20_000 });
+
+    // A folder from the toolbar, then files inside it from the right-click menu.
+    const work = `fm-${stamp}`;
+    await R.getByTestId('files-mkdir').click();
+    await R.getByTestId('files-name-input').fill(work);
+    await R.getByTestId('files-name-input').press('Enter');
+    await row(R, work).dblclick();
+    await expect(R.getByTestId('files-path')).toContainText(work);
+    for (const name of ['a.txt', 'b.txt', 'c.log']) {
+      await R.getByTestId('files-list').click({ button: 'right', position: { x: 10, y: 200 } });
+      await page.getByTestId('files-menu-touch').click();
+      await R.getByTestId('files-name-input').fill(name);
+      await R.getByTestId('files-name-input').press('Enter');
+      await expect(row(R, name)).toBeVisible();
+    }
+
+    // Permissions, from the menu: 600, read back from the machine.
+    await row(R, 'a.txt').click({ button: 'right' });
+    await page.getByTestId('files-menu-permissions').click();
+    await R.getByTestId('files-permissions-octal').fill('600');
+    await R.getByRole('button', { name: 'Apply' }).click();
+    const opened = await (
+      await request.post('/api/sftp/open', { data: { connectionId: rightId } })
+    ).json();
+    const listed = (await (
+      await request.get(
+        `/api/sftp/${opened.sftpId}/list?path=${encodeURIComponent(`${opened.home}/${work}`)}`,
+      )
+    ).json()) as { entries: { name: string; permissions: number }[] };
+    expect((listed.entries.find((e) => e.name === 'a.txt')!.permissions & 0o777).toString(8)).toBe(
+      '600',
+    );
+
+    // The filter narrows the folder; Escape gives it all back.
+    await R.getByTestId('files-filter-toggle').click();
+    await R.getByTestId('files-filter').fill('.txt');
+    await expect(R.getByTestId('files-row')).toHaveCount(2);
+    await R.getByTestId('files-filter').press('Escape');
+    await expect(R.getByTestId('files-row')).toHaveCount(3);
+
+    // Two picked with Ctrl, copied across in one go: the button names the other pane.
+    await row(R, 'a.txt').click();
+    await row(R, 'b.txt').click({ modifiers: ['Control'] });
+    await expect(R.getByTestId('files-actions')).toContainText('2 selected');
+    await expect(R.getByTestId('files-send-to')).toHaveText(new RegExp(`Copy to ${left}`));
+    await R.getByTestId('files-send-to').click();
+    await expect(row(L, 'a.txt')).toBeVisible({ timeout: 20_000 });
+    await expect(row(L, 'b.txt')).toBeVisible();
+
+    // Back where it came from, then forward again.
+    await R.getByTestId('files-back').click();
+    await expect(row(R, work)).toBeVisible();
+    await R.getByTestId('files-forward').click();
+    await expect(row(R, 'c.log')).toBeVisible();
+
+    // The keyboard: Ctrl+A then Delete, one question for all three.
+    await row(R, 'c.log').click();
+    await R.getByTestId('files-list').press('Control+a');
+    await expect(R.getByTestId('files-actions')).toContainText('3 selected');
+    await R.getByTestId('files-list').press('Delete');
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+    await expect(R.getByTestId('files-row')).toHaveCount(0);
+
+    // Tidy the machine: the folder, and the two copies in the left pane's home.
+    await request.post(`/api/sftp/${opened.sftpId}/delete`, {
+      data: { path: `${opened.home}/${work}`, recursive: true },
+    });
+    for (const name of ['a.txt', 'b.txt'])
+      await request.post(`/api/sftp/${opened.sftpId}/delete`, {
+        data: { path: `${opened.home}/${name}` },
+      });
+    await request.delete(`/api/sftp/${opened.sftpId}`);
   });
 });

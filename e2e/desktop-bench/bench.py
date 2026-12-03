@@ -1823,6 +1823,14 @@ def scenario_files(wid):
     shot("files-open")
 
     # The real pointer drags the local file onto the machine's list.
+    # Onto a file's row, not the empty space below the rows: a full folder has none.
+    # A full folder: the drop crosses rows and lands on one, never on empty space. WebKit
+    # fires only dragenter on each new row, so this is what proves dragenter accepts it.
+    crowd = [f"bench-crowd-{i:02d}.txt" for i in range(16)]
+    for name in crowd:
+        api("POST", f"/api/sftp/{sid}/touch", {"dir": home, "name": name})
+    js("document.querySelector('[data-testid=files-pane][data-side=remote] [data-testid=files-refresh]')?.click(); 1")
+    time.sleep(1)
     real_drag(wid, local_row, "[data-testid=files-pane][data-side=remote] [data-testid=files-list]")
     time.sleep(1.5)
     listed = api("GET", f"/api/sftp/{sid}/list?path={home}")
@@ -1831,19 +1839,16 @@ def scenario_files(wid):
     status = js("document.querySelector('[data-testid=files-pane][data-side=remote] [data-testid=files-status]')?.dataset.status || ''")
     check("and the pane says it is done", status == "done", status)
 
-    # "Send to" brings the remote file to this computer.
+    # "Copy to This computer", the one pane across: the remote file comes back here.
     js(f"document.querySelector(\"[data-testid=files-pane][data-side=remote] [data-testid=files-row][data-name='{remote_name}']\")?.click(); 1")
     time.sleep(0.4)
     js("document.querySelector('[data-testid=files-pane][data-side=remote] [data-testid=files-send-to]')?.click(); 1")
-    time.sleep(0.4)
-    js("(() => { const b = Array.from(document.querySelectorAll('[data-testid=files-pane][data-side=remote] button'))"
-       ".find(b => (b.textContent || '').startsWith('This computer')); b?.click(); })()")
     time.sleep(2)
     got = open(f"/bench/{remote_name}").read() if os.path.exists(f"/bench/{remote_name}") else None
     check("Send to writes it on this computer", got == "sent back with Send to\n", repr(got))
     shot("files")
 
-    for name in (local_name, remote_name):
+    for name in (local_name, remote_name, *crowd):
         api("POST", f"/api/sftp/{sid}/delete", {"path": f"{home}/{name}"})
     api("DELETE", f"/api/sftp/{sid}")
 
@@ -1877,7 +1882,7 @@ def scenario_osdrop(wid):
     hands the page the paths; the pane under the pointer starts a transfer from this computer
     into the directory it shows. WebKitGTK's own `drop` never reaches the page here.
     """
-    sid, home, _local, _remote, _row = files_setup(wid, "a drop from outside Rite")
+    sid, home, _local, remote_name, _row = files_setup(wid, "a drop from outside Rite")
     stamp = str(int(time.time()))
     name = f"os-drop-{stamp}.txt"
     with open(f"/tmp/{name}", "w") as f:
@@ -1919,7 +1924,8 @@ def scenario_osdrop(wid):
         shot("osdrop")
     finally:
         src.kill()
-        api("POST", f"/api/sftp/{sid}/delete", {"path": f"{home}/{name}"})
+        for leftover in (name, remote_name):
+            api("POST", f"/api/sftp/{sid}/delete", {"path": f"{home}/{leftover}"})
 
 
 def scenario_unlock(wid):

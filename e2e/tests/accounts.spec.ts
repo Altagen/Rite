@@ -439,7 +439,9 @@ test("a member browses a machine's files: decrypted in the browser, opened by th
   const pane = page.locator('[data-testid="files-pane"][data-side="remote"]');
   await expect(pane.getByTestId('files-path')).toContainText('home', { timeout: 25_000 });
   // A browser has no local side.
-  await expect(page.getByTestId('files-pane')).toHaveCount(1);
+  // A browser has no local side: the other pane offers the machines to pick from.
+  await expect(page.getByTestId('files-pane')).toHaveCount(2);
+  await expect(page.locator('[data-testid="files-pane"][data-side="pick"]')).toHaveCount(1);
 });
 
 test('collections: shared zero-knowledge with roles + RBAC (ADR 0016)', async ({ request }) => {
