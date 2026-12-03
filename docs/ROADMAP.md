@@ -460,9 +460,10 @@ adapters where seven existed. A preview cannot disagree with the screen it IS.
 
 ### 📁 Files: SFTP panes (0.3.0 — in progress, ADR 0034)
 
-A file browser is a pane kind, `files`: one side — this computer or one machine — at one
-path. "Files" on a machine opens the pair side by side (the machine alone in a browser,
-which has no local side). SFTP runs where SSH runs: from the client, through the same
+A file browser is a pane kind, `files`: one side — this computer, one machine, or a list
+to pick one from — at one path. "Files" in the toolbar opens two panes, each picking its
+source in place from its header, so two machines face to face are two picks; "Files" on a
+machine opens that machine on the right. SFTP runs where SSH runs: from the client, through the same
 authenticated connection a terminal uses (keys, agent, jump hosts, host-key trust).
 *Pane or menu* is the rule that placed it: a view that belongs to a machine is a menu; a
 surface with a context of its own is a pane.
@@ -501,6 +502,14 @@ Left for 0.3.0:
       (no partial file left), several at once, a panel that follows them; on a taken name
       replace / keep both / skip, asked once in the pane
 - [x] Writing on this computer from its pane (new folder, rename, delete)
+- [x] The Files view: a toolbar button, a source picker in each pane's header (search,
+      collections, this computer on the desktop), an empty pane listing the machines
+- [x] A file manager's actions: Ctrl / Shift selection, a right-click menu, sortable
+      columns, a filter, back / forward / up, a path typed in, new file, permissions
+      (chmod), copy path, "Copy to" the pane across, the keyboard (Enter, Backspace,
+      Delete, F2, Ctrl+A, Ctrl+F, F5, Alt+arrows)
+- [x] A drop accepted on dragenter: WebKit fires dragover only while the pointer stays on
+      one element (bench: a drop across a full folder)
 - [ ] A large browser download streamed rather than assembled in memory
 - [ ] `kind = "files"` in `[[layout.pane]]`; duplicating a tab keeps its files panes
       (they are planned as shells on the same side until then); a palette command
