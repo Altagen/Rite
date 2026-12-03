@@ -771,7 +771,7 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
       { label: t('files.refresh'), shortcut: 'F5', onClick: () => void load(dir) },
       {
         label: t('files.selectAll'),
-        shortcut: 'Ctrl+A',
+        shortcut: t('files.key.selectAll'),
         onClick: () => setSelected(entries.map((x) => x.name)),
       },
       { label: t('files.copyPath'), onClick: () => void copyPaths() },

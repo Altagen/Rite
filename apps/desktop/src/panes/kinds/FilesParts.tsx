@@ -374,6 +374,12 @@ export function ToolButton({
     : danger
       ? 'text-destructive/90 hover:text-destructive hover:bg-destructive/10'
       : 'text-foreground/80 hover:text-foreground hover:bg-muted';
+  const className = [
+    'group relative flex flex-none items-center gap-1.5 rounded-md text-xs font-medium',
+    'disabled:opacity-30 disabled:hover:bg-transparent',
+    text ? 'px-2 py-1' : 'p-1.5',
+    tone,
+  ].join(' ');
   return (
     <button
       type="button"
@@ -381,7 +387,7 @@ export function ToolButton({
       onClick={onClick}
       disabled={disabled}
       data-testid={testId}
-      className={`group relative flex flex-none items-center gap-1.5 rounded-md ${text ? 'px-2 py-1' : 'p-1.5'} text-xs font-medium disabled:opacity-30 disabled:hover:bg-transparent ${tone}`}
+      className={className}
     >
       <svg
         className="h-4 w-4 flex-none"

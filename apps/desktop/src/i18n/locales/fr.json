@@ -1911,7 +1911,8 @@
     "conflictMany": "{count} éléments existent déjà à cet endroit",
     "startedMany": "{count} transferts lancés",
     "key": {
-      "delete": "Suppr"
+      "delete": "Suppr",
+      "selectAll": "Ctrl+A"
     },
     "itemOne": "1 élément",
     "splitRight": "Diviser : une autre source à droite",

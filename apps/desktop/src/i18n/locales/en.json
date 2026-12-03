@@ -1911,7 +1911,8 @@
     "conflictMany": "{count} items already exist there",
     "startedMany": "{count} transfers started",
     "key": {
-      "delete": "Del"
+      "delete": "Del",
+      "selectAll": "Ctrl+A"
     },
     "itemOne": "1 item",
     "splitRight": "Split: another source on the right",
