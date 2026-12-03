@@ -521,7 +521,7 @@ Left for 0.3.0:
 - [ ] A large browser download streamed rather than assembled in memory
 - [ ] `kind = "files"` in `[[layout.pane]]`; duplicating a tab keeps its files panes
       (they are planned as shells on the same side until then); a palette command
-- [ ] A machine declared SFTP opens a files pane rather than a terminal
+- [x] A machine declared SFTP opens the files view rather than a terminal, after its hook
 - [x] A tab's icon follows what its panes are
 - [x] Deleting a non-empty folder without "recursive" answers 409, not a server error
 - [ ] User documentation
