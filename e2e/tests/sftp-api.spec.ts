@@ -343,3 +343,162 @@ test('a move: a rename on one machine, a copy then a delete between two, the ori
       await request.put('/api/settings/host_key_verification_mode', { data: { value: before } });
   }
 });
+
+test('a folder of many files travels as one tar.gz stream, both ways and machine to machine', async ({
+  request,
+}) => {
+  const home = process.env.RITE_E2E_HOME ?? '/tmp/rite-e2e-home';
+  const before = await hostKeyMode(request);
+  await request.put('/api/settings/host_key_verification_mode', { data: { value: 'accept' } });
+  const stamp = Date.now();
+  const tree = `tree-${stamp}`;
+  const src = `${home}/${tree}`;
+  const back = `${home}/back-${stamp}`;
+  mkdirSync(`${src}/nested/deeper`, { recursive: true });
+  mkdirSync(back, { recursive: true });
+  for (let i = 0; i < 250; i++) writeFileSync(`${src}/f-${i}.txt`, `file ${i}\n`);
+  writeFileSync(`${src}/nested/deeper/end.txt`, 'the end\n');
+  try {
+    const collection = await ensureCollection(request, 'e2e-sftp');
+    const machine = await createMachine(request, collection, { name: `tar-${stamp}` });
+    const open = async () =>
+      (await (
+        await request.post('/api/sftp/open', { data: { connectionId: machine } })
+      ).json()) as {
+        sftpId: string;
+        home: string;
+      };
+    const one = await open();
+    const two = await open();
+    type View = { id: string; state: string; archive: boolean; error: string | null };
+    const finished = async (id: string) => {
+      let view: View | undefined;
+      await expect
+        .poll(
+          async () => {
+            view = ((await (await request.get('/api/transfers')).json()) as View[]).find(
+              (t) => t.id === id,
+            );
+            return view?.state;
+          },
+          { timeout: 30_000 },
+        )
+        .toMatch(/done|failed|cancelled/);
+      return view!;
+    };
+    const start = async (data: object) => {
+      const res = await request.post('/api/transfers', { data });
+      expect(res.ok(), await res.text()).toBeTruthy();
+      return (await res.json()).id as string;
+    };
+    const names = async (sftpId: string, path: string) =>
+      (
+        (await (
+          await request.get(`/api/sftp/${sftpId}/list?path=${encodeURIComponent(path)}`)
+        ).json()) as {
+          entries: { name: string }[];
+        }
+      ).entries.map((e) => e.name);
+    const read = async (sftpId: string, path: string) =>
+      (
+        await (
+          await request.get(`/api/sftp/${sftpId}/download?path=${encodeURIComponent(path)}`)
+        ).body()
+      ).toString();
+
+    // To the machine: 251 files, so an archive without asking; every file there, no staging left.
+    const up = await finished(
+      await start({
+        from: { side: 'local', path: src },
+        to: { side: 'remote', sftpId: one.sftpId, dir: one.home },
+      }),
+    );
+    expect(up.state, up.error ?? '').toBe('done');
+    expect(up.archive).toBe(true);
+    expect((await names(one.sftpId, `${one.home}/${tree}`)).length).toBe(251);
+    expect(await read(one.sftpId, `${one.home}/${tree}/nested/deeper/end.txt`)).toBe('the end\n');
+    expect((await names(one.sftpId, one.home)).filter((n) => n.startsWith('.rite-part-'))).toEqual(
+      [],
+    );
+
+    // Back to this computer, unpacked as it arrives.
+    const down = await finished(
+      await start({
+        from: { side: 'remote', sftpId: one.sftpId, path: `${one.home}/${tree}` },
+        to: { side: 'local', dir: back },
+      }),
+    );
+    expect(down.state, down.error ?? '').toBe('done');
+    expect(down.archive).toBe(true);
+    expect(readFileSync(`${back}/${tree}/f-249.txt`, 'utf8')).toBe('file 249\n');
+    expect(readFileSync(`${back}/${tree}/nested/deeper/end.txt`, 'utf8')).toBe('the end\n');
+
+    // Machine to machine, asked for: one tar -c piped into one tar -x, under a kept name.
+    const across = await finished(
+      await start({
+        from: { side: 'remote', sftpId: one.sftpId, path: `${one.home}/${tree}` },
+        to: { side: 'remote', sftpId: two.sftpId, dir: one.home },
+        archive: true,
+        onConflict: 'keepBoth',
+      }),
+    );
+    expect(across.state, across.error ?? '').toBe('done');
+    expect(await read(two.sftpId, `${one.home}/${tree} (1)/f-0.txt`)).toBe('file 0\n');
+
+    // Replace merges into the folder that is there, as a copy does.
+    writeFileSync(`${src}/f-0.txt`, 'changed\n');
+    writeFileSync(`${src}/only-new.txt`, 'new\n');
+    const merged = await finished(
+      await start({
+        from: { side: 'local', path: src },
+        to: { side: 'remote', sftpId: one.sftpId, dir: one.home },
+        onConflict: 'replace',
+        archive: true,
+      }),
+    );
+    expect(merged.state, merged.error ?? '').toBe('done');
+    expect(await read(one.sftpId, `${one.home}/${tree}/f-0.txt`)).toBe('changed\n');
+    expect(await read(one.sftpId, `${one.home}/${tree}/only-new.txt`)).toBe('new\n');
+    expect(await read(one.sftpId, `${one.home}/${tree}/f-1.txt`)).toBe('file 1\n');
+
+    // An archive needs a machine on one side.
+    expect(
+      (
+        await request.post('/api/transfers', {
+          data: {
+            from: { side: 'local', path: src },
+            to: { side: 'local', dir: back },
+            archive: true,
+            onConflict: 'keepBoth',
+          },
+        })
+      ).status(),
+    ).toBe(400);
+
+    // Cancelled mid-stream: neither the folder nor its staging is left on the machine.
+    writeFileSync(`${src}/noise.bin`, randomBytes(64 * 1024 * 1024));
+    const slow = await start({
+      from: { side: 'local', path: src },
+      to: { side: 'remote', sftpId: one.sftpId, dir: one.home },
+      archive: true,
+      onConflict: 'keepBoth',
+    });
+    await new Promise((r) => setTimeout(r, 400));
+    await request.delete(`/api/transfers/${slow}`);
+    expect((await finished(slow)).state).toBe('cancelled');
+    const left = await names(one.sftpId, one.home);
+    expect(left.filter((n) => n.startsWith('.rite-part-'))).toEqual([]);
+    expect(left).not.toContain(`${tree} (2)`);
+
+    for (const n of [tree, `${tree} (1)`])
+      await request.post(`/api/sftp/${one.sftpId}/delete`, {
+        data: { path: `${one.home}/${n}`, recursive: true },
+      });
+    for (const s of [one, two]) await request.delete(`/api/sftp/${s.sftpId}`);
+  } finally {
+    rmSync(src, { recursive: true, force: true });
+    rmSync(back, { recursive: true, force: true });
+    if (before)
+      await request.put('/api/settings/host_key_verification_mode', { data: { value: before } });
+  }
+});
