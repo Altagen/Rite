@@ -1286,6 +1286,12 @@ export function Workspace({
   // modal; the connection only proceeds when it exits 0.
   const handleConnect = async (connection: ConnectionInfo) => {
     if (!(await runPreconnect(connection))) return;
+    // A machine declared SFTP is a place for files, not a shell: opening it opens the
+    // files view on it (ADR 0034). Its hook ran first, as for any other way in.
+    if (connection.protocol.toLowerCase() === 'sftp') {
+      handleOpenFiles(connection);
+      return;
+    }
     await doConnect(connection);
   };
 

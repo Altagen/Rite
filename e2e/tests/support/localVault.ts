@@ -46,6 +46,8 @@ export async function ensureCollection(api: APIRequestContext, name: string): Pr
 
 export interface MachineOpts {
   name: string;
+  /** `ssh` unless said otherwise; `sftp` declares a machine for its files. */
+  protocol?: 'ssh' | 'sftp';
   hostname?: string;
   port?: number;
   username?: string;
@@ -74,7 +76,7 @@ export async function createMachine(
   const res = await api.post(`/api/local/collections/${collectionId}/machines`, {
     data: {
       name: o.name,
-      protocol: 'ssh',
+      protocol: o.protocol ?? 'ssh',
       hostname: o.hostname ?? SSH.hostname,
       port: o.port ?? SSH.port,
       username: o.username ?? SSH.username,

@@ -523,3 +523,21 @@ test('desktop: this computer twice, files moved from one folder to another — b
     rmSync(to, { recursive: true, force: true });
   }
 });
+
+test('a machine declared SFTP opens the files view, not a terminal', async ({ page, request }) => {
+  await withAcceptedHostKeys(request, async () => {
+    const name = `sftp-only-${Date.now()}`;
+    const collection = await ensureCollection(request, 'e2e-files');
+    await createMachine(request, collection, { name, protocol: 'sftp' });
+
+    await asDesktop(page);
+    await page.goto('/');
+    await page.getByText(name, { exact: true }).first().dblclick();
+    await expect(remotePane(page).getByTestId('files-title')).toHaveText(name, { timeout: 20_000 });
+    await expect(remotePane(page).getByTestId('files-path')).toContainText('home', {
+      timeout: 20_000,
+    });
+    await expect(localPane(page)).toHaveCount(1);
+    await expect(page.locator('.xterm')).toHaveCount(0);
+  });
+});
