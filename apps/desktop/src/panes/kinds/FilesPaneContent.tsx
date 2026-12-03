@@ -119,7 +119,11 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
     mode: 'mkdir' | 'touch' | 'rename';
     value: string;
   } | null>(null);
-  const [wide, setWide] = useState(false);
+  const [width, setWidth] = useState(0);
+  const wide = width >= 560;
+  // Room to name the actions beside their icons: the toolbar's, and the selection's.
+  const namedTools = width >= 720;
+  const namedActions = width >= 460;
   const fileInput = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -129,7 +133,7 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
   useEffect(() => {
     const el = root.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setWide(el.clientWidth >= 560));
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -733,7 +737,7 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
             type="button"
             onClick={() => setPickerOpen((v) => !v)}
             data-testid="files-source-button"
-            className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 font-medium hover:bg-muted"
+            className="flex min-w-0 items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-0.5 font-medium hover:bg-muted"
             title={t('files.changeSource')}
           >
             <SideIcon local={side.kind === 'local'} />
@@ -767,6 +771,7 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
               active={filter !== null}
               onClick={() => setFilter((f) => (f === null ? '' : null))}
               testId="files-filter-toggle"
+              text={namedTools ? t('files.filter') : undefined}
             >
               <circle cx="11" cy="11" r="7" />
               <path d="M21 21l-4.3-4.3" />
@@ -775,6 +780,7 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
               label={showHidden ? t('files.hideHidden') : t('files.showHidden')}
               active={showHidden}
               onClick={() => setShowHidden((v) => !v)}
+              text={namedTools ? t('files.hidden') : undefined}
             >
               <path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z" />
               <circle cx="12" cy="12" r="3" />
@@ -784,6 +790,7 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
                 label={t('files.newFolder')}
                 onClick={() => setNaming({ mode: 'mkdir', value: '' })}
                 testId="files-mkdir"
+                text={namedTools ? t('files.newFolder') : undefined}
               >
                 <path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2zM12 11v6M9 14h6" />
               </ToolButton>
@@ -793,6 +800,7 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
                 <ToolButton
                   label={t('files.uploadFromComputer')}
                   onClick={() => fileInput.current?.click()}
+                  text={namedTools ? t('files.upload') : undefined}
                 >
                   <path d="M12 16V4M7 9l5-5 5 5M4 20h16" />
                 </ToolButton>
@@ -816,6 +824,7 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
             label={t('files.splitRight')}
             onClick={chrome.onSplitHorizontal}
             testId="files-split-right"
+            tipEnd
           >
             <rect x="3" y="4" width="18" height="16" rx="2" />
             <path d="M12 4v16" />
@@ -826,12 +835,13 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
             label={t('files.splitDown')}
             onClick={chrome.onSplitVertical}
             testId="files-split-down"
+            tipEnd
           >
             <rect x="3" y="4" width="18" height="16" rx="2" />
             <path d="M3 12h18" />
           </ToolButton>
         )}
-        <ToolButton label={t('files.close')} onClick={chrome.onClose}>
+        <ToolButton label={t('files.close')} onClick={chrome.onClose} tipEnd>
           <path d="M6 6l12 12M18 6L6 18" />
         </ToolButton>
       </div>
@@ -928,6 +938,7 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
               label={t('files.refresh')}
               onClick={() => void load(dir)}
               testId="files-refresh"
+              tipEnd
             >
               <path d="M4 4v6h6M20 20v-6h-6M5 15a7 7 0 0012 2M19 9A7 7 0 007 7" />
             </ToolButton>
@@ -1008,7 +1019,7 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
                   <div className="relative flex-none">
                     <button
                       type="button"
-                      className="flex items-center gap-1 rounded bg-primary/15 px-2 py-0.5 text-primary hover:bg-primary/25"
+                      className="flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-0.5 text-xs font-medium text-primary-foreground shadow-sm hover:opacity-90"
                       onClick={() => (across ? sendTo(across) : setSendOpen((v) => !v))}
                       data-testid="files-send-to"
                       title={across ? `${across.title} — ${across.dir}` : undefined}
@@ -1038,6 +1049,7 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
                     label={t('files.rename')}
                     onClick={() => setNaming({ mode: 'rename', value: single.name })}
                     testId="files-rename"
+                    text={namedActions ? t('files.rename') : undefined}
                   >
                     <path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4" />
                   </ToolButton>
@@ -1049,6 +1061,7 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
                       setPermissions({ name: single.name, mode: single.permissions ?? 0o644 })
                     }
                     testId="files-chmod"
+                    text={namedActions ? t('files.permissions') : undefined}
                   >
                     <rect x="5" y="11" width="14" height="10" rx="2" />
                     <path d="M8 11V7a4 4 0 018 0v4" />
@@ -1059,6 +1072,9 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
                     label={t('files.delete')}
                     onClick={() => void remove()}
                     testId="files-delete"
+                    danger
+                    tipEnd
+                    text={namedActions ? t('files.delete') : undefined}
                   >
                     <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
                   </ToolButton>

@@ -1909,6 +1909,8 @@
     },
     "itemOne": "1 élément",
     "splitRight": "Diviser : une autre source à droite",
-    "splitDown": "Diviser : une autre source en dessous"
+    "splitDown": "Diviser : une autre source en dessous",
+    "hidden": "Fichiers cachés",
+    "upload": "Envoyer"
   }
 }

@@ -1909,6 +1909,8 @@
     },
     "itemOne": "1 item",
     "splitRight": "Split: another source on the right",
-    "splitDown": "Split: another source below"
+    "splitDown": "Split: another source below",
+    "hidden": "Hidden files",
+    "upload": "Upload"
   }
 }

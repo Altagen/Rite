@@ -341,12 +341,19 @@ export function PermissionsEditor({
   );
 }
 
-/** A small icon button of the pane's toolbar. */
+/**
+ * A button of the pane: an icon, its name beside it when there is room (`text`), and a
+ * label that shows at once on hover when there is not — the browser's own tooltip takes
+ * a second, which is too long to learn a toolbar by.
+ */
 export function ToolButton({
   label,
   onClick,
   active,
   disabled,
+  danger,
+  text,
+  tipEnd,
   testId,
   children,
 }: {
@@ -354,21 +361,30 @@ export function ToolButton({
   onClick: () => void;
   active?: boolean;
   disabled?: boolean;
+  danger?: boolean;
+  /** Shown beside the icon: the pane is wide enough to name its actions. */
+  text?: string;
+  /** The hover label hangs from the right edge: a button at the end of a bar. */
+  tipEnd?: boolean;
   testId?: string;
   children: React.ReactNode;
 }) {
+  const tone = active
+    ? 'text-primary bg-primary/10'
+    : danger
+      ? 'text-destructive/90 hover:text-destructive hover:bg-destructive/10'
+      : 'text-foreground/80 hover:text-foreground hover:bg-muted';
   return (
     <button
       type="button"
       aria-label={label}
-      title={label}
       onClick={onClick}
       disabled={disabled}
       data-testid={testId}
-      className={`rounded p-1 hover:bg-muted disabled:opacity-30 disabled:hover:bg-transparent ${active ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}
+      className={`group relative flex flex-none items-center gap-1.5 rounded-md ${text ? 'px-2 py-1' : 'p-1.5'} text-xs font-medium disabled:opacity-30 disabled:hover:bg-transparent ${tone}`}
     >
       <svg
-        className="h-4 w-4"
+        className="h-4 w-4 flex-none"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
@@ -378,6 +394,15 @@ export function ToolButton({
       >
         {children}
       </svg>
+      {text && <span className="whitespace-nowrap">{text}</span>}
+      {!text && !disabled && (
+        <span
+          role="tooltip"
+          className={`pointer-events-none absolute top-full z-40 mt-1 whitespace-nowrap rounded-md border border-border bg-popover px-2 py-1 text-xs font-normal text-popover-foreground opacity-0 shadow-lg transition-opacity delay-150 group-hover:opacity-100 ${tipEnd ? 'right-0' : 'left-1/2 -translate-x-1/2'}`}
+        >
+          {label}
+        </span>
+      )}
     </button>
   );
 }
