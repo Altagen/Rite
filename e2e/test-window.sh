@@ -8,8 +8,8 @@
 #
 #   sh e2e/test-window.sh            # the release build: cargo build --release -p rite-desktop
 #
-# The vault is made by a headless rite-server on the same data directory — the desktop
-# reads the same vault.db — then the window opens on it.
+# The vault is made by a headless rite-server on the same data directory and registered in
+# the desktop's roster (vaults.json), then the window opens on it.
 set -e
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -63,6 +63,9 @@ machine harness 127.0.0.1 2222 riteuser '{"type":"password","password":"ritepass
 if [ -f "$HOME/.ssh/rite_runner" ]; then
   machine services 192.168.1.40 22 runner "{\"type\":\"publicKey\",\"keyPath\":\"$HOME/.ssh/rite_runner\"}"
 fi
+
+# The desktop opens only the vaults its roster lists; a server alone does not register one.
+printf '[{"path":"%s","label":"Test"}]\n' "$DIR/data/rite/vault.db" >"$DIR/data/rite/vaults.json"
 
 kill $SERVER_PID 2>/dev/null || true
 wait $SERVER_PID 2>/dev/null || true

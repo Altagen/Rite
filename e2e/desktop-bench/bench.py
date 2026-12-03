@@ -1922,10 +1922,30 @@ def scenario_osdrop(wid):
         api("POST", f"/api/sftp/{sid}/delete", {"path": f"{home}/{name}"})
 
 
+def scenario_unlock(wid):
+    """Open a vault made beforehand (`RITE_BENCH_SEED_DATA`) and unlock it with its password."""
+    print("\nunlock a vault made beforehand")
+    text = lambda: js("document.body.innerText.slice(0, 600)")
+    print("BEFORE:", text())
+    shot("unlock-before")
+    click_text("Unlock vault")
+    time.sleep(1.5)
+    js("(() => { const i = document.querySelector('#password'); if (!i) return;"
+       " Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'Rite-Test-Window-1!');"
+       " i.dispatchEvent(new Event('input', { bubbles: true })); })()")
+    time.sleep(0.5)
+    js("document.querySelector('form button[type=submit]')?.click(); 1")
+    time.sleep(3)
+    print("AFTER:", text())
+    shot("unlock-after")
+    check("the machines are listed", js("document.body.innerText.includes('harness')"))
+
+
 SCENARIOS = {
     "chords": scenario_chords,
     "files": scenario_files,
     "osdrop": scenario_osdrop,
+    "unlock": scenario_unlock,
     "design": scenario_design,
     "probe": scenario_probe,
     "size": scenario_size,
