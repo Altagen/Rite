@@ -330,7 +330,7 @@ pub(crate) async fn local_chmod(
     State(state): State<ServerState>,
     Json(req): Json<ChmodReq>,
 ) -> Response {
-    if state.accounts {
+    if !state.local_disk || state.accounts {
         return local_disk_refused();
     }
     #[cfg(unix)]
@@ -354,7 +354,7 @@ pub(crate) async fn local_touch(
     State(state): State<ServerState>,
     Json(req): Json<TouchReq>,
 ) -> Response {
-    if state.accounts {
+    if !state.local_disk || state.accounts {
         return local_disk_refused();
     }
     if let Err(e) = sftp::check_name(&req.name) {
@@ -438,14 +438,8 @@ pub(crate) async fn local_list(
     State(state): State<ServerState>,
     Query(q): Query<PathQuery>,
 ) -> Response {
-    if state.accounts {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "error": "this computer's files are the desktop client's own; an instance does not show its disk to members"
-            })),
-        )
-            .into_response();
+    if !state.local_disk || state.accounts {
+        return local_disk_refused();
     }
     let path = match q.path.filter(|p| !p.is_empty()) {
         Some(p) => PathBuf::from(p),
@@ -470,7 +464,7 @@ fn local_disk_refused() -> Response {
     (
         StatusCode::FORBIDDEN,
         Json(json!({
-            "error": "this computer's files are the desktop client's own; an instance does not show its disk to members"
+            "error": "this computer's files are the desktop client's own; a server on its own never shows its disk"
         })),
     )
         .into_response()
@@ -481,7 +475,7 @@ pub(crate) async fn local_mkdir(
     State(state): State<ServerState>,
     Json(req): Json<MkdirReq>,
 ) -> Response {
-    if state.accounts {
+    if !state.local_disk || state.accounts {
         return local_disk_refused();
     }
     if let Err(e) = sftp::check_name(&req.name) {
@@ -502,7 +496,7 @@ pub(crate) async fn local_rename(
     State(state): State<ServerState>,
     Json(req): Json<RenameReq>,
 ) -> Response {
-    if state.accounts {
+    if !state.local_disk || state.accounts {
         return local_disk_refused();
     }
     if let Err(e) = sftp::check_name(&req.new_name) {
@@ -528,7 +522,7 @@ pub(crate) async fn local_remove(
     State(state): State<ServerState>,
     Json(req): Json<DeleteReq>,
 ) -> Response {
-    if state.accounts {
+    if !state.local_disk || state.accounts {
         return local_disk_refused();
     }
     let path = PathBuf::from(&req.path);

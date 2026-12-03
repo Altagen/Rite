@@ -1318,7 +1318,9 @@ fn start_server(token: String, db_path: &Path) -> Result<(u16, oneshot::Sender<(
                 let state = rite_server::ServerState::new(&db_path)
                     .await
                     .context("open vault")?
-                    .with_token(token);
+                    .with_token(token)
+                    // This computer's files are the desktop's to show (ADR 0034).
+                    .with_local_disk();
                 rite_server::serve_with_shutdown(
                     state,
                     "127.0.0.1:0",

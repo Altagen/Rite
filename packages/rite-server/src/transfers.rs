@@ -164,7 +164,7 @@ pub(crate) async fn start(
     };
     let (src, src_path) = match &req.from {
         sftp_api::Source::Local { path } => {
-            if state.accounts {
+            if !state.local_disk || state.accounts {
                 return refused_local();
             }
             (Side::Local, path.clone())
@@ -176,7 +176,7 @@ pub(crate) async fn start(
     };
     let (dst, dst_dir) = match &req.to {
         sftp_api::Target::Local { dir } => {
-            if state.accounts {
+            if !state.local_disk || state.accounts {
                 return refused_local();
             }
             (Side::Local, dir.clone())

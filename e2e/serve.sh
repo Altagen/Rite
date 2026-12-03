@@ -19,5 +19,7 @@ mkdir -p "$HOME"
 
 export RITE_ADDR="127.0.0.1:${RITE_E2E_PORT:-1421}"
 export RITE_WEB_DIR="$PWD/apps/desktop/dist"
+# Stands in for the desktop shell, whose server shows this computer's files (ADR 0034).
+export RITE_E2E_LOCAL_DISK=1
 
 exec "$PWD/target/debug/rite-server"
