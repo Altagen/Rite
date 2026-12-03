@@ -266,6 +266,11 @@ pub(crate) async fn start(
                 .into_response();
         }
     };
+    // A link chosen as the item: links are never followed, so there is nothing to copy —
+    // and a move would have removed the link with nothing landed in its place.
+    if plan.is_empty() {
+        return bad_request("a link is not copied: copy what it points to");
+    }
     let total: u64 = plan.iter().map(|e| e.size).sum();
     let files_total = plan.iter().filter(|e| !e.dir).count() as u64;
     let is_folder = plan.first().is_some_and(|e| e.dir);
@@ -703,7 +708,10 @@ fn unpack_local(dir: PathBuf) -> (tokio::io::DuplexStream, tokio::task::JoinHand
     let unpacker = tokio::task::spawn_blocking(move || {
         let input = tokio_util::io::SyncIoBridge::new(reader);
         let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(input));
-        tar.set_preserve_permissions(true);
+        // Read, write and execute travel; setuid, setgid and sticky do not — a machine is
+        // not trusted to make this computer run something as anyone in particular.
+        tar.set_preserve_permissions(false);
+        tar.set_unpack_xattrs(false);
         tar.set_overwrite(true);
         tar.unpack(&dir)?;
         Ok(())
@@ -945,6 +953,107 @@ fn bad_request(why: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One entry of a hand-made archive: name, type, mode, link target, contents.
+    type Raw<'a> = (&'a str, tar::EntryType, u32, Option<&'a str>, &'a [u8]);
+
+    /// A `.tar.gz` written field by field: the builder refuses `..` and absolute names, and a
+    /// hostile machine uses no builder.
+    fn hostile(entries: &[Raw]) -> Vec<u8> {
+        use std::io::Write;
+        let mut raw = tar::Builder::new(Vec::new());
+        for (name, kind, mode, link, body) in entries {
+            let mut h = tar::Header::new_old();
+            let field = &mut h.as_old_mut().name;
+            field.fill(0);
+            field[..name.len()].copy_from_slice(name.as_bytes());
+            h.set_entry_type(*kind);
+            h.set_mode(*mode);
+            h.set_size(body.len() as u64);
+            if let Some(target) = link {
+                h.set_link_name(target).unwrap();
+            }
+            h.set_cksum();
+            raw.append(&h, *body).unwrap();
+        }
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(&raw.into_inner().unwrap()).unwrap();
+        gz.finish().unwrap()
+    }
+
+    /// Unpack into a fresh folder; whether `tar` refuses outright or skips is its business.
+    async fn land(gz: &[u8]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut writer, unpacker) = unpack_local(dir.path().join("in"));
+        std::fs::create_dir(dir.path().join("in")).unwrap();
+        let _ = writer.write_all(gz).await;
+        drop(writer);
+        let _ = unpacker.await.unwrap();
+        dir
+    }
+
+    const FILE: tar::EntryType = tar::EntryType::Regular;
+
+    /// An archive from a hostile machine writes nowhere but where it lands: one archive per
+    /// attack, each behind a harmless file that proves the unpacking ran at all.
+    #[tokio::test]
+    async fn a_hostile_archive_stays_in_its_folder() {
+        let ok: Raw = ("ok.txt", FILE, 0o644, None, b"ok\n");
+
+        let dir = land(&hostile(&[ok, ("../escape.txt", FILE, 0o644, None, b"x")])).await;
+        assert!(
+            dir.path().join("in/ok.txt").exists(),
+            "the archive was unpacked"
+        );
+        assert!(
+            !dir.path().join("escape.txt").exists(),
+            "escaped through .."
+        );
+
+        let outside = tempfile::tempdir().unwrap();
+        let abs = outside.path().join("absolute.txt");
+        let dir = land(&hostile(&[
+            ok,
+            (abs.to_str().unwrap(), FILE, 0o644, None, b"x"),
+        ]))
+        .await;
+        assert!(dir.path().join("in/ok.txt").exists());
+        assert!(!abs.exists(), "wrote an absolute path");
+
+        let target = outside.path().to_str().unwrap();
+        let dir = land(&hostile(&[
+            ok,
+            ("link", tar::EntryType::Symlink, 0o777, Some(target), b""),
+            ("link/through.txt", FILE, 0o644, None, b"x"),
+        ]))
+        .await;
+        assert!(dir.path().join("in/ok.txt").exists());
+        assert!(
+            !outside.path().join("through.txt").exists(),
+            "wrote through a planted link"
+        );
+    }
+
+    /// Read, write and execute travel; setuid, setgid and sticky do not.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn no_setuid_bit_survives_an_archive() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = land(&hostile(&[(
+            "suid.bin",
+            FILE,
+            0o6755,
+            None,
+            b"#!/bin/sh\n",
+        )]))
+        .await;
+        let mode = std::fs::metadata(dir.path().join("in/suid.bin"))
+            .expect("suid.bin unpacked")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o7000, 0, "a setuid or setgid bit survived");
+        assert_eq!(mode & 0o777, 0o755, "rwx still travel");
+    }
 
     #[test]
     fn a_kept_copy_takes_a_number_before_the_extension() {
