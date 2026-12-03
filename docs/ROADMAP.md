@@ -502,6 +502,8 @@ Left for 0.3.0:
       (no partial file left), several at once, a panel that follows them; on a taken name
       replace / keep both / skip, asked once in the pane
 - [x] Writing on this computer from its pane (new folder, rename, delete)
+- [x] This computer's disk served by the desktop alone (`local_disk`, set by the shell): a
+      server on its own — a container above all — refuses it, with or without accounts
 - [x] The Files view: a toolbar button, a source picker in each pane's header (search,
       collections, this computer on the desktop), an empty pane listing the machines
 - [x] A file manager's actions: Ctrl / Shift selection, a right-click menu, sortable
@@ -518,7 +520,6 @@ Left for 0.3.0:
 - [ ] `kind = "files"` in `[[layout.pane]]`; duplicating a tab keeps its files panes
       (they are planned as shells on the same side until then); a palette command
 - [ ] A machine declared SFTP opens a files pane rather than a terminal
-- [ ] A common pane title bar, shared by every kind
 - [x] A tab's icon follows what its panes are
 - [x] Deleting a non-empty folder without "recursive" answers 409, not a server error
 - [ ] User documentation
