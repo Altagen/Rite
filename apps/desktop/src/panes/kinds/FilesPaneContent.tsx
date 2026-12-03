@@ -76,6 +76,7 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
   } | null>(null);
   const [naming, setNaming] = useState<{ mode: 'mkdir' | 'rename'; value: string } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const dir = listing?.path ?? node.startPath ?? '';
 
   const load = useCallback(
@@ -301,8 +302,13 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
   };
 
   // ── drop: a row from another pane, or files from the operating system ────────────
+  // A file manager's drop reaches WebKitGTK as `text/uri-list` (paths, no bytes): on the
+  // desktop, where this computer's disk is the server's, those paths are copied as
+  // transfers, folders included. In a browser it arrives as `Files`, and is uploaded.
   const acceptsDrop = (e: React.DragEvent) =>
-    e.dataTransfer.types.includes(FILE_MIME) || e.dataTransfer.types.includes('Files');
+    e.dataTransfer.types.includes(FILE_MIME) ||
+    e.dataTransfer.types.includes('Files') ||
+    (isNativeShell() && e.dataTransfer.types.includes('text/uri-list'));
 
   const onDragOver = (e: React.DragEvent, intoDir?: string) => {
     if (!acceptsDrop(e)) return; // a pane being moved: leave it to the pane chrome
@@ -326,11 +332,41 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
       if (target) void copyTo(dragged.from, dragged.name, target, sideKey);
       return;
     }
+    // From the desktop's file manager: the shell takes that drop and hands over the paths
+    // (`rite-os-drop` below); here it only lit the pane up.
+    if (isNativeShell() && e.dataTransfer.types.includes('text/uri-list')) return;
     if (e.dataTransfer.files.length > 0) {
       if (side.kind === 'remote') void uploadFiles(e.dataTransfer.files, into);
       else setStatus({ kind: 'error', label: t('files.localDropLater') });
     }
   };
+
+  /** Paths dropped from the desktop onto this pane: copied into the folder under the pointer. */
+  const dropPaths = (paths: string[], into: string) => {
+    const target = targetFor({ sideKey, sftpId, dir: into });
+    if (!target) return;
+    for (const path of paths) {
+      void copyTo({ side: 'local', path }, path.split('/').pop() || path, target, sideKey);
+    }
+  };
+  const dropPathsRef = useRef(dropPaths);
+  const dirRef = useRef(dir);
+  useEffect(() => {
+    dropPathsRef.current = dropPaths;
+    dirRef.current = dir;
+  });
+  useEffect(() => {
+    const onOsDrop = (e: Event) => {
+      const { paths, x, y } = (e as CustomEvent<{ paths: string[]; x: number; y: number }>).detail;
+      const hit = document.elementFromPoint(x, y);
+      if (!hit || !root.current?.contains(hit)) return;
+      setDropDir(null);
+      const into = hit.closest<HTMLElement>('[data-drop-dir]')?.dataset.dropDir ?? dirRef.current;
+      dropPathsRef.current(paths, into);
+    };
+    window.addEventListener('rite-os-drop', onOsDrop);
+    return () => window.removeEventListener('rite-os-drop', onOsDrop);
+  }, []);
 
   const onRowDragStart = (e: React.DragEvent, entry: FileEntry) => {
     const from = endFor(entry.name);
@@ -366,6 +402,7 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
   return (
     <div
       className="flex h-full w-full flex-col bg-card text-sm"
+      ref={root}
       data-testid="files-pane"
       data-side={side.kind}
       style={{ pointerEvents: chrome.isDragging ? 'none' : undefined }}
@@ -411,6 +448,7 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
                   type="button"
                   className="rounded px-1 hover:bg-muted hover:text-foreground"
                   onClick={() => void load(c.path)}
+                  data-drop-dir={c.path}
                   onDragOver={(e) => onDragOver(e, c.path)}
                   onDrop={(e) => onDrop(e, c.path)}
                 >
@@ -620,6 +658,7 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
                     data-name={entry.name}
                     draggable
                     onDragStart={(e) => onRowDragStart(e, entry)}
+                    data-drop-dir={isDir ? path : undefined}
                     onDragOver={isDir ? (e) => onDragOver(e, path) : undefined}
                     onDrop={isDir ? (e) => onDrop(e, path) : undefined}
                     onClick={(e) => {

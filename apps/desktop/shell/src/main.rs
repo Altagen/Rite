@@ -224,6 +224,14 @@ enum UserEvent {
         token: String,
         path: Option<PathBuf>,
     },
+    /// Files dropped onto the window from the desktop (a file manager): their paths and
+    /// where the pointer let go, in the page's coordinates (ADR 0034 §6).
+    FilesDropped {
+        window: WindowId,
+        paths: Vec<PathBuf>,
+        x: i32,
+        y: i32,
+    },
 }
 
 /// Which native file chooser to raise on the dialog thread. New/Open carry the window that
@@ -556,6 +564,19 @@ fn main() -> Result<()> {
                     }
                 }
             }
+            // The page finds the files pane under the pointer and copies the paths into it.
+            Event::UserEvent(UserEvent::FilesDropped { window, paths, x, y }) => {
+                if let Some(w) = windows.get(&window) {
+                    let paths: Vec<_> = paths.iter().map(|p| p.to_string_lossy()).collect();
+                    let detail = serde_json::json!({ "paths": paths, "x": x, "y": y });
+                    let js = format!(
+                        "window.dispatchEvent(new CustomEvent('rite-os-drop', {{ detail: {detail} }}));"
+                    );
+                    if let Err(e) = w.webview.evaluate_script(&js) {
+                        tracing::warn!("[rite-desktop] couldn't hand over the dropped files: {e}");
+                    }
+                }
+            }
             Event::UserEvent(UserEvent::VaultPicked(pick)) => match pick {
                 // A new vault: rebuild its window onto it, carrying `pendingLabel` so the frontend
                 // registers it after setup (register-after-password). No roster change yet.
@@ -692,10 +713,26 @@ fn build_context_view(
         test_hook = test_ipc_hook(),
     );
     let ipc_proxy = proxy.clone();
+    let drop_proxy = proxy.clone();
     let webview_builder = WebViewBuilder::new()
         .with_url(&url)
         .with_initialization_script(&init)
-        .with_ipc_handler(move |request| handle_ipc(&ipc_proxy, window_id, request.into_body()));
+        .with_ipc_handler(move |request| handle_ipc(&ipc_proxy, window_id, request.into_body()))
+        // A drop from the desktop arrives here with its paths. WebKitGTK's own handling
+        // gives the page neither a dependable `drop` nor the paths, and would navigate to
+        // the file; taking the drop hands the paths to the page instead (ADR 0034 §6).
+        .with_drag_drop_handler(move |event| match event {
+            wry::DragDropEvent::Drop { paths, position } => {
+                let _ = drop_proxy.send_event(UserEvent::FilesDropped {
+                    window: window_id,
+                    paths,
+                    x: position.0,
+                    y: position.1,
+                });
+                true
+            }
+            _ => false,
+        });
 
     // On Linux, wry is GTK-based: it must be built into the window's GTK vbox, not
     // from a raw window handle. Other platforms use the window handle directly.
