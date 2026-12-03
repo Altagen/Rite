@@ -647,7 +647,7 @@ fn bad_request(why: &str) -> Response {
 }
 
 /// A failed SFTP call, with the status its meaning calls for.
-fn failure(e: anyhow::Error) -> Response {
+pub(crate) fn failure(e: anyhow::Error) -> Response {
     let status = match sftp::classify(&e) {
         FailureKind::NotFound => StatusCode::NOT_FOUND,
         FailureKind::Denied => StatusCode::FORBIDDEN,

@@ -34,12 +34,24 @@ pub(crate) enum OnConflict {
     Skip,
 }
 
+/// Copy, or move: on the same machine a move is a rename; between two it is a copy, and
+/// the original is deleted only once the whole copy has landed.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Mode {
+    #[default]
+    Copy,
+    Move,
+}
+
 #[derive(Deserialize)]
 pub(crate) struct StartReq {
     from: sftp_api::Source,
     to: sftp_api::Target,
     #[serde(default, rename = "onConflict")]
     on_conflict: OnConflict,
+    #[serde(default)]
+    mode: Mode,
 }
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +76,8 @@ struct View {
     files_total: u64,
     /// Where it landed (or is landing): the path of the copy.
     path: String,
+    /// A move: the original goes once the copy is complete.
+    moving: bool,
     error: Option<String>,
 }
 
@@ -72,6 +86,7 @@ struct Job {
     owner: Option<String>,
     name: String,
     path: String,
+    moving: bool,
     total: u64,
     files_total: u64,
     bytes: AtomicU64,
@@ -92,6 +107,7 @@ impl Job {
             files_done: self.files_done.load(Ordering::Relaxed),
             files_total: self.files_total,
             path: self.path.clone(),
+            moving: self.moving,
             error,
         }
     }
@@ -203,6 +219,31 @@ pub(crate) async fn start(
         }
     }
 
+    let moving = req.mode == Mode::Move;
+    let target = join_any(&dst, &dst_dir, &target_name);
+    if moving {
+        if let Err(why) = may_move(&src, &src_path) {
+            return bad_request(&why);
+        }
+        if same_machine(&src, &dst) {
+            let inside = format!("{}/", src_path.trim_end_matches('/'));
+            if target.starts_with(&inside) {
+                return bad_request("a folder cannot move into itself");
+            }
+            // A rename, unless it would replace a folder: that is a merge, and a merge is
+            // a copy of what collides followed by the original's removal.
+            if !(replace && is_dir(&dst, &target).await) {
+                match rename_on(&src, &src_path, &target, replace).await {
+                    Ok(true) => {
+                        return Json(json!({ "moved": true, "path": target })).into_response();
+                    }
+                    Ok(false) => {} // another filesystem on this computer: copy, then delete
+                    Err(e) => return sftp_api::failure(e),
+                }
+            }
+        }
+    }
+
     let plan = match walk(&src, &src_path).await {
         Ok(p) => p,
         Err(e) => {
@@ -219,7 +260,8 @@ pub(crate) async fn start(
         id: uuid::Uuid::new_v4().to_string(),
         owner: user.map(|u| u.id.clone()),
         name: target_name.clone(),
-        path: join_any(&dst, &dst_dir, &target_name),
+        path: target,
+        moving,
         total,
         files_total,
         bytes: AtomicU64::new(0),
@@ -251,6 +293,14 @@ pub(crate) async fn start(
             replace,
         )
         .await;
+        // The original goes only now, after every file of the copy has landed; a cancel or
+        // a failure before this point leaves it where it was.
+        let result = match result {
+            Ok(()) if moving => remove_source(&src, &src_path).await.map_err(|e| {
+                anyhow::anyhow!("copied, but the original could not be removed: {e:#}")
+            }),
+            other => other,
+        };
         match result {
             Ok(()) => job.finish(Phase::Done, None),
             Err(_) if job.cancel.load(Ordering::Relaxed) => job.finish(Phase::Cancelled, None),
@@ -501,6 +551,78 @@ async fn walk_remote(
         }
     }
     Ok(())
+}
+
+/// Two sides on the same disk: this computer twice, or one machine through two sessions.
+fn same_machine(a: &Side, b: &Side) -> bool {
+    match (a, b) {
+        (Side::Local, Side::Local) => true,
+        (Side::Remote(x), Side::Remote(y)) => x.machine == y.machine,
+        _ => false,
+    }
+}
+
+/// What a move may take away: never `/` or the home directory, whatever is asked.
+fn may_move(side: &Side, path: &str) -> std::result::Result<(), String> {
+    let path = path.trim_end_matches('/');
+    let home = match side {
+        Side::Local => dirs::home_dir().map(|h| h.to_string_lossy().into_owned()),
+        Side::Remote(c) => Some(c.home.clone()),
+    };
+    if path.is_empty() || home.as_deref().map(|h| h.trim_end_matches('/')) == Some(path) {
+        return Err(format!(
+            "refusing to move {}",
+            if path.is_empty() { "/" } else { path }
+        ));
+    }
+    Ok(())
+}
+
+async fn is_dir(side: &Side, path: &str) -> bool {
+    match side {
+        Side::Local => tokio::fs::metadata(path)
+            .await
+            .map(|m| m.is_dir())
+            .unwrap_or(false),
+        Side::Remote(c) => c.list(path).await.is_ok(),
+    }
+}
+
+/// A move on one disk: `rename`. `Ok(false)` when this computer's paths are on two
+/// filesystems, which a rename cannot cross.
+async fn rename_on(side: &Side, from: &str, to: &str, replace: bool) -> Result<bool> {
+    match side {
+        Side::Local => {
+            if !replace && tokio::fs::try_exists(to).await.unwrap_or(false) {
+                anyhow::bail!(sftp::SftpRefusal::Exists(to.to_string()));
+            }
+            match tokio::fs::rename(from, to).await {
+                Ok(()) => Ok(true),
+                Err(e) if e.raw_os_error() == Some(18) => Ok(false), // EXDEV
+                Err(e) => Err(e.into()),
+            }
+        }
+        Side::Remote(c) => {
+            let (dir, name) = split_any(side, to);
+            c.move_to(from, &dir, &name, replace).await?;
+            Ok(true)
+        }
+    }
+}
+
+/// The original of a completed move.
+async fn remove_source(side: &Side, path: &str) -> Result<()> {
+    match side {
+        Side::Local => {
+            if tokio::fs::symlink_metadata(path).await?.is_dir() {
+                tokio::fs::remove_dir_all(path).await?;
+            } else {
+                tokio::fs::remove_file(path).await?;
+            }
+            Ok(())
+        }
+        Side::Remote(c) => c.remove(path, true).await,
+    }
 }
 
 async fn exists(side: &Side, path: &str) -> bool {

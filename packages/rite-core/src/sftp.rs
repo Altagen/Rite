@@ -107,6 +107,9 @@ pub struct SftpConnection {
     pub id: String,
     /// The directory the server starts in (`realpath .`), usually the user's home.
     pub home: String,
+    /// Which machine this is: `user@host:port`, after the jump hosts it goes through. Two
+    /// sessions with the same one see the same disk, so a move between them is a rename.
+    pub machine: String,
     sftp: SftpSession,
     // Held so the connection, and every hop of a jump chain, stays up while the session
     // does. Dropping them closes it.
@@ -149,9 +152,17 @@ impl SftpConnection {
             .await
             .map(|s| s.to_string())
             .unwrap_or_else(|_| "/".to_string());
+        let machine = jumps
+            .iter()
+            .map(|(c, _)| c)
+            .chain(std::iter::once(connection))
+            .map(|c| format!("{}@{}:{}", c.username, c.hostname, c.port))
+            .collect::<Vec<_>>()
+            .join(" > ");
         Ok(Self {
             id: Uuid::new_v4().to_string(),
             home,
+            machine,
             sftp,
             _handle: handle,
             _jumps: jump_handles,
@@ -339,6 +350,42 @@ impl SftpConnection {
         }
         let mut file = self.sftp.create(target.as_str()).await?;
         tokio::io::AsyncWriteExt::shutdown(&mut file).await?;
+        Ok(target)
+    }
+
+    /// Move `path` to `dir/name` on this machine: a rename, so nothing is copied. A taken
+    /// name is refused unless `replace`, which overwrites a file (never a folder).
+    pub async fn move_to(
+        &self,
+        path: &str,
+        dir: &str,
+        name: &str,
+        replace: bool,
+    ) -> Result<String> {
+        check_name(name)?;
+        let target = join(dir, name);
+        if target == path {
+            return Ok(target);
+        }
+        if self.sftp.try_exists(target.as_str()).await? {
+            if !replace {
+                anyhow::bail!(SftpRefusal::Exists(target));
+            }
+            if self.sftp.metadata(target.as_str()).await?.is_dir() {
+                anyhow::bail!(SftpRefusal::Exists(target));
+            }
+            // SFTP v3's rename refuses an existing target; OpenSSH's posix-rename replaces it.
+            if self
+                .sftp
+                .posix_rename(path, target.as_str())
+                .await
+                .unwrap_or(false)
+            {
+                return Ok(target);
+            }
+            self.sftp.remove_file(target.as_str()).await?;
+        }
+        self.sftp.rename(path, target.as_str()).await?;
         Ok(target)
     }
 
