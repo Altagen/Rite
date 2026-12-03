@@ -155,8 +155,11 @@ export interface SplitPaneNode extends PaneNodeBase {
  * Which disk a files pane shows (ADR 0034 §2): this computer, or one saved machine.
  * "This computer" exists on the desktop only; a browser has no local side.
  */
+/** What a files pane shows: this computer, a machine, or nothing yet — a list to pick from. */
 export type FilesSide =
-  { kind: 'local' } | { kind: 'remote'; connectionId: string; connectionName: string };
+  | { kind: 'local' }
+  | { kind: 'remote'; connectionId: string; connectionName: string }
+  | { kind: 'pick' };
 
 /**
  * A file browser (ADR 0034 §1): one side, at one path. Side by side is two of these in

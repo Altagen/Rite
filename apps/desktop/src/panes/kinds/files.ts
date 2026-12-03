@@ -14,7 +14,11 @@ export const filesKind: PaneKind<FilesPaneNode> = {
   canSplit: true,
   Content: FilesPaneContent,
   title: (node) =>
-    node.side.kind === 'local' ? translate('files.thisComputer') : node.side.connectionName,
+    node.side.kind === 'local'
+      ? translate('files.thisComputer')
+      : node.side.kind === 'remote'
+        ? node.side.connectionName
+        : translate('files.pickSource'),
   // Closing the pane ends its SFTP session; a local pane holds nothing.
   dispose: async (node) => {
     await FilesSessions.close(node.id);

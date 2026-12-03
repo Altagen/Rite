@@ -93,6 +93,22 @@ export function createFilesPane(
   };
 }
 
+/** The tree with leaf `id` replaced by what `fn` makes of it; the same tree when absent. */
+export function updateLeaf(
+  tree: LayoutTree,
+  id: string,
+  fn: (leaf: LeafPaneNode) => LeafPaneNode,
+): LayoutTree {
+  const walk = (node: AnyPaneNode): AnyPaneNode => {
+    if (isLeaf(node)) return node.id === id ? fn(node) : node;
+    const [a, b] = node.children;
+    const first = walk(a);
+    const second = walk(b);
+    return first === a && second === b ? node : { ...node, children: [first, second] };
+  };
+  return walk(tree as AnyPaneNode) as LayoutTree;
+}
+
 export function createAgentPane(
   session: TerminalSession,
   agent: AgentConversation,

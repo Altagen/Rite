@@ -56,7 +56,7 @@ function paneFor(leaf: LeafPaneNode): LayoutPane {
   const connection =
     'session' in leaf
       ? { id: leaf.session.connectionId, name: leaf.session.connectionName }
-      : leaf.side.kind === 'remote'
+      : leaf.type === 'files' && leaf.side.kind === 'remote'
         ? { id: leaf.side.connectionId, name: leaf.side.connectionName }
         : { id: LOCAL, name: '' };
   const machine = connection.id === LOCAL ? undefined : connection.name.trim();

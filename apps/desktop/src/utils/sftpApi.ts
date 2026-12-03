@@ -176,6 +176,26 @@ export const SftpApi = {
   async localRemove(path: string, recursive = false): Promise<void> {
     await call('/api/files/local/delete', jsonBody({ path, recursive }));
   },
+  async chmod(sftpId: string, path: string, mode: number): Promise<void> {
+    await call(`/api/sftp/${sftpId}/chmod`, jsonBody({ path, mode }));
+  },
+  async touch(sftpId: string, dir: string, name: string): Promise<string> {
+    return (
+      (await (await call(`/api/sftp/${sftpId}/touch`, jsonBody({ dir, name }))).json()) as {
+        path: string;
+      }
+    ).path;
+  },
+  async localChmod(path: string, mode: number): Promise<void> {
+    await call('/api/files/local/chmod', jsonBody({ path, mode }));
+  },
+  async localTouch(dir: string, name: string): Promise<string> {
+    return (
+      (await (await call('/api/files/local/touch', jsonBody({ dir, name }))).json()) as {
+        path: string;
+      }
+    ).path;
+  },
   async localList(path?: string): Promise<Listing> {
     return (await call(`/api/files/local/list?${q({ path })}`)).json();
   },
@@ -215,6 +235,16 @@ export function crumbs(path: string): { label: string; path: string }[] {
   const parts = path.split('/').filter(Boolean);
   const out = [{ label: '/', path: '/' }];
   parts.forEach((p, i) => out.push({ label: p, path: '/' + parts.slice(0, i + 1).join('/') }));
+  return out;
+}
+
+/** `0o755` → `rwxr-xr-x`. */
+export function modeString(mode: number): string {
+  let out = '';
+  for (let shift = 6; shift >= 0; shift -= 3) {
+    const b = (mode >> shift) & 7;
+    out += (b & 4 ? 'r' : '-') + (b & 2 ? 'w' : '-') + (b & 1 ? 'x' : '-');
+  }
   return out;
 }
 

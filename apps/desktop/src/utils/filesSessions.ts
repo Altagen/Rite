@@ -6,6 +6,7 @@
  * opens it, its kind's `dispose` closes it.
  */
 import { SftpApi } from './sftpApi';
+import type { FilesSide } from '../types/pane';
 
 const sessions = new Map<string, string>();
 /**
@@ -14,12 +15,22 @@ const sessions = new Map<string, string>();
  * in this context — asking for a secret, or decrypting a shared record.
  */
 let opener: ((connectionId: string) => Promise<string>) | null = null;
+/** How a pane changes what it shows, set by the workspace: the side lives in the tab's tree. */
+let sideSetter: ((paneId: string, side: FilesSide) => void) | null = null;
 /** Opens in flight, so a pane mounted twice — a re-render, a moved tab — opens once. */
 const opening = new Map<string, Promise<string>>();
 
 export const FilesSessions = {
   setOpener(fn: ((connectionId: string) => Promise<string>) | null) {
     opener = fn;
+  },
+  setSideSetter(fn: ((paneId: string, side: FilesSide) => void) | null) {
+    sideSetter = fn;
+  },
+  /** Show another side in this pane: the session it held is closed first. */
+  async switchSide(paneId: string, side: FilesSide) {
+    await FilesSessions.close(paneId);
+    sideSetter?.(paneId, side);
   },
   /** Open through the active source, or by id against this server when none is set. */
   openMachine(connectionId: string): Promise<string> {
@@ -86,5 +97,34 @@ export const FilesPanes = {
   /** Something changed in `dir` on `sideKey`: panes showing it reload. */
   changed(sideKey: string, dir: string) {
     window.dispatchEvent(new CustomEvent('rite-files-changed', { detail: { sideKey, dir } }));
+  },
+};
+
+/** A machine a files pane can show, as its picker lists it. */
+export interface PickableMachine {
+  id: string;
+  name: string;
+  username: string;
+  hostname: string;
+  port: number;
+  collectionName?: string | null;
+  color?: string | null;
+}
+
+let machines: PickableMachine[] = [];
+const machineListeners = new Set<() => void>();
+
+/** The vault's machines, kept current by the workspace, for the panes' source pickers. */
+export const FilesMachines = {
+  set(list: PickableMachine[]) {
+    machines = list;
+    machineListeners.forEach((l) => l());
+  },
+  all: () => machines,
+  subscribe(listener: () => void) {
+    machineListeners.add(listener);
+    return () => {
+      machineListeners.delete(listener);
+    };
   },
 };

@@ -40,7 +40,7 @@ import { MemberPicker } from './MemberPicker';
 import { BoardModal } from './BoardModal';
 import { CollectionEditDialog } from './CollectionEditDialog';
 import { CollectionFolderDialog } from './CollectionFolderDialog';
-import { IconTerminal, IconBolt, IconLock, IconChevronDown } from './icons';
+import { IconTerminal, IconBolt, IconLock, IconChevronDown, IconFolder } from './icons';
 import { LibraryFolderDialog } from './LibraryFolderDialog';
 import { MoveToFolderDialog } from './MoveToFolderDialog';
 import { MoveMachineDialog } from './MoveMachineDialog';
@@ -82,7 +82,7 @@ import { VaultRemoveDialog } from './VaultRemoveDialog';
 import { CreateVaultDialog } from './CreateVaultDialog';
 import { transport } from '../utils/transport';
 import { Toast } from './Toast';
-import { FilesSessions } from '../utils/filesSessions';
+import { FilesMachines, FilesSessions } from '../utils/filesSessions';
 import { TransfersPanel } from './TransfersPanel';
 import { ErrorBoundary } from './ErrorBoundary';
 import { AnyPaneNode, SplitDirection, Tab, type SplitTarget } from '../types/pane';
@@ -90,6 +90,7 @@ import {
   createTerminalPane,
   createAgentPane,
   createFilesPane,
+  updateLeaf,
   createSplitPane,
   splitPane,
   closePane,
@@ -831,23 +832,53 @@ export function Workspace({
     );
   }, [conns.openFiles, conns.connections]);
 
+  // The machines a files pane's picker offers, and the way a pane changes what it shows.
+  useEffect(() => {
+    FilesMachines.set(
+      conns.connections
+        .filter((c) => c.protocol !== 'Local')
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          username: c.username,
+          hostname: c.hostname,
+          port: c.port,
+          collectionName: c.collectionName,
+          color: c.color,
+        })),
+    );
+  }, [conns.connections]);
+  useEffect(() => {
+    FilesSessions.setSideSetter((paneId, side) =>
+      setTabGroups((prev) =>
+        prev.map((tab) => {
+          const paneTree = updateLeaf(tab.paneTree, paneId, (leaf) =>
+            leaf.type === 'files' ? { ...leaf, side, startPath: undefined } : leaf,
+          );
+          return paneTree === tab.paneTree ? tab : { ...tab, paneTree };
+        }),
+      ),
+    );
+    return () => FilesSessions.setSideSetter(null);
+  }, []);
+
   /**
-   * Browse a machine's files (ADR 0034): on the desktop, this computer and the machine side
-   * by side; in a browser, which has no local side, the machine alone. Its own tab, with
-   * the machine's pane focused — that is where the gesture was aimed.
+   * The files view (ADR 0034): two panes, each choosing what it shows. On the desktop the
+   * left one starts on this computer; in a browser, which has no local side, both pick a
+   * machine. From a machine's row, that machine is on the right, already open.
    */
-  const handleOpenFiles = (connection: ConnectionInfo) => {
-    const remote = createFilesPane(
-      { kind: 'remote', connectionId: connection.id, connectionName: connection.name },
+  const handleOpenFiles = (connection?: ConnectionInfo) => {
+    const right = createFilesPane(
+      connection
+        ? { kind: 'remote', connectionId: connection.id, connectionName: connection.name }
+        : { kind: 'pick' },
       true,
     );
-    const paneTree = isNativeShell()
-      ? createSplitPane('horizontal', createFilesPane({ kind: 'local' }), remote)
-      : remote;
+    const left = createFilesPane(isNativeShell() ? { kind: 'local' } : { kind: 'pick' });
     const newTab: Tab = {
       id: crypto.randomUUID(),
-      name: `${t('files.open')} — ${connection.name}`,
-      paneTree,
+      name: connection ? `${t('files.open')} — ${connection.name}` : t('files.open'),
+      paneTree: createSplitPane('horizontal', left, right),
     };
     setTabGroups((prev) => [...prev, newTab]);
     setActiveTabId(newTab.id);
@@ -2320,6 +2351,17 @@ export function Workspace({
             </svg>
           </button>
         )}
+
+        {/* The files view: two panes, each picking this computer or a machine (ADR 0034). */}
+        <button
+          onClick={() => handleOpenFiles()}
+          className="m-btn m-btn-sm"
+          title={t('files.openTitle')}
+          data-testid="toolbar-files"
+        >
+          <IconFolder className="h-4 w-4" />
+          <span className="hidden md:inline">{t('files.open')}</span>
+        </button>
 
         {/* Quick SSH — hidden when the server forbids it (server-governed capability),
             and when this person hid it. The two are not the same thing: the first is
