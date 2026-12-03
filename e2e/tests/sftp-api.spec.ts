@@ -9,6 +9,7 @@ import {
   writeFileSync,
   existsSync,
   readFileSync,
+  symlinkSync,
 } from 'node:fs';
 import { ensureCollection, createMachine } from './support/localVault';
 
@@ -498,6 +499,82 @@ test('a folder of many files travels as one tar.gz stream, both ways and machine
   } finally {
     rmSync(src, { recursive: true, force: true });
     rmSync(back, { recursive: true, force: true });
+    if (before)
+      await request.put('/api/settings/host_key_verification_mode', { data: { value: before } });
+  }
+});
+
+test('hostile names and links: no command runs from a name, and a link is refused rather than moved', async ({
+  request,
+}) => {
+  const home = process.env.RITE_E2E_HOME ?? '/tmp/rite-e2e-home';
+  const before = await hostKeyMode(request);
+  await request.put('/api/settings/host_key_verification_mode', { data: { value: 'accept' } });
+  const stamp = Date.now();
+  // Quotes, a command substitution, a separator and an option-looking start: every way a
+  // name could leave the quoting of the `tar` line run on the machine.
+  const evil = `-x it's $(touch pwned-${stamp}) ; touch pwned2-${stamp}`;
+  const src = `${home}/${evil}`;
+  const link = `${home}/link-${stamp}`;
+  mkdirSync(src, { recursive: true });
+  writeFileSync(`${src}/inside.txt`, 'inside\n');
+  symlinkSync('/etc', link);
+  try {
+    const collection = await ensureCollection(request, 'e2e-sftp');
+    const machine = await createMachine(request, collection, { name: `evil-${stamp}` });
+    const { sftpId, home: remoteHome } = (await (
+      await request.post('/api/sftp/open', { data: { connectionId: machine } })
+    ).json()) as { sftpId: string; home: string };
+
+    // As an archive, both ways: the name arrives whole and nothing else happens.
+    const up = await request.post('/api/transfers', {
+      data: {
+        from: { side: 'local', path: src },
+        to: { side: 'remote', sftpId, dir: remoteHome },
+        archive: true,
+      },
+    });
+    expect(up.ok(), await up.text()).toBeTruthy();
+    const id = (await up.json()).id as string;
+    await expect
+      .poll(
+        async () =>
+          (
+            (await (await request.get('/api/transfers')).json()) as { id: string; state: string }[]
+          ).find((t) => t.id === id)?.state,
+        { timeout: 20_000 },
+      )
+      .toBe('done');
+    const names = (
+      (await (await request.get(`/api/sftp/${sftpId}/list`)).json()) as {
+        entries: { name: string }[];
+      }
+    ).entries.map((e) => e.name);
+    expect(names).toContain(evil);
+    expect(names.filter((n) => n.startsWith('pwned'))).toEqual([]);
+    const inside = await request.get(
+      `/api/sftp/${sftpId}/download?path=${encodeURIComponent(`${remoteHome}/${evil}/inside.txt`)}`,
+    );
+    expect((await inside.body()).toString()).toBe('inside\n');
+
+    // A link as the item: refused, and still there — never moved into nothing.
+    const moved = await request.post('/api/transfers', {
+      data: {
+        from: { side: 'local', path: link },
+        to: { side: 'remote', sftpId, dir: remoteHome },
+        mode: 'move',
+      },
+    });
+    expect(moved.status()).toBe(400);
+    expect(existsSync(link)).toBe(true);
+
+    await request.post(`/api/sftp/${sftpId}/delete`, {
+      data: { path: `${remoteHome}/${evil}`, recursive: true },
+    });
+    await request.delete(`/api/sftp/${sftpId}`);
+  } finally {
+    rmSync(src, { recursive: true, force: true });
+    rmSync(link, { force: true });
     if (before)
       await request.put('/api/settings/host_key_verification_mode', { data: { value: before } });
   }

@@ -473,6 +473,48 @@ test("a member browses a machine's files: decrypted in the browser, opened by th
     headers: { authorization: '' },
   });
   expect(bare.status()).toBe(401);
+
+  // Another member cannot reach carol's files: not her session, not a ticket on it, not a
+  // transfer out of it, and not her transfers — seen or cancelled.
+  const carolT = (await loginFull(page.request, 'carol', CAROL_NEW)).token;
+  const adminT = (await loginFull(page.request, 'admin', ADMIN.password)).token;
+  const as = (token: string) => ({ headers: auth(token) });
+  expect((await page.request.get(`${BASE}/api/sftp/${sftpId}/list`, as(adminT))).status()).toBe(
+    404,
+  );
+  expect(
+    (
+      await page.request.post(`${BASE}/api/sftp/${sftpId}/download-ticket`, {
+        ...as(adminT),
+        data: { path: `/home/riteuser/${name}` },
+      })
+    ).status(),
+  ).toBe(404);
+  const out = {
+    from: { side: 'remote', sftpId, path: `/home/riteuser/${name}` },
+    to: { side: 'remote', sftpId, dir: '/home/riteuser' },
+    onConflict: 'keepBoth',
+  };
+  expect(
+    (await page.request.post(`${BASE}/api/transfers`, { ...as(adminT), data: out })).status(),
+  ).toBe(404);
+  // Nor the disk of the server itself, whoever asks.
+  expect((await page.request.get(`${BASE}/api/files/local/list`, as(adminT))).status()).toBe(403);
+
+  const mine = await page.request.post(`${BASE}/api/transfers`, { ...as(carolT), data: out });
+  expect(mine.ok(), await mine.text()).toBeTruthy();
+  const jobId = (await mine.json()).id as string;
+  const listed = async (token: string) =>
+    (
+      (await (await page.request.get(`${BASE}/api/transfers`, as(token))).json()) as {
+        id: string;
+      }[]
+    ).map((t) => t.id);
+  expect(await listed(carolT)).toContain(jobId);
+  expect(await listed(adminT)).not.toContain(jobId);
+  expect((await page.request.delete(`${BASE}/api/transfers/${jobId}`, as(adminT))).status()).toBe(
+    404,
+  );
 });
 
 test('collections: shared zero-knowledge with roles + RBAC (ADR 0016)', async ({ request }) => {
