@@ -519,8 +519,8 @@ Left for 0.3.0:
 - [x] A drop accepted on dragenter: WebKit fires dragover only while the pointer stays on
       one element (bench: a drop across a full folder)
 - [ ] A large browser download streamed rather than assembled in memory
-- [ ] `kind = "files"` in `[[layout.pane]]`; duplicating a tab keeps its files panes
-      (they are planned as shells on the same side until then); a palette command
+- [x] `kind = "files"` in `[[layout.pane]]`, with `machine` and an absolute `path`;
+      duplicating a tab keeps its files panes; "Open the files view" in the palette
 - [x] A machine declared SFTP opens the files view rather than a terminal, after its hook
 - [x] A tab's icon follows what its panes are
 - [x] Deleting a non-empty folder without "recursive" answers 409, not a server error
