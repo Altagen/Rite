@@ -458,7 +458,7 @@ adapters where seven existed. A preview cannot disagree with the screen it IS.
 **Goal:** Enhanced SSH features and basic SFTP support.
 
 
-### 📁 Files: SFTP panes (0.3.0 — in progress, ADR 0034)
+### 📁 Files: SFTP panes (0.3.0, ADR 0034)
 
 A file browser is a pane kind, `files`: one side — this computer, one machine, or a list
 to pick one from — at one path. "Files" in the toolbar opens two panes, each picking its
@@ -534,6 +534,8 @@ After 0.3.0:
 - [ ] Rename split presets ("Préréglages") to what they do — opening a pane that runs a
       command ("Lanceurs"?), with the `preset =` key of layouts migrated
 - [ ] SCP as a fallback for a server without `sftp-server`
+- [ ] A cap on concurrent transfers per member of an instance, so one member cannot tie
+      up the server's bandwidth or its sessions
 - [ ] Dragging a file out of Rite onto the operating system (WebKitGTK has no reliable way)
 
 ### 🔄 Sync & Backup (Priority: MEDIUM)
