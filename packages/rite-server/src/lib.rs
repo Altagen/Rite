@@ -935,6 +935,11 @@ pub fn build_router(state: ServerState) -> Router {
         .route("/api/sftp/{id}", delete(sftp_api::close))
         .route("/api/sftp/{id}/list", get(sftp_api::list))
         .route("/api/sftp/{id}/download", get(sftp_api::download))
+        .route(
+            "/api/sftp/{id}/download-ticket",
+            post(sftp_api::download_ticket),
+        )
+        .route("/api/sftp/{id}/fetch", get(sftp_api::fetch))
         .route("/api/sftp/{id}/upload", put(sftp_api::upload))
         .route("/api/sftp/{id}/mkdir", post(sftp_api::mkdir))
         .route("/api/sftp/{id}/rename", post(sftp_api::rename))
@@ -1120,7 +1125,7 @@ async fn guard(State(state): State<ServerState>, mut req: Request, next: Next) -
 
     // Shared server (ADR 0010): a valid session is required, except for the
     // public auth endpoints (prelogin/login/bootstrap/logout/mode) and health.
-    if is_api && state.accounts && !is_public_server_path(&path) {
+    if is_api && state.accounts && !is_public_server_path(&path) && !is_ticket_fetch(&path) {
         let user = match extract_token(&req) {
             Some(token) => {
                 match rite_core::server_auth::validate_session(state.db.pool(), &token).await {
@@ -1408,6 +1413,17 @@ fn is_public_server_path(path: &str) -> bool {
             | "/api/server/register"
             | "/api/server/logout"
     )
+}
+
+/// `/api/sftp/{id}/fetch`, exactly: a download whose ticket is its credential (a plain link
+/// cannot carry the bearer token). Matched by segments, so nothing that merely begins
+/// like it is let through.
+fn is_ticket_fetch(path: &str) -> bool {
+    let mut parts = path.trim_start_matches("/api/sftp/").split('/');
+    path.starts_with("/api/sftp/")
+        && parts.next().is_some_and(|id| !id.is_empty())
+        && parts.next() == Some("fetch")
+        && parts.next().is_none()
 }
 
 /// Pull the bearer token from the Authorization header, or the `token` query
@@ -6998,6 +7014,16 @@ mod tests {
             ask(desktop, Method::GET, "/api/files/local/list", "").await,
             StatusCode::OK
         );
+    }
+
+    #[test]
+    fn only_the_ticket_fetch_skips_the_session() {
+        assert!(is_ticket_fetch("/api/sftp/abc/fetch"));
+        assert!(!is_ticket_fetch("/api/sftp/abc/fetch/more"));
+        assert!(!is_ticket_fetch("/api/sftp//fetch"));
+        assert!(!is_ticket_fetch("/api/sftp/abc/download"));
+        assert!(!is_ticket_fetch("/api/sftp/abc/fetchx"));
+        assert!(!is_ticket_fetch("/api/files/abc/fetch"));
     }
 
     /// The rule reaches the ROUTE, not just the function (#394).

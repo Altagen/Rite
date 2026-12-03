@@ -15,7 +15,7 @@ use std::path::{Path as FsPath, PathBuf};
 
 use axum::body::Body;
 use futures_util::StreamExt;
-use rite_core::sftp::{self, EntryKind, FailureKind, Listing, RemoteEntry};
+use rite_core::sftp::{self, EntryKind, FailureKind, Listing, RemoteEntry, SftpConnection};
 use tokio::io::AsyncWriteExt;
 use tokio_util::io::ReaderStream;
 
@@ -171,11 +171,17 @@ pub(crate) async fn download(
     let Some(path) = q.path.filter(|p| !p.is_empty()) else {
         return bad_request("a path is required");
     };
-    let (file, size) = match conn.open_read(&path).await {
+    stream_file(&conn, &path).await
+}
+
+/// A file of the machine as a download: streamed from SFTP in chunks, at the pace the
+/// reader takes them, so a 30 GB file costs this server a buffer, not 30 GB.
+async fn stream_file(conn: &SftpConnection, path: &str) -> Response {
+    let (file, size) = match conn.open_read(path).await {
         Ok(f) => f,
         Err(e) => return failure(e),
     };
-    let name = sftp::split(&path).map(|(_, n)| n).unwrap_or("download");
+    let name = sftp::split(path).map(|(_, n)| n).unwrap_or("download");
     let mut response = Body::from_stream(ReaderStream::new(file)).into_response();
     let headers = response.headers_mut();
     headers.insert(
@@ -189,6 +195,92 @@ pub(crate) async fn download(
         headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
     }
     response
+}
+
+/// How long a download ticket can be used: long enough to follow the link it is handed in,
+/// too short to be worth stealing from a log.
+const TICKET_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
+struct Ticket {
+    sftp_id: String,
+    path: String,
+    expires: std::time::Instant,
+}
+
+fn tickets() -> &'static std::sync::Mutex<std::collections::HashMap<String, Ticket>> {
+    static TICKETS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, Ticket>>,
+    > = std::sync::OnceLock::new();
+    TICKETS.get_or_init(Default::default)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct TicketReq {
+    path: String,
+}
+
+/// A one-time ticket for one file: what lets a browser download it with a plain link.
+///
+/// A link cannot carry the bearer token, so the page used to fetch the file itself and
+/// hold every byte before handing it over — a large file filled the tab's memory. With a
+/// ticket the browser downloads on its own, straight to disk. The ticket is the session's
+/// say-so for this file only, once, for [`TICKET_TTL`]; the token never enters a URL.
+pub(crate) async fn download_ticket(
+    State(state): State<ServerState>,
+    user: Option<Extension<Arc<User>>>,
+    Path(id): Path<String>,
+    Json(req): Json<TicketReq>,
+) -> Response {
+    if session(&state, &id, as_user(&user)).await.is_none() {
+        return no_session();
+    }
+    if req.path.is_empty() {
+        return bad_request("a path is required");
+    }
+    let ticket = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let now = std::time::Instant::now();
+    let mut all = tickets().lock().unwrap();
+    all.retain(|_, t| t.expires > now);
+    all.insert(
+        ticket.clone(),
+        Ticket {
+            sftp_id: id,
+            path: req.path,
+            expires: now + TICKET_TTL,
+        },
+    );
+    Json(json!({ "ticket": ticket, "expiresIn": TICKET_TTL.as_secs() })).into_response()
+}
+
+#[derive(Deserialize)]
+pub(crate) struct FetchQuery {
+    ticket: String,
+}
+
+/// The download a ticket names. No session is asked for: the ticket is the credential,
+/// taken on first use whatever happens next, and good for its own session and file only.
+pub(crate) async fn fetch(
+    State(state): State<ServerState>,
+    Path(id): Path<String>,
+    Query(q): Query<FetchQuery>,
+) -> Response {
+    let taken = tickets().lock().unwrap().remove(&q.ticket);
+    let Some(ticket) = taken.filter(|t| t.sftp_id == id && t.expires > std::time::Instant::now())
+    else {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "this download link has been used or has expired" })),
+        )
+            .into_response();
+    };
+    let Some(conn) = state.sessions.sftp(&id).await else {
+        return no_session();
+    };
+    stream_file(&conn, &ticket.path).await
 }
 
 #[derive(Deserialize)]
