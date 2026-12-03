@@ -358,7 +358,10 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
     !!selectedEntry && (selectedEntry.kind === 'file' || selectedEntry.kind === 'dir');
   // A machine once its session is open; this computer always (its pane exists on the desktop only).
   const canWrite = side.kind === 'local' || !!sftpId;
-  const canUpload = side.kind === 'remote' && !!sftpId;
+  // The system's file chooser, only where there is no local pane to drag from: in a
+  // browser. On the desktop "This computer" sits beside the machine, and everything stays
+  // inside Rite's panes rather than opening a window of its own.
+  const canUpload = side.kind === 'remote' && !!sftpId && !isNativeShell();
 
   return (
     <div
