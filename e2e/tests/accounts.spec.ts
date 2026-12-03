@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { createRequire } from 'node:module';
 // The harness's key pairs and sshd coordinates, shared with the local-vault specs.
@@ -438,10 +439,40 @@ test("a member browses a machine's files: decrypted in the browser, opened by th
   await trust.click();
   const pane = page.locator('[data-testid="files-pane"][data-side="remote"]');
   await expect(pane.getByTestId('files-path')).toContainText('home', { timeout: 25_000 });
-  // A browser has no local side.
   // A browser has no local side: the other pane offers the machines to pick from.
   await expect(page.getByTestId('files-pane')).toHaveCount(2);
   await expect(page.locator('[data-testid="files-pane"][data-side="pick"]')).toHaveCount(1);
+
+  // A file up from the page, then down again: by a one-time ticket and a plain link, so
+  // the browser writes it to disk itself and the page never holds the bytes.
+  const name = `ticket-${Date.now()}.txt`;
+  await pane
+    .getByTestId('files-upload-input')
+    .setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('down by ticket\n') });
+  await expect(pane.locator(`[data-testid="files-row"][data-name="${name}"]`)).toBeVisible({
+    timeout: 20_000,
+  });
+  const ticketed = page.waitForRequest((r) => r.url().endsWith('/download-ticket'));
+  const download = page.waitForEvent('download');
+  await pane.locator(`[data-testid="files-row"][data-name="${name}"]`).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Download' }).click();
+  await ticketed;
+  const file = await download;
+  // A plain link: the ticket in the URL is all it carries, no token.
+  const link = { url: () => file.url() };
+  expect(file.url()).toMatch(/\/api\/sftp\/[^/]+\/fetch\?ticket=[0-9a-f]{64}$/);
+  expect(file.suggestedFilename()).toBe(name);
+  expect(readFileSync((await file.path())!, 'utf8')).toBe('down by ticket\n');
+
+  // The ticket was spent: the same link again is refused, and the exception is that
+  // route alone — the rest of the SFTP API still wants a session.
+  const again = await page.request.get(link.url(), { headers: { authorization: '' } });
+  expect(again.status()).toBe(403);
+  const sftpId = new URL(link.url()).pathname.split('/')[3];
+  const bare = await page.request.get(`${BASE}/api/sftp/${sftpId}/list`, {
+    headers: { authorization: '' },
+  });
+  expect(bare.status()).toBe(401);
 });
 
 test('collections: shared zero-knowledge with roles + RBAC (ADR 0016)', async ({ request }) => {
