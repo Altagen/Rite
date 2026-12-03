@@ -322,6 +322,26 @@ impl SftpConnection {
         Ok(target)
     }
 
+    /// Set the permission bits of `path` (the low 12: `0o755`, `0o644`…).
+    pub async fn chmod(&self, path: &str, mode: u32) -> Result<()> {
+        let mut attrs = russh_sftp::protocol::FileAttributes::empty();
+        attrs.permissions = Some(mode & 0o7777);
+        self.sftp.set_metadata(path, attrs).await?;
+        Ok(())
+    }
+
+    /// Make an empty file named `name` in `dir`; a taken name is refused.
+    pub async fn touch(&self, dir: &str, name: &str) -> Result<String> {
+        check_name(name)?;
+        let target = join(dir, name);
+        if self.sftp.try_exists(target.as_str()).await? {
+            anyhow::bail!(SftpRefusal::Exists(target));
+        }
+        let mut file = self.sftp.create(target.as_str()).await?;
+        tokio::io::AsyncWriteExt::shutdown(&mut file).await?;
+        Ok(target)
+    }
+
     /// Delete a file, a link, or a directory — with what it holds when `recursive`.
     pub async fn remove(&self, path: &str, recursive: bool) -> Result<()> {
         let path = path.trim_end_matches('/');

@@ -927,10 +927,14 @@ pub fn build_router(state: ServerState) -> Router {
         .route("/api/sftp/{id}/upload", put(sftp_api::upload))
         .route("/api/sftp/{id}/mkdir", post(sftp_api::mkdir))
         .route("/api/sftp/{id}/rename", post(sftp_api::rename))
+        .route("/api/sftp/{id}/chmod", post(sftp_api::chmod))
+        .route("/api/sftp/{id}/touch", post(sftp_api::touch))
         .route("/api/sftp/{id}/delete", post(sftp_api::remove))
         .route("/api/files/local/list", get(sftp_api::local_list))
         .route("/api/files/local/mkdir", post(sftp_api::local_mkdir))
         .route("/api/files/local/rename", post(sftp_api::local_rename))
+        .route("/api/files/local/chmod", post(sftp_api::local_chmod))
+        .route("/api/files/local/touch", post(sftp_api::local_touch))
         .route("/api/files/local/delete", post(sftp_api::local_remove))
         .route(
             "/api/transfers",

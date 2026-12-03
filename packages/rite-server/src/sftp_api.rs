@@ -284,6 +284,98 @@ pub(crate) async fn rename(
 }
 
 #[derive(Deserialize)]
+pub(crate) struct ChmodReq {
+    path: String,
+    mode: u32,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct TouchReq {
+    dir: String,
+    name: String,
+}
+
+pub(crate) async fn chmod(
+    State(state): State<ServerState>,
+    user: Option<Extension<Arc<User>>>,
+    Path(id): Path<String>,
+    Json(req): Json<ChmodReq>,
+) -> Response {
+    let Some(conn) = session(&state, &id, as_user(&user)).await else {
+        return no_session();
+    };
+    match conn.chmod(&req.path, req.mode).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => failure(e),
+    }
+}
+
+pub(crate) async fn touch(
+    State(state): State<ServerState>,
+    user: Option<Extension<Arc<User>>>,
+    Path(id): Path<String>,
+    Json(req): Json<TouchReq>,
+) -> Response {
+    let Some(conn) = session(&state, &id, as_user(&user)).await else {
+        return no_session();
+    };
+    match conn.touch(&req.dir, &req.name).await {
+        Ok(path) => Json(json!({ "path": path })).into_response(),
+        Err(e) => failure(e),
+    }
+}
+
+/// Set the permission bits of an entry on this computer.
+pub(crate) async fn local_chmod(
+    State(state): State<ServerState>,
+    Json(req): Json<ChmodReq>,
+) -> Response {
+    if state.accounts {
+        return local_disk_refused();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let perms = std::fs::Permissions::from_mode(req.mode & 0o7777);
+        match tokio::fs::set_permissions(&req.path, perms).await {
+            Ok(()) => StatusCode::NO_CONTENT.into_response(),
+            Err(e) => io_failure(e),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = req;
+        bad_request("permissions are a Unix notion")
+    }
+}
+
+/// Make an empty file on this computer; a taken name is refused.
+pub(crate) async fn local_touch(
+    State(state): State<ServerState>,
+    Json(req): Json<TouchReq>,
+) -> Response {
+    if state.accounts {
+        return local_disk_refused();
+    }
+    if let Err(e) = sftp::check_name(&req.name) {
+        return failure(e.into());
+    }
+    let target = FsPath::new(&req.dir).join(&req.name);
+    match tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+        .await
+    {
+        Ok(_) => Json(json!({ "path": target.to_string_lossy() })).into_response(),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            failure(sftp::SftpRefusal::Exists(target.to_string_lossy().into_owned()).into())
+        }
+        Err(e) => io_failure(e),
+    }
+}
+
+#[derive(Deserialize)]
 pub(crate) struct DeleteReq {
     path: String,
     #[serde(default)]
