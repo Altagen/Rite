@@ -526,7 +526,7 @@ Left for 0.3.0:
 - [x] A machine declared SFTP opens the files view rather than a terminal, after its hook
 - [x] A tab's icon follows what its panes are
 - [x] Deleting a non-empty folder without "recursive" answers 409, not a server error
-- [ ] User documentation
+- [x] User documentation (`docs/FILES.md`; `kind` and `path` in `docs/LAYOUTS.md`)
 
 After 0.3.0:
 - [ ] Automation: scheduled actions on a batch of machines, built on snippets and split
