@@ -491,9 +491,9 @@ Left for 0.3.0:
 - [x] A machine with no stored secret asks for it (`askSecret`) when the pane opens
 - [x] Browser on a shared instance (and the desktop in a remote context): the record is
       decrypted by the client and opened through `/api/sftp/open-quick`, Quick SSH's gate
-- [ ] Files dropped from the operating system onto the desktop window: the native drop
-      event (real paths), measured on the desktop bench — WebKitGTK does not hand the page
-      what Chromium does
+- [x] Files and folders dropped from a file manager onto the desktop window: the shell
+      takes the native drop and hands the page the paths, copied as transfers into the
+      folder under the pointer (bench scenario `osdrop`)
 - [x] Directories: a recursive copy between any two sides
 - [ ] The archive path for a folder of thousands of small files (`.tar.gz` packed on the
       fly, unpacked on the target over the remote exec)
