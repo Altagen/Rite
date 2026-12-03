@@ -647,6 +647,12 @@
           "label": "Onglet précédent",
           "description": "L'onglet à gauche dans la barre ; avant le premier, le dernier."
         }
+      },
+      "files": {
+        "open": {
+          "label": "Ouvrir la vue Fichiers",
+          "description": "Cet ordinateur et les machines, côte à côte."
+        }
       }
     },
     "fixed": {

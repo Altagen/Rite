@@ -50,15 +50,21 @@ const LOCAL = 'local';
  * was, which is not what copying an arrangement means.
  */
 function paneFor(leaf: LeafPaneNode): LayoutPane {
-  // A files pane has no layout form yet — `kind` in `[[layout.pane]]` is ADR 0034's next
-  // step — so it is planned as a shell on the same side: the right machine, not the right
-  // kind of pane, until then.
+  // A files pane is planned as one: the same side, where it was asked to open.
+  if (leaf.type === 'files') {
+    const side = leaf.side;
+    return {
+      kind: 'files',
+      command: '',
+      ...(side.kind === 'remote' ? { machine: side.connectionName.trim() } : {}),
+      ...(side.kind === 'pick' ? { pick: true } : {}),
+      ...(leaf.startPath ? { path: leaf.startPath } : {}),
+    };
+  }
   const connection =
     'session' in leaf
       ? { id: leaf.session.connectionId, name: leaf.session.connectionName }
-      : leaf.type === 'files' && leaf.side.kind === 'remote'
-        ? { id: leaf.side.connectionId, name: leaf.side.connectionName }
-        : { id: LOCAL, name: '' };
+      : { id: LOCAL, name: '' };
   const machine = connection.id === LOCAL ? undefined : connection.name.trim();
   return machine ? { machine, command: '' } : { command: '' };
 }

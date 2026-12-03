@@ -647,6 +647,12 @@
           "label": "Previous tab",
           "description": "The tab to the left in the strip; from the first, the last."
         }
+      },
+      "files": {
+        "open": {
+          "label": "Open the files view",
+          "description": "This computer and machines, side by side."
+        }
       }
     },
     "fixed": {

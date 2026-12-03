@@ -13,7 +13,13 @@ import { askConfirm } from '../utils/confirmPrompt';
 import { createPortal } from 'react-dom';
 import { Backend } from '../utils/backend';
 import { disposeAllPanes, paneKind } from '../panes/registry';
-import { planLayout, NEW_TAB_CWD_HOME, type Layout, type TabPlan } from '../store/layoutsFormat';
+import {
+  planLayout,
+  NEW_TAB_CWD_HOME,
+  type Layout,
+  type LayoutPane,
+  type TabPlan,
+} from '../store/layoutsFormat';
 // Reading a live pane tree back into a plan, so a duplicate goes through the same
 // opener a layout does rather than a second tree-walker.
 import { planFromTree } from '../store/tabPlan';
@@ -85,7 +91,14 @@ import { Toast } from './Toast';
 import { FilesMachines, FilesSessions } from '../utils/filesSessions';
 import { TransfersPanel } from './TransfersPanel';
 import { ErrorBoundary } from './ErrorBoundary';
-import { AnyPaneNode, SplitDirection, Tab, type SplitTarget } from '../types/pane';
+import {
+  AnyPaneNode,
+  SplitDirection,
+  Tab,
+  type FilesSide,
+  type LeafPaneNode,
+  type SplitTarget,
+} from '../types/pane';
 import {
   createTerminalPane,
   createAgentPane,
@@ -885,6 +898,9 @@ export function Workspace({
     setMainView('terminal');
   };
 
+  // The palette's way to the files view (ADR 0034); no chord unless one is set.
+  useShortcut('files.open', () => handleOpenFiles(), true);
+
   // Helper function to create a new tab group with a terminal session
   const addTerminalToTree = (session: TerminalSession) => {
     const newPane = createTerminalPane(session, true);
@@ -1660,6 +1676,21 @@ export function Workspace({
    * arrangement is subtle enough that having one implementation of it matters more than
    * the two callers looking different.
    */
+  /**
+   * What a files pane of a plan shows: the machine it names — its hook run once per
+   * machine for the whole plan, as for a terminal — or this computer. A machine that is
+   * not in the library, or whose hook says no, leaves the pane open and waiting for a
+   * source rather than failing the arrangement.
+   */
+  const filesSideFor = async (p: LayoutPane, gate: Map<string, boolean>): Promise<FilesSide> => {
+    if (p.pick) return { kind: 'pick' };
+    const machine = p.machine?.trim();
+    if (!machine) return isNativeShell() ? { kind: 'local' } : { kind: 'pick' };
+    const connection = conns.connections.find((c) => c.name === machine);
+    if (!connection || !(await runPreconnect(connection, gate))) return { kind: 'pick' };
+    return { kind: 'remote', connectionId: connection.id, connectionName: connection.name };
+  };
+
   const openPlans = async (plans: TabPlan[], fallbackName: string) => {
     // One hook per machine for the whole run, however many panes name it.
     const gate = new Map<string, boolean>();
@@ -1682,23 +1713,33 @@ export function Workspace({
         }
       };
 
-      let tree = createTerminalPane(await sessionFor(0), true) as AnyPaneNode;
+      // The pane a plan asks for: a terminal on its session, or a file browser on its side.
+      const leafFor = async (index: number): Promise<LeafPaneNode> => {
+        const p = plan.panes[index];
+        if (p.kind === 'files') return createFilesPane(await filesSideFor(p, gate), false, p.path);
+        return createTerminalPane(await sessionFor(index));
+      };
+
+      let tree = { ...(await leafFor(0)), isFocused: true } as AnyPaneNode;
       const paneIds = new Map<number, string>([[0, tree.id]]);
 
       for (const step of plan.steps) {
         const anchorId = paneIds.get(step.anchor);
         if (!anchorId) continue;
-        const session = await sessionFor(step.pane);
-        const grown = splitPane(tree, anchorId, step.direction, session, {
-          before: step.before,
-          ratio: step.ratio,
-        });
+        const pane = await leafFor(step.pane);
+        const grown = splitPane(
+          tree,
+          anchorId,
+          step.direction,
+          { pane },
+          {
+            before: step.before,
+            ratio: step.ratio,
+          },
+        );
         if (!grown) continue;
         tree = grown;
-        const added = getAllPanes(tree).find(
-          (pane) => 'session' in pane && pane.session.id === session.id,
-        );
-        if (added) paneIds.set(step.pane, added.id);
+        paneIds.set(step.pane, pane.id);
       }
 
       opened.push({ id: crypto.randomUUID(), name: plan.tab ?? fallbackName, paneTree: tree });

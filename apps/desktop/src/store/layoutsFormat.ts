@@ -21,10 +21,19 @@
  *  never uses it. */
 export type SplitWord = 'right' | 'down' | 'left' | 'up';
 
-/** One terminal of a layout. */
+/** One pane of a layout: a terminal, or a file browser (`kind = "files"`). */
 export interface LayoutPane {
+  /** What the pane is. Absent ⇒ a terminal. */
+  kind?: 'files';
   /** A machine from the library, by the name the user gave it. Absent ⇒ this computer. */
   machine?: string;
+  /** Where a files pane opens: an absolute path on its side. Absent ⇒ home. */
+  path?: string;
+  /**
+   * A files pane that shows nothing yet, waiting for its source. Never in a file: only a
+   * duplicated tab carries it, copying a pane that had not been given one.
+   */
+  pick?: boolean;
   /** Typed into the pane once it is ready. Empty ⇒ a plain shell. */
   command: string;
   /** A label for the pane header, and the anchor name `of` points at. */
@@ -344,7 +353,19 @@ export function parseLayoutFile(text: string): LayoutParse {
     if (pane) {
       remember(pane, key, i + 1);
       if (key === 'machine') pane.machine = String(parsed);
-      else if (key === 'command') pane.command = String(parsed);
+      else if (key === 'kind') {
+        const kind = String(parsed);
+        if (kind !== 'terminal' && kind !== 'files')
+          return fail(i + 1, `a pane's kind is terminal or files — not ${kind}`);
+        pane.kind = kind === 'files' ? 'files' : undefined;
+      } else if (key === 'path') {
+        const path = String(parsed);
+        // A files pane is on one computer and the file is read on another: a relative path
+        // would be relative to nothing anyone could name.
+        if (!path.startsWith('/'))
+          return fail(i + 1, `a path is absolute, from / — not ${path || 'nothing'}`);
+        pane.path = path;
+      } else if (key === 'command') pane.command = String(parsed);
       else if (key === 'name') pane.name = String(parsed);
       else if (key === 'preset') pane.preset = String(parsed);
       else if (key === 'of') pane.of = String(parsed);
@@ -365,7 +386,7 @@ export function parseLayoutFile(text: string): LayoutParse {
       } else
         return fail(
           i + 1,
-          `a pane takes machine, command, name, preset, split, of, size and tab — not ${key}`,
+          `a pane takes kind, machine, command, path, name, preset, split, of, size and tab — not ${key}`,
         );
     } else if (preset) {
       remember(preset, key, i + 1);
@@ -402,6 +423,16 @@ export function parseLayoutFile(text: string): LayoutParse {
             `two panes are named "${p.name.trim()}" — "of" could not tell them apart`,
           );
         seen.add(p.name.trim());
+      }
+      // A file browser runs nothing, and a terminal has no path to open at.
+      if (p.kind === 'files') {
+        if (at(p, 'command') || at(p, 'preset'))
+          return fail(
+            at(p, 'command') || at(p, 'preset'),
+            'a files pane runs no command — it opens a file browser',
+          );
+      } else if (at(p, 'path')) {
+        return fail(at(p, 'path'), 'path is for a files pane (kind = "files")');
       }
       if (p.preset !== undefined) {
         const cited = presets.find((x) => x.name.trim() === p.preset?.trim());
@@ -842,8 +873,11 @@ export function formatLayoutFile(layouts: Layout[], presets: Preset[] = []): str
       .map((p) => {
         const keys = [`  [[layout.pane]]`];
         if (p.tab) keys.push(`  tab = ${quote(p.tab)}`);
+        if (p.kind === 'files') keys.push(`  kind = "files"`);
         if (p.machine) keys.push(`  machine = ${quote(p.machine)}`);
-        if (p.preset) keys.push(`  preset = ${quote(p.preset)}`);
+        if (p.kind === 'files') {
+          if (p.path) keys.push(`  path = ${quote(p.path)}`);
+        } else if (p.preset) keys.push(`  preset = ${quote(p.preset)}`);
         else keys.push(`  command = ${quote(p.command)}`);
         if (p.name) keys.push(`  name = ${quote(p.name)}`);
         if (p.split) keys.push(`  split = ${quote(p.split)}`);
