@@ -1917,6 +1917,8 @@
     "moved": "{name} — déplacé",
     "movedMany": "{count} éléments déplacés",
     "moveTag": "déplacement",
-    "dropMoveInto": "Déplacer dans {path}"
+    "dropMoveInto": "Déplacer dans {path}",
+    "archiveTag": "archive",
+    "archiveSent": "{size} envoyés, compressés"
   }
 }

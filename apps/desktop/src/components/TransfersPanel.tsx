@@ -44,6 +44,11 @@ export function TransfersPanel() {
                 <span className="min-w-0 flex-1 truncate" title={v.path}>
                   {v.name}
                 </span>
+                {v.archive && (
+                  <span className="rounded bg-muted px-1.5 text-[10px] uppercase tracking-wide text-muted-foreground">
+                    {t('files.archiveTag')}
+                  </span>
+                )}
                 {v.moving && (
                   <span className="rounded bg-muted px-1.5 text-[10px] uppercase tracking-wide text-muted-foreground">
                     {t('files.moveTag')}
@@ -67,16 +72,23 @@ export function TransfersPanel() {
                 )}
               </div>
               <div className="mt-1 h-1.5 w-full overflow-hidden rounded bg-muted">
-                <div
-                  className={`h-full ${v.state === 'failed' ? 'bg-destructive' : 'bg-primary'}`}
-                  style={{ width: `${pct}%` }}
-                />
+                {v.total === 0 && v.state === 'running' ? (
+                  // An archive's size is known only once it is packed: movement, not a share.
+                  <div className="h-full w-1/3 animate-pulse rounded bg-primary" />
+                ) : (
+                  <div
+                    className={`h-full ${v.state === 'failed' ? 'bg-destructive' : 'bg-primary'}`}
+                    style={{ width: `${pct}%` }}
+                  />
+                )}
               </div>
               <div className="mt-0.5 flex justify-between text-xs text-muted-foreground">
                 <span>
-                  {humanSize(v.bytes)} / {humanSize(v.total)}
+                  {v.archive
+                    ? t('files.archiveSent', { size: humanSize(v.bytes) })
+                    : `${humanSize(v.bytes)} / ${humanSize(v.total)}`}
                 </span>
-                {v.filesTotal > 1 && (
+                {v.filesTotal > 1 && !v.archive && (
                   <span>{t('files.filesCount', { done: v.filesDone, total: v.filesTotal })}</span>
                 )}
               </div>

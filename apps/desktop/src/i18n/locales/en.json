@@ -1917,6 +1917,8 @@
     "moved": "{name} — moved",
     "movedMany": "{count} items moved",
     "moveTag": "move",
-    "dropMoveInto": "Move into {path}"
+    "dropMoveInto": "Move into {path}",
+    "archiveTag": "archive",
+    "archiveSent": "{size} sent, compressed"
   }
 }

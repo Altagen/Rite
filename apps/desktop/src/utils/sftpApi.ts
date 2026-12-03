@@ -43,6 +43,8 @@ export interface TransferView {
   path: string;
   /** A move: the original goes once the copy is complete. */
   moving: boolean;
+  /** One `.tar.gz` stream: `bytes` counts it compressed, `total` is unknown (0). */
+  archive: boolean;
   error: string | null;
 }
 
