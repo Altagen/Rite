@@ -1850,7 +1850,7 @@
     "open": "Fichiers",
     "openTitle": "Fichiers : cet ordinateur et les machines, côte à côte",
     "replace": "Remplacer",
-    "hint": "Double-clic sur un dossier pour l’ouvrir ; glisser un fichier sur un autre panneau pour l’y copier",
+    "hint": "Double-cliquer sur un dossier pour l'ouvrir ; glisser vers un autre panneau pour copier, avec Maj pour déplacer",
     "hostKeyWait": "La clé d’hôte de la machine attend une confirmation",
     "transfers": "Transferts",
     "clearFinished": "Effacer les terminés",
@@ -1911,6 +1911,12 @@
     "splitRight": "Diviser : une autre source à droite",
     "splitDown": "Diviser : une autre source en dessous",
     "hidden": "Fichiers cachés",
-    "upload": "Envoyer"
+    "upload": "Envoyer",
+    "moveTo": "Déplacer vers {name}",
+    "moveToMany": "Déplacer vers…",
+    "moved": "{name} — déplacé",
+    "movedMany": "{count} éléments déplacés",
+    "moveTag": "déplacement",
+    "dropMoveInto": "Déplacer dans {path}"
   }
 }

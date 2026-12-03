@@ -1850,7 +1850,7 @@
     "open": "Files",
     "openTitle": "Files: this computer and machines, side by side",
     "replace": "Replace",
-    "hint": "Double-click a folder to open it; drag a file onto another pane to copy it there",
+    "hint": "Double-click a folder to open it; drag onto another pane to copy, with Shift to move",
     "hostKeyWait": "The machine’s host key is waiting to be trusted",
     "transfers": "Transfers",
     "clearFinished": "Clear finished",
@@ -1911,6 +1911,12 @@
     "splitRight": "Split: another source on the right",
     "splitDown": "Split: another source below",
     "hidden": "Hidden files",
-    "upload": "Upload"
+    "upload": "Upload",
+    "moveTo": "Move to {name}",
+    "moveToMany": "Move to…",
+    "moved": "{name} — moved",
+    "movedMany": "{count} items moved",
+    "moveTag": "move",
+    "dropMoveInto": "Move into {path}"
   }
 }

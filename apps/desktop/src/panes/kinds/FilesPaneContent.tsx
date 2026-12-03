@@ -45,6 +45,8 @@ import {
 const FILE_MIME = 'application/x-rite-file';
 interface DraggedFiles {
   paneId: string;
+  /** Where the items are, so a move can refresh the pane they leave. */
+  origin: Landing;
   items: Item[];
 }
 interface Item {
@@ -58,7 +60,21 @@ type Status =
   | { kind: 'done'; label: string }
   | { kind: 'error'; label: string };
 
+/** A directory on a side: where a transfer lands, or what a move empties. */
+interface Landing {
+  sideKey: string;
+  dir: string;
+}
+type SendMode = 'copy' | 'move';
+
 type SortKey = 'name' | 'size' | 'modified';
+
+/**
+ * Shift held during a drag. Chromium reports the key; WebKitGTK never does, but GTK narrows
+ * what the source allowed (`copyMove`) to `move` while Shift is down — and a page that
+ * answers `copy` to that has its drop refused.
+ */
+const isMoveGesture = (e: React.DragEvent) => e.shiftKey || e.dataTransfer.effectAllowed === 'move';
 
 const isDirLike = (e: FileEntry) => e.kind === 'dir' || e.targetIsDir;
 const keyOf = (side: FilesSide) =>
@@ -104,8 +120,9 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
   const [editingPath, setEditingPath] = useState<string | null>(null);
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
   const [dropDir, setDropDir] = useState<string | null>(null);
+  const [dropMove, setDropMove] = useState(false);
   const [others, setOthers] = useState<MountedFilesPane[]>([]);
-  const [sendOpen, setSendOpen] = useState(false);
+  const [sendOpen, setSendOpen] = useState<SendMode | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [permissions, setPermissions] = useState<{ name: string; mode: number } | null>(null);
@@ -290,51 +307,76 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
     });
 
   /**
-   * Start copies in the background (`TransfersPanel` follows them). The names already taken
-   * there are asked about once, together: replace, keep both, or skip.
+   * Copy or move, in the background (`TransfersPanel` follows them). The names already
+   * taken there are asked about once, together: replace, keep both, or skip.
+   *
+   * A move on one machine is a rename the server does at once; between two it is a copy,
+   * and the original goes only after the whole copy has landed. Either way the pane the
+   * items leave (`origin`) is refreshed when it is done.
    */
   const copyMany = async (
     items: Item[],
     target: CopyTarget,
     targetKey: string,
     policy: OnConflict = 'ask',
+    mode: SendMode = 'copy',
+    origin?: Landing,
   ) => {
     setConflict(null);
     const taken: Item[] = [];
     let started = 0;
+    let moved = 0;
     for (const item of items) {
       try {
-        const r = await SftpApi.startTransfer(item.from, target, policy);
+        const r = await SftpApi.startTransfer(item.from, target, policy, mode);
         if (r.id) {
-          Transfers.started(r.id, { sideKey: targetKey, dir: target.dir });
+          Transfers.started(
+            r.id,
+            { sideKey: targetKey, dir: target.dir },
+            mode === 'move' ? origin : undefined,
+          );
           started++;
+        } else if (r.moved) {
+          moved++;
         }
       } catch (e) {
         if (e instanceof RiteHttpError && e.status === 409 && policy === 'ask') taken.push(item);
         else setStatus({ kind: 'error', label: message(e) });
       }
     }
+    if (moved > 0) {
+      FilesPanes.changed(targetKey, target.dir);
+      if (origin) FilesPanes.changed(origin.sideKey, origin.dir);
+    }
     if (taken.length > 0) {
       setConflict({
         names: taken.map((i) => i.name),
-        resolve: (p) => void copyMany(taken, target, targetKey, p),
+        resolve: (p) => void copyMany(taken, target, targetKey, p, mode, origin),
       });
     }
-    if (started > 0)
+    const first = items.find(Boolean)!.name;
+    if (moved > 0 && started === 0)
       setStatus({
         kind: 'done',
         label:
-          started === 1
-            ? t('files.started', { name: items.find(Boolean)!.name })
-            : t('files.startedMany', { count: started }),
+          moved === 1 ? t('files.moved', { name: first }) : t('files.movedMany', { count: moved }),
+      });
+    else if (started > 0)
+      setStatus({
+        kind: 'done',
+        label:
+          started + moved === 1
+            ? t('files.started', { name: first })
+            : t('files.startedMany', { count: started + moved }),
       });
   };
 
   /** Send what is selected to another pane: into the folder it shows. */
-  const sendTo = (pane: MountedFilesPane) => {
-    setSendOpen(false);
+  const sendTo = (pane: MountedFilesPane, mode: SendMode = 'copy') => {
+    setSendOpen(null);
     const target = targetFor(pane);
-    if (target) void copyMany(itemsOf(selected), target, pane.sideKey);
+    if (target)
+      void copyMany(itemsOf(selected), target, pane.sideKey, 'ask', mode, { sideKey, dir });
   };
 
   /** Run an upload from the page (a browser), asking before it replaces a file. */
@@ -525,7 +567,10 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
     if (!acceptsDrop(e) || !canWrite) return; // a pane being moved: leave it to the chrome
     e.preventDefault();
     e.stopPropagation();
-    e.dataTransfer.dropEffect = 'copy';
+    // Shift moves, as in a file manager; a drop from outside Rite is always a copy.
+    const move = isMoveGesture(e) && e.dataTransfer.types.includes(FILE_MIME);
+    e.dataTransfer.dropEffect = move ? 'move' : 'copy';
+    setDropMove(move);
     setDropDir(intoDir ?? dir);
   };
 
@@ -543,7 +588,9 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
         (i) => !(dragged.paneId === node.id && joinPath(dir, i.name) === into),
       );
       const target = targetFor({ sideKey, sftpId, dir: into });
-      if (target && items.length > 0) void copyMany(items, target, sideKey);
+      const mode: SendMode = isMoveGesture(e) ? 'move' : 'copy';
+      if (target && items.length > 0)
+        void copyMany(items, target, sideKey, 'ask', mode, dragged.origin);
       return;
     }
     if (isNativeShell() && e.dataTransfer.types.includes('text/uri-list')) return;
@@ -591,9 +638,9 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
       return;
     }
     // No state change here: a re-render during dragstart cancels the drag in WebKitGTK.
-    const payload: DraggedFiles = { paneId: node.id, items };
+    const payload: DraggedFiles = { paneId: node.id, origin: { sideKey, dir }, items };
     e.dataTransfer.setData(FILE_MIME, JSON.stringify(payload));
-    e.dataTransfer.effectAllowed = 'copy';
+    e.dataTransfer.effectAllowed = canWrite ? 'copyMove' : 'copy';
     e.stopPropagation();
   };
 
@@ -612,6 +659,47 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
     if (keyOf(next) !== sideKey) void FilesSessions.switchSide(node.id, next);
   };
 
+  /**
+   * "Copy to" / "Move to": straight to the one pane across, or a list when there are
+   * several. Copy is the filled button, move the outlined one beside it.
+   */
+  const sendButton = (mode: SendMode) => (
+    <div className="relative flex-none">
+      <button
+        type="button"
+        className={`flex items-center gap-1.5 rounded-md px-2.5 py-0.5 text-xs font-medium hover:opacity-90 ${
+          mode === 'copy'
+            ? 'bg-primary text-primary-foreground shadow-sm'
+            : 'border border-primary/60 text-primary hover:bg-primary/10'
+        }`}
+        onClick={() =>
+          across ? sendTo(across, mode) : setSendOpen((v) => (v === mode ? null : mode))
+        }
+        data-testid={mode === 'copy' ? 'files-send-to' : 'files-move-to'}
+        title={across ? `${across.title} — ${across.dir}` : undefined}
+      >
+        {across
+          ? t(mode === 'copy' ? 'files.copyTo' : 'files.moveTo', { name: across.title })
+          : t(mode === 'copy' ? 'files.sendTo' : 'files.moveToMany')}
+        <span aria-hidden>→</span>
+      </button>
+      {sendOpen === mode && !across && (
+        <div className="absolute left-0 top-full z-20 mt-1 min-w-[14rem] rounded-md border border-border bg-popover py-1 shadow-lg">
+          {others.map((p) => (
+            <button
+              key={p.paneId}
+              type="button"
+              className="block w-full truncate px-3 py-1 text-left hover:bg-muted"
+              onClick={() => sendTo(p, mode)}
+            >
+              {p.title} <span className="text-muted-foreground">— {p.dir}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
   const menuItems = (): MenuItem[] => {
     const items: MenuItem[] = [];
     if (chosen.length > 0) {
@@ -623,6 +711,13 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
             label: t('files.copyTo', { name: p.title }),
             onClick: () => sendTo(p),
             testId: 'files-menu-copy',
+          });
+      if (canSend && canWrite)
+        for (const p of others)
+          items.push({
+            label: t('files.moveTo', { name: p.title }),
+            onClick: () => sendTo(p, 'move'),
+            testId: 'files-menu-move',
           });
       if (single && !isDirLike(single) && side.kind === 'remote' && !isNativeShell() && sftpId)
         items.push({
@@ -1015,34 +1110,8 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
                 <span className="mr-1 min-w-0 truncate text-muted-foreground">
                   {single ? single.name : t('files.selectedCount', { count: chosen.length })}
                 </span>
-                {canSend && others.length > 0 && (
-                  <div className="relative flex-none">
-                    <button
-                      type="button"
-                      className="flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-0.5 text-xs font-medium text-primary-foreground shadow-sm hover:opacity-90"
-                      onClick={() => (across ? sendTo(across) : setSendOpen((v) => !v))}
-                      data-testid="files-send-to"
-                      title={across ? `${across.title} — ${across.dir}` : undefined}
-                    >
-                      {across ? t('files.copyTo', { name: across.title }) : t('files.sendTo')}
-                      <span aria-hidden>→</span>
-                    </button>
-                    {sendOpen && !across && (
-                      <div className="absolute left-0 top-full z-20 mt-1 min-w-[14rem] rounded-md border border-border bg-popover py-1 shadow-lg">
-                        {others.map((p) => (
-                          <button
-                            key={p.paneId}
-                            type="button"
-                            className="block w-full truncate px-3 py-1 text-left hover:bg-muted"
-                            onClick={() => sendTo(p)}
-                          >
-                            {p.title} <span className="text-muted-foreground">— {p.dir}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
+                {canSend && others.length > 0 && sendButton('copy')}
+                {canSend && canWrite && others.length > 0 && sendButton('move')}
                 <span className="flex-1" />
                 {canWrite && single && (
                   <ToolButton
@@ -1196,7 +1265,7 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
             )}
             {dropDir && (
               <div className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-md bg-primary px-3 py-1 text-xs text-primary-foreground shadow">
-                {t('files.dropInto', { path: dropDir })}
+                {t(dropMove ? 'files.dropMoveInto' : 'files.dropInto', { path: dropDir })}
               </div>
             )}
           </div>

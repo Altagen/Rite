@@ -13,6 +13,8 @@ interface Landing {
 }
 
 const landing = new Map<string, Landing>();
+/** For a move: the directory the original leaves, refreshed when it is gone. */
+const leaving = new Map<string, Landing>();
 let views: TransferView[] = [];
 const dismissed = new Set<string>();
 const listeners = new Set<() => void>();
@@ -29,6 +31,8 @@ async function poll() {
       const where = landing.get(v.id);
       if (where && v.state !== 'running' && (!before || before.state === 'running')) {
         FilesPanes.changed(where.sideKey, where.dir);
+        const from = leaving.get(v.id);
+        if (from) FilesPanes.changed(from.sideKey, from.dir);
       }
     }
     views = all.filter((v) => landing.has(v.id) && !dismissed.has(v.id));
@@ -41,8 +45,9 @@ async function poll() {
 
 export const Transfers = {
   /** A transfer just started from this window, landing in `dir` on `sideKey`. */
-  started(id: string, where: Landing) {
+  started(id: string, where: Landing, from?: Landing) {
     landing.set(id, where);
+    if (from) leaving.set(id, from);
     if (!timer) timer = setTimeout(() => void poll(), 150);
   },
   all: () => views,

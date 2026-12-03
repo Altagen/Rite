@@ -44,6 +44,11 @@ export function TransfersPanel() {
                 <span className="min-w-0 flex-1 truncate" title={v.path}>
                   {v.name}
                 </span>
+                {v.moving && (
+                  <span className="rounded bg-muted px-1.5 text-[10px] uppercase tracking-wide text-muted-foreground">
+                    {t('files.moveTag')}
+                  </span>
+                )}
                 {v.state === 'running' ? (
                   <button
                     type="button"

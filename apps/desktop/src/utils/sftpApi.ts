@@ -41,6 +41,8 @@ export interface TransferView {
   filesDone: number;
   filesTotal: number;
   path: string;
+  /** A move: the original goes once the copy is complete. */
+  moving: boolean;
   error: string | null;
 }
 
@@ -207,8 +209,9 @@ export const SftpApi = {
     from: CopyEnd,
     to: CopyTarget,
     onConflict: OnConflict = 'ask',
-  ): Promise<{ id?: string; skipped?: boolean }> {
-    return (await call('/api/transfers', jsonBody({ from, to, onConflict }))).json();
+    mode: 'copy' | 'move' = 'copy',
+  ): Promise<{ id?: string; skipped?: boolean; moved?: boolean; path?: string }> {
+    return (await call('/api/transfers', jsonBody({ from, to, onConflict, mode }))).json();
   },
   async listTransfers(): Promise<TransferView[]> {
     return (await call('/api/transfers')).json();
