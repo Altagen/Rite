@@ -518,7 +518,9 @@ Left for 0.3.0:
       Shift (WebKitGTK reports no shiftKey: GTK narrows `effectAllowed` to `move` instead)
 - [x] A drop accepted on dragenter: WebKit fires dragover only while the pointer stays on
       one element (bench: a drop across a full folder)
-- [ ] A large browser download streamed rather than assembled in memory
+- [x] A browser download by one-time ticket (`/download-ticket`, then `/fetch`): the
+      browser writes the file to disk itself, the server relays it in chunks; the ticket is
+      good once, for 30 s, for one file, and the token never enters a URL
 - [x] `kind = "files"` in `[[layout.pane]]`, with `machine` and an absolute `path`;
       duplicating a tab keeps its files panes; "Open the files view" in the palette
 - [x] A machine declared SFTP opens the files view rather than a terminal, after its hook
