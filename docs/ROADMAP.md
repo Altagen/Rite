@@ -496,8 +496,10 @@ Left for 0.3.0:
       takes the native drop and hands the page the paths, copied as transfers into the
       folder under the pointer (bench scenario `osdrop`)
 - [x] Directories: a recursive copy between any two sides
-- [ ] The archive path for a folder of thousands of small files (`.tar.gz` packed on the
-      fly, unpacked on the target over the remote exec)
+- [x] The archive path for a folder of many files: one `.tar.gz` stream, packed where it is
+      and unpacked where it goes (`tar` over the session's own SSH connection, or the `tar`
+      crate on this computer), staged in a hidden folder and renamed into place; chosen from
+      200 files when a machine with `tar` and `gzip` is involved, or asked with `archive`
 - [x] Transfers in the background (`/api/transfers`): progress in bytes and files, cancel
       (no partial file left), several at once, a panel that follows them; on a taken name
       replace / keep both / skip, asked once in the pane
