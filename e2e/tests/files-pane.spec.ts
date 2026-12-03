@@ -463,3 +463,63 @@ test('one side split into several machines, and a machine view laid over the pan
     expect(through).toBe(false);
   });
 });
+
+test('desktop: this computer twice, files moved from one folder to another — by the button and by a Shift drag', async ({
+  page,
+}) => {
+  const stamp = Date.now();
+  const from = `${E2E_HOME}/move-from-${stamp}`;
+  const to = `${E2E_HOME}/move-to-${stamp}`;
+  mkdirSync(from, { recursive: true });
+  mkdirSync(to, { recursive: true });
+  writeFileSync(`${from}/by-button.txt`, 'button\n');
+  writeFileSync(`${from}/by-drag.txt`, 'drag\n');
+  try {
+    await asDesktop(page);
+    await page.goto('/');
+    await page.getByTestId('toolbar-files').click();
+    await panes(page)
+      .nth(1)
+      .locator('[data-testid="files-source"][data-name="This computer"]')
+      .click();
+    const L = panes(page).nth(0);
+    const R = panes(page).nth(1);
+    for (const [pane, dir] of [
+      [L, from],
+      [R, to],
+    ] as const) {
+      await expect(pane.getByTestId('files-path')).toContainText('rite-e2e-home', {
+        timeout: 20_000,
+      });
+      await row(pane, dir.split('/').pop()!).dblclick();
+      await expect(pane.getByTestId('files-path')).toContainText(dir.split('/').pop()!);
+    }
+
+    // "Move to": gone from the left, there on the right, the same bytes on disk.
+    await row(L, 'by-button.txt').click();
+    await expect(L.getByTestId('files-move-to')).toHaveText(/Move to This computer/);
+    await L.getByTestId('files-move-to').click();
+    await expect(row(R, 'by-button.txt')).toBeVisible({ timeout: 20_000 });
+    await expect(row(L, 'by-button.txt')).toHaveCount(0);
+    expect(existsSync(`${from}/by-button.txt`)).toBe(false);
+    expect(readFileSync(`${to}/by-button.txt`, 'utf8')).toBe('button\n');
+
+    // A drag with Shift held moves too; without it, it would have copied.
+    // As a hand does it: the drag starts, Shift goes down before letting go.
+    const src = (await row(L, 'by-drag.txt').boundingBox())!;
+    const dst = (await R.getByTestId('files-list').boundingBox())!;
+    await page.mouse.move(src.x + 20, src.y + src.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(src.x + 60, src.y + src.height / 2, { steps: 4 });
+    await page.keyboard.down('Shift');
+    await page.mouse.move(dst.x + dst.width / 2, dst.y + 120, { steps: 8 });
+    await page.mouse.up();
+    await page.keyboard.up('Shift');
+    await expect(row(R, 'by-drag.txt')).toBeVisible({ timeout: 20_000 });
+    await expect(row(L, 'by-drag.txt')).toHaveCount(0);
+    expect(existsSync(`${from}/by-drag.txt`)).toBe(false);
+  } finally {
+    rmSync(from, { recursive: true, force: true });
+    rmSync(to, { recursive: true, force: true });
+  }
+});

@@ -1733,7 +1733,7 @@ def create_local_vault():
               " && !document.querySelector('[data-testid=vault-primary-action]')")
 
 
-def real_drag(wid, src_selector, dst_selector):
+def real_drag(wid, src_selector, dst_selector, shift=False):
     """Drag with the real pointer, from the middle of one element to the middle of
     another. WebKitGTK starts an HTML5 drag from GTK's own motion events, so it is a
     pointer that has to move, in steps, with the button held — not dispatched events."""
@@ -1755,11 +1755,17 @@ def real_drag(wid, src_selector, dst_selector):
     time.sleep(0.3)
     steps = 12
     for i in range(1, steps + 1):
+        # Shift goes down once the drag is under way: held before the button, the engine
+        # takes it for a selection and never starts a drag (WebKitGTK and Chromium alike).
+        if shift and i == 3:
+            subprocess.run(["xdotool", "keydown", "shift"], check=False)
         subprocess.run(["xdotool", "mousemove",
                         str(sx + (dx - sx) * i // steps), str(sy + (dy - sy) * i // steps)], check=False)
         time.sleep(0.08)
     time.sleep(0.4)
     subprocess.run(["xdotool", "mouseup", "1"], check=False)
+    if shift:
+        subprocess.run(["xdotool", "keyup", "shift"], check=False)
     time.sleep(1.5)
     return True
 
@@ -1848,7 +1854,21 @@ def scenario_files(wid):
     check("Send to writes it on this computer", got == "sent back with Send to\n", repr(got))
     shot("files")
 
-    for name in (local_name, remote_name, *crowd):
+    # Shift held through the drag: a move — on the machine, and gone from this computer.
+    moved_name = f"bench-move-{int(time.time())}.txt"
+    with open(f"/bench/{moved_name}", "w") as f:
+        f.write("moved with shift\n")
+    js("document.querySelector('[data-testid=files-pane][data-side=local] [data-testid=files-refresh]')?.click(); 1")
+    time.sleep(1)
+    real_drag(wid, f"[data-testid=files-pane][data-side=local] [data-testid=files-row][data-name='{moved_name}']",
+              "[data-testid=files-pane][data-side=remote] [data-testid=files-list]", shift=True)
+    time.sleep(2)
+    listed = api("GET", f"/api/sftp/{sid}/list?path={home}")
+    names = [e["name"] for e in listed["body"].get("entries", [])] if isinstance(listed["body"], dict) else []
+    check("a drag with Shift moves the file onto the machine", moved_name in names, f"{names}")
+    check("and it is gone from this computer", not os.path.exists(f"/bench/{moved_name}"))
+
+    for name in (local_name, remote_name, moved_name, *crowd):
         api("POST", f"/api/sftp/{sid}/delete", {"path": f"{home}/{name}"})
     api("DELETE", f"/api/sftp/{sid}")
 

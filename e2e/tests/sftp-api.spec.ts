@@ -1,6 +1,15 @@
 import { test, expect, type APIRequestContext } from '@playwright/test';
 import { createHash, randomBytes } from 'node:crypto';
-import { openSync, ftruncateSync, closeSync, rmSync } from 'node:fs';
+import {
+  openSync,
+  ftruncateSync,
+  closeSync,
+  rmSync,
+  mkdirSync,
+  writeFileSync,
+  existsSync,
+  readFileSync,
+} from 'node:fs';
 import { ensureCollection, createMachine } from './support/localVault';
 
 /**
@@ -200,6 +209,136 @@ test('a cancelled transfer leaves nothing behind, not even its temporary file', 
     await request.delete(`/api/sftp/${sftpId}`);
   } finally {
     rmSync(big, { force: true });
+    if (before)
+      await request.put('/api/settings/host_key_verification_mode', { data: { value: before } });
+  }
+});
+
+test('a move: a rename on one machine, a copy then a delete between two, the original kept when cancelled', async ({
+  request,
+}) => {
+  const home = process.env.RITE_E2E_HOME ?? '/tmp/rite-e2e-home';
+  const before = await hostKeyMode(request);
+  await request.put('/api/settings/host_key_verification_mode', { data: { value: 'accept' } });
+  const stamp = Date.now();
+  const a = `${home}/move-a-${stamp}`;
+  const b = `${home}/move-b-${stamp}`;
+  mkdirSync(a, { recursive: true });
+  mkdirSync(b, { recursive: true });
+  try {
+    const transfer = (data: object) => request.post('/api/transfers', { data });
+    const waitDone = async (id: string) =>
+      expect
+        .poll(
+          async () =>
+            (
+              (await (await request.get('/api/transfers')).json()) as {
+                id: string;
+                state: string;
+              }[]
+            ).find((t) => t.id === id)?.state,
+          { timeout: 20_000 },
+        )
+        .toMatch(/done|failed|cancelled/);
+
+    // This computer to itself: a rename, answered at once, no transfer to follow.
+    writeFileSync(`${a}/note.txt`, 'moved locally\n');
+    const local = await transfer({
+      from: { side: 'local', path: `${a}/note.txt` },
+      to: { side: 'local', dir: b },
+      mode: 'move',
+    });
+    expect(local.ok(), await local.text()).toBeTruthy();
+    expect(await local.json()).toEqual({ moved: true, path: `${b}/note.txt` });
+    expect(existsSync(`${a}/note.txt`)).toBe(false);
+    expect(readFileSync(`${b}/note.txt`, 'utf8')).toBe('moved locally\n');
+
+    // A folder cannot go into itself; the home directory does not move at all.
+    mkdirSync(`${a}/tree/inner`, { recursive: true });
+    expect(
+      (
+        await transfer({
+          from: { side: 'local', path: `${a}/tree` },
+          to: { side: 'local', dir: `${a}/tree/inner` },
+          mode: 'move',
+        })
+      ).status(),
+    ).toBe(400);
+
+    const collection = await ensureCollection(request, 'e2e-sftp');
+    const machine = await createMachine(request, collection, { name: `move-${stamp}` });
+    const open = async () =>
+      (await (
+        await request.post('/api/sftp/open', { data: { connectionId: machine } })
+      ).json()) as {
+        sftpId: string;
+        home: string;
+      };
+    const one = await open();
+    const two = await open();
+    expect(
+      (
+        await transfer({
+          from: { side: 'remote', sftpId: one.sftpId, path: one.home },
+          to: { side: 'remote', sftpId: two.sftpId, dir: '/tmp' },
+          mode: 'move',
+        })
+      ).status(),
+    ).toBe(400);
+
+    // This computer to the machine: a copy, then the original goes.
+    writeFileSync(`${a}/cross.txt`, 'across machines\n');
+    const cross = await transfer({
+      from: { side: 'local', path: `${a}/cross.txt` },
+      to: { side: 'remote', sftpId: one.sftpId, dir: one.home },
+      mode: 'move',
+    });
+    const { id } = await cross.json();
+    expect(id).toBeTruthy();
+    await waitDone(id);
+    expect(existsSync(`${a}/cross.txt`)).toBe(false);
+    const read = async (path: string) =>
+      (
+        await (
+          await request.get(`/api/sftp/${one.sftpId}/download?path=${encodeURIComponent(path)}`)
+        ).body()
+      ).toString();
+    expect(await read(`${one.home}/cross.txt`)).toBe('across machines\n');
+
+    // The same machine through two sessions: a rename again, not a copy.
+    const dirName = `move-dir-${stamp}`;
+    await request.post(`/api/sftp/${one.sftpId}/mkdir`, { data: { dir: one.home, name: dirName } });
+    const same = await transfer({
+      from: { side: 'remote', sftpId: one.sftpId, path: `${one.home}/cross.txt` },
+      to: { side: 'remote', sftpId: two.sftpId, dir: `${one.home}/${dirName}` },
+      mode: 'move',
+    });
+    expect(await same.json()).toEqual({ moved: true, path: `${one.home}/${dirName}/cross.txt` });
+    expect(await read(`${one.home}/${dirName}/cross.txt`)).toBe('across machines\n');
+
+    // Cancelled half-way: nothing removed from where it came from.
+    const big = `${a}/big-${stamp}.bin`;
+    const fd = openSync(big, 'w');
+    ftruncateSync(fd, 300 * 1024 * 1024);
+    closeSync(fd);
+    const slow = await transfer({
+      from: { side: 'local', path: big },
+      to: { side: 'remote', sftpId: one.sftpId, dir: one.home },
+      mode: 'move',
+    });
+    const slowId = (await slow.json()).id as string;
+    await new Promise((r) => setTimeout(r, 300));
+    await request.delete(`/api/transfers/${slowId}`);
+    await waitDone(slowId);
+    expect(existsSync(big)).toBe(true);
+
+    await request.post(`/api/sftp/${one.sftpId}/delete`, {
+      data: { path: `${one.home}/${dirName}`, recursive: true },
+    });
+    for (const s of [one, two]) await request.delete(`/api/sftp/${s.sftpId}`);
+  } finally {
+    rmSync(a, { recursive: true, force: true });
+    rmSync(b, { recursive: true, force: true });
     if (before)
       await request.put('/api/settings/host_key_verification_mode', { data: { value: before } });
   }
