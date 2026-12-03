@@ -857,4 +857,45 @@ check('an empty file is not a crash', () => {
   assert.equal(setLayoutStartup(null, 0, true), '');
 });
 
+console.log('\nfiles panes (ADR 0034):');
+
+check('kind = "files" opens a file browser, on a machine or this computer, at a path', () => {
+  const r = parseLayoutFile(
+    '[[layout]]\nname = "f"\n\n  [[layout.pane]]\n  kind = "files"\n\n' +
+      '  [[layout.pane]]\n  kind = "files"\n  machine = "web-01"\n  path = "/var/log"\n  split = "right"\n\n' +
+      '  [[layout.pane]]\n  kind = "terminal"\n  machine = "web-01"\n  split = "down"\n',
+  );
+  assert.equal(r.error, null);
+  const [a, b, c] = r.layouts[0].panes;
+  assert.equal(a.kind, 'files');
+  assert.equal(a.machine, undefined);
+  assert.equal(b.kind, 'files');
+  assert.equal(b.machine, 'web-01');
+  assert.equal(b.path, '/var/log');
+  assert.equal(c.kind, undefined, 'kind = "terminal" is the default, written out');
+});
+
+check('a files pane is refused what it cannot do, on the line that asks', () => {
+  const pane = (body) => parseLayoutFile(`[[layout]]\nname = "f"\n\n  [[layout.pane]]\n${body}`);
+  const cmd = pane('  kind = "files"\n  command = "ls"\n');
+  assert.match(cmd.error?.message ?? '', /files pane runs no command/);
+  assert.equal(cmd.error?.line, 6);
+  assert.match(pane('  kind = "ftp"\n').error?.message ?? '', /terminal or files — not ftp/);
+  assert.match(pane('  kind = "files"\n  path = "logs"\n').error?.message ?? '', /absolute/);
+  assert.match(
+    pane('  command = "ls"\n  path = "/tmp"\n').error?.message ?? '',
+    /path is for a files pane/,
+  );
+});
+
+check('a files pane is written back as one, and reads back the same', () => {
+  const r = parseLayoutFile(
+    '[[layout]]\nname = "f"\n\n  [[layout.pane]]\n  kind = "files"\n  machine = "web-01"\n  path = "/srv"\n',
+  );
+  const text = formatLayoutFile(r.layouts, r.presets);
+  assert.match(text, /kind = "files"/);
+  assert.doesNotMatch(text, /command =/, 'no empty command for a pane that runs none');
+  assert.deepEqual(parseLayoutFile(text).layouts[0].panes, r.layouts[0].panes);
+});
+
 console.log(`\n${passed} checks passed`);

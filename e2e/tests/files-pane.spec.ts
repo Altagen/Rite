@@ -541,3 +541,58 @@ test('a machine declared SFTP opens the files view, not a terminal', async ({ pa
     await expect(page.locator('.xterm')).toHaveCount(0);
   });
 });
+
+test('a layout opens files panes, a duplicated files tab keeps them, and the palette opens the view', async ({
+  page,
+  request,
+}) => {
+  await withAcceptedHostKeys(request, async () => {
+    const machine = `layout-files-${Date.now()}`;
+    const collection = await ensureCollection(request, 'e2e-files');
+    await createMachine(request, collection, { name: machine });
+    await request.put('/api/layouts', {
+      data: {
+        value:
+          '[[layout]]\nname = "e2e-files-layout"\n\n' +
+          '  [[layout.pane]]\n  tab = "e2e-files-tab"\n  kind = "files"\n\n' +
+          `  [[layout.pane]]\n  kind = "files"\n  machine = "${machine}"\n  path = "/tmp"\n  split = "right"\n`,
+      },
+    });
+    try {
+      await asDesktop(page);
+      await page.goto('/');
+      await page.getByTestId('layouts-button').click();
+      await page
+        .getByRole('menu', { name: /Layouts/ })
+        .getByText('e2e-files-layout', { exact: true })
+        .click();
+
+      // This computer, and the machine opened at the path the file asks for; no terminal.
+      await expect(panes(page)).toHaveCount(2, { timeout: 20_000 });
+      await expect(localPane(page)).toHaveCount(1);
+      await expect(remotePane(page).getByTestId('files-title')).toHaveText(machine);
+      await expect(remotePane(page).getByTestId('files-path')).toHaveText(/\/\s*tmp$/, {
+        timeout: 20_000,
+      });
+      await expect(page.locator('.xterm')).toHaveCount(0);
+
+      // Duplicated: the same two file browsers, not two shells.
+      await page.getByText('e2e-files-tab', { exact: true }).click({ button: 'right' });
+      await page.getByTestId('tab-menu-duplicate').click();
+      await expect(page.getByText('e2e-files-tab', { exact: true })).toHaveCount(2);
+      await expect(panes(page)).toHaveCount(2);
+      await expect(remotePane(page).getByTestId('files-title')).toHaveText(machine, {
+        timeout: 20_000,
+      });
+      await expect(page.locator('.xterm')).toHaveCount(0);
+
+      // The palette finds the view by name.
+      await page.keyboard.press('Control+Shift+Space');
+      await page.getByTestId('palette-input').fill('files view');
+      await page.keyboard.press('Enter');
+      await expect(page.locator('[data-testid="files-pane"][data-side="pick"]')).toHaveCount(1);
+    } finally {
+      await request.put('/api/layouts', { data: { value: '' } });
+    }
+  });
+});
