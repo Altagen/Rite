@@ -1764,15 +1764,10 @@ def real_drag(wid, src_selector, dst_selector):
     return True
 
 
-def scenario_files(wid):
-    """The files panes (ADR 0034) in the real webview, against the SSH harness.
-
-    Needs `RITE_BENCH_NET=host` and `sh e2e/harness-up.sh`: the machine is riteuser on
-    127.0.0.1:2222. A vault, a machine, "Files" from its dashboard, then the two gestures
-    that Chromium cannot vouch for here — a drag between panes with the real pointer, and
-    "Send to" — each checked on disk or by listing.
-    """
-    print("\nfiles panes — real webview, real sftp-server")
+def files_setup(wid, title):
+    """A vault, a machine on the harness, its files opened side by side. Returns what the
+    checks need: the SFTP session id and home, and the name of a local file to move."""
+    print(f"\n{title}")
     focus(wid)
     check("a vault is created", create_local_vault())
 
@@ -1813,6 +1808,18 @@ def scenario_files(wid):
     check("the machine's pane lists its home", "riteuser" in remote_path, remote_path)
     local_row = f"[data-testid=files-pane][data-side=local] [data-testid=files-row][data-name='{local_name}']"
     check("this computer's pane shows the file", js(f"!!document.querySelector({json.dumps(local_row)})"))
+    return sid, home, local_name, remote_name, local_row
+
+
+def scenario_files(wid):
+    """The files panes (ADR 0034) in the real webview, against the SSH harness.
+
+    Needs `RITE_BENCH_NET=host` and `sh e2e/harness-up.sh`: the machine is riteuser on
+    127.0.0.1:2222. A vault, a machine, "Files" from its dashboard, then the two gestures
+    that Chromium cannot vouch for here — a drag between panes with the real pointer, and
+    "Send to" — each checked on disk or by listing.
+    """
+    sid, home, local_name, remote_name, local_row = files_setup(wid, "files panes — real webview, real sftp-server")
     shot("files-open")
 
     # The real pointer drags the local file onto the machine's list.
@@ -1841,9 +1848,84 @@ def scenario_files(wid):
     api("DELETE", f"/api/sftp/{sid}")
 
 
+DRAG_SOURCE = r"""
+import sys, gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, Gdk
+path = sys.argv[1]
+win = Gtk.Window(title="rite-drag-source")
+win.set_default_size(180, 80)
+win.move(1210, 20)
+box = Gtk.EventBox()
+box.add(Gtk.Label(label="drag me"))
+win.add(box)
+box.drag_source_set(Gdk.ModifierType.BUTTON1_MASK, [], Gdk.DragAction.COPY)
+box.drag_source_add_uri_targets()
+box.connect("drag-data-get", lambda w, ctx, data, info, t: data.set_uris(["file://" + path]))
+win.connect("destroy", Gtk.main_quit)
+win.show_all()
+Gtk.main()
+"""
+
+
+def scenario_osdrop(wid):
+    """A file dropped from outside Rite onto a machine's pane, the way Dolphin drops one.
+
+    Needs the dnd image (`Containerfile.dnd`) for python3-gi, `RITE_BENCH_NET=host` and
+    the harness. A small GTK window offers the file as text/uri-list; the real pointer
+    drags it onto the machine's list. The shell takes the drop (wry's native handler) and
+    hands the page the paths; the pane under the pointer starts a transfer from this computer
+    into the directory it shows. WebKitGTK's own `drop` never reaches the page here.
+    """
+    sid, home, _local, _remote, _row = files_setup(wid, "a drop from outside Rite")
+    stamp = str(int(time.time()))
+    name = f"os-drop-{stamp}.txt"
+    with open(f"/tmp/{name}", "w") as f:
+        f.write("dropped from a file manager\n")
+    with open("/tmp/drag_source.py", "w") as f:
+        f.write(DRAG_SOURCE)
+    src = subprocess.Popen(["python3", "/tmp/drag_source.py", f"/tmp/{name}"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(2)
+    try:
+        found = x("xdotool", "search", "--name", "rite-drag-source").split()
+        check("the drag source is on screen", bool(found))
+        if not found:
+            return
+        geo = x("xdotool", "getwindowgeometry", "--shell", found[0])
+        g = dict(l.split("=", 1) for l in geo.splitlines() if "=" in l)
+        sx, sy = int(g["X"]) + int(g["WIDTH"]) // 2, int(g["Y"]) + int(g["HEIGHT"]) // 2
+        dst = js("(() => { const e = document.querySelector('[data-testid=files-pane][data-side=remote] [data-testid=files-list]');"
+                 " if (!e) return null; const b = e.getBoundingClientRect();"
+                 " return {x: Math.round(b.left + b.width/2), y: Math.round(b.top + b.height/2)}; })()")
+        rg = dict(l.split("=", 1) for l in x("xdotool", "getwindowgeometry", "--shell", wid).splitlines() if "=" in l)
+        dx, dy = int(rg["X"]) + dst["x"], int(rg["Y"]) + dst["y"]
+        subprocess.run(["xdotool", "mousemove", str(sx), str(sy)], check=False)
+        subprocess.run(["xdotool", "mousedown", "1"], check=False)
+        time.sleep(0.3)
+        for i in range(1, 31):
+            subprocess.run(["xdotool", "mousemove", str(sx + (dx - sx) * i // 30), str(sy + (dy - sy) * i // 30)], check=False)
+            time.sleep(0.05)
+        # Hover over the target, the way a hand settles before letting go: XDND sends a
+        # position per motion, and the page answers each with dragover.
+        for k in range(8):
+            subprocess.run(["xdotool", "mousemove", str(dx + (k % 2) * 4), str(dy + (k % 3))], check=False)
+            time.sleep(0.12)
+        subprocess.run(["xdotool", "mouseup", "1"], check=False)
+        time.sleep(4)
+        listed = api("GET", f"/api/sftp/{sid}/list?path={home}")
+        names = [e["name"] for e in listed["body"].get("entries", [])] if isinstance(listed["body"], dict) else []
+        check("a file dropped from outside lands on the machine", name in names, f"{names}")
+        shot("osdrop")
+    finally:
+        src.kill()
+        api("POST", f"/api/sftp/{sid}/delete", {"path": f"{home}/{name}"})
+
+
 SCENARIOS = {
     "chords": scenario_chords,
     "files": scenario_files,
+    "osdrop": scenario_osdrop,
     "design": scenario_design,
     "probe": scenario_probe,
     "size": scenario_size,
