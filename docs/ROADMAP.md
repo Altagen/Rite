@@ -508,6 +508,10 @@ Left for 0.3.0:
       columns, a filter, back / forward / up, a path typed in, new file, permissions
       (chmod), copy path, "Copy to" the pane across, the keyboard (Enter, Backspace,
       Delete, F2, Ctrl+A, Ctrl+F, F5, Alt+arrows)
+- [x] Move as well as copy: a rename on one machine (this computer twice, or one machine
+      through two panes); between two, a copy, then the original deleted once the whole copy
+      has landed — a cancel or a failure keeps it. From the bar, the menu, or a drag with
+      Shift (WebKitGTK reports no shiftKey: GTK narrows `effectAllowed` to `move` instead)
 - [x] A drop accepted on dragenter: WebKit fires dragover only while the pointer stays on
       one element (bench: a drop across a full folder)
 - [ ] A large browser download streamed rather than assembled in memory
