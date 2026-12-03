@@ -147,21 +147,24 @@ export const SftpApi = {
     return ((await res.json()) as { path: string }).path;
   },
   /**
-   * Fetch a remote file and hand it to the browser as a download. The token rides in a
-   * header, so a plain link cannot carry it; the file is assembled in memory first,
-   * which is fine for the sizes a browser download is for.
+   * Hand a remote file to the browser as a download, written straight to disk.
+   *
+   * A link cannot carry the token, so the page asks for a one-time ticket for this file
+   * and lets the browser follow a plain link with it: the bytes go from the machine,
+   * through the server in chunks, to the browser's own download — never held by the page,
+   * whatever the file's size.
    */
   async download(sftpId: string, path: string): Promise<void> {
-    const res = await call(`/api/sftp/${sftpId}/download?${q({ path })}`);
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
+    const { ticket } = (await (
+      await call(`/api/sftp/${sftpId}/download-ticket`, jsonBody({ path }))
+    ).json()) as { ticket: string };
     const a = document.createElement('a');
-    a.href = url;
+    a.href = `/api/sftp/${sftpId}/fetch?${q({ ticket })}`;
     a.download = path.split('/').pop() || 'download';
+    a.rel = 'noopener';
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
   },
   async localMkdir(dir: string, name: string): Promise<string> {
     return (
