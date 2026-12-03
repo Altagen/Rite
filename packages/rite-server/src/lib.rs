@@ -36,6 +36,7 @@ pub mod config;
 mod probe;
 mod sftp_api;
 mod tls_pin;
+mod transfers;
 mod vault_conn;
 mod ws_events;
 use ws_events::{KbdRegistry, WsInteractiveAuth, WsSessionEvents};
@@ -931,7 +932,11 @@ pub fn build_router(state: ServerState) -> Router {
         .route("/api/files/local/mkdir", post(sftp_api::local_mkdir))
         .route("/api/files/local/rename", post(sftp_api::local_rename))
         .route("/api/files/local/delete", post(sftp_api::local_remove))
-        .route("/api/files/copy", post(sftp_api::copy))
+        .route(
+            "/api/transfers",
+            post(transfers::start).get(transfers::list),
+        )
+        .route("/api/transfers/{id}", delete(transfers::cancel))
         .route("/api/terminal/preconnect", post(run_preconnect))
         .route("/api/forwards", get(list_forwards).post(start_forward))
         .route("/api/forwards/quick", post(start_quick_forward))
@@ -1275,7 +1280,10 @@ async fn served_locally(state: &ServerState, path: &str) -> bool {
     }
     // The client's own disk, and copies that touch it or relay between machines, are the
     // client's (ADR 0034 §2, §5): never the instance's.
-    if path.starts_with("/api/files/") {
+    if path.starts_with("/api/files/")
+        || path == "/api/transfers"
+        || path.starts_with("/api/transfers/")
+    {
         return true;
     }
     let Some(rest) = path.strip_prefix("/api/terminal") else {

@@ -295,6 +295,21 @@ impl SftpConnection {
         Ok(target)
     }
 
+    /// Whether anything is at `path`.
+    pub async fn exists(&self, path: &str) -> Result<bool> {
+        Ok(self.sftp.try_exists(path).await?)
+    }
+
+    /// Make the directory at `path` unless it is already there — a copy merging into an
+    /// existing folder goes through this.
+    pub async fn ensure_dir(&self, path: &str) -> Result<()> {
+        match self.sftp.metadata(path).await {
+            Ok(m) if m.is_dir() => Ok(()),
+            Ok(_) => anyhow::bail!(SftpRefusal::Exists(path.to_string())),
+            Err(_) => Ok(self.sftp.create_dir(path).await?),
+        }
+    }
+
     /// Rename `path` to `new_name` in the same directory.
     pub async fn rename(&self, path: &str, new_name: &str) -> Result<String> {
         check_name(new_name)?;

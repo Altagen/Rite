@@ -1,0 +1,594 @@
+//! Transfers in the background (ADR 0034 §5, §7, §8): a file or a directory, between any
+//! two sides — this computer and machines — with progress, cancellation and one question
+//! when the name is taken.
+//!
+//! `POST /api/transfers` plans the copy (walks a directory to know its size), starts it,
+//! and answers with an id; `GET /api/transfers` is what the transfer panel polls;
+//! `DELETE /api/transfers/{id}` cancels. Bytes stream through this server in chunks and
+//! never through the page. A file is written under a temporary name and renamed into place,
+//! so a cancelled or failed copy never leaves a partial file under the name asked for.
+
+use std::collections::HashMap;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use rite_core::sftp::{self, EntryKind, SftpConnection};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+use super::*;
+
+/// What to do when the name is already taken where the copy lands.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum OnConflict {
+    /// Refuse with 409, so the person can choose.
+    #[default]
+    Ask,
+    /// Replace a file; merge into a folder, replacing the files that collide.
+    Replace,
+    /// Copy under a free name: `report (1).pdf`.
+    KeepBoth,
+    /// Do nothing.
+    Skip,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct StartReq {
+    from: sftp_api::Source,
+    to: sftp_api::Target,
+    #[serde(default, rename = "onConflict")]
+    on_conflict: OnConflict,
+}
+
+#[derive(Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Phase {
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+/// One transfer, as the panel shows it.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct View {
+    id: String,
+    name: String,
+    state: Phase,
+    bytes: u64,
+    total: u64,
+    files_done: u64,
+    files_total: u64,
+    /// Where it landed (or is landing): the path of the copy.
+    path: String,
+    error: Option<String>,
+}
+
+struct Job {
+    id: String,
+    owner: Option<String>,
+    name: String,
+    path: String,
+    total: u64,
+    files_total: u64,
+    bytes: AtomicU64,
+    files_done: AtomicU64,
+    cancel: AtomicBool,
+    outcome: Mutex<(Phase, Option<String>, Option<Instant>)>,
+}
+
+impl Job {
+    fn view(&self) -> View {
+        let (state, error, _) = self.outcome.lock().unwrap().clone();
+        View {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            state,
+            bytes: self.bytes.load(Ordering::Relaxed),
+            total: self.total,
+            files_done: self.files_done.load(Ordering::Relaxed),
+            files_total: self.files_total,
+            path: self.path.clone(),
+            error,
+        }
+    }
+    fn finish(&self, state: Phase, error: Option<String>) {
+        *self.outcome.lock().unwrap() = (state, error, Some(Instant::now()));
+    }
+}
+
+fn jobs() -> &'static Mutex<HashMap<String, Arc<Job>>> {
+    static JOBS: OnceLock<Mutex<HashMap<String, Arc<Job>>>> = OnceLock::new();
+    JOBS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// How long a finished transfer stays listed, so the panel can show how it ended.
+const KEEP_FINISHED: Duration = Duration::from_secs(600);
+
+/// One side of a copy, resolved.
+#[derive(Clone)]
+enum Side {
+    Local,
+    Remote(Arc<SftpConnection>),
+}
+
+/// One entry of a planned copy, relative to the item being copied (`""` is the item).
+struct Entry {
+    rel: String,
+    dir: bool,
+    size: u64,
+}
+
+pub(crate) async fn start(
+    State(state): State<ServerState>,
+    user: Option<Extension<Arc<User>>>,
+    Json(req): Json<StartReq>,
+) -> Response {
+    let user = as_user(&user);
+    let refused_local = || {
+        (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "this computer's files are the desktop client's own" })),
+        )
+            .into_response()
+    };
+    let resolve = |sftp_id: &str| {
+        let state = state.clone();
+        let id = sftp_id.to_string();
+        let user = user.cloned();
+        async move {
+            if !state.owns_session(&id, user.as_ref()) {
+                return None;
+            }
+            state.sessions.sftp(&id).await
+        }
+    };
+    let (src, src_path) = match &req.from {
+        sftp_api::Source::Local { path } => {
+            if state.accounts {
+                return refused_local();
+            }
+            (Side::Local, path.clone())
+        }
+        sftp_api::Source::Remote { sftp_id, path } => match resolve(sftp_id).await {
+            Some(c) => (Side::Remote(c), path.clone()),
+            None => return no_session(),
+        },
+    };
+    let (dst, dst_dir) = match &req.to {
+        sftp_api::Target::Local { dir } => {
+            if state.accounts {
+                return refused_local();
+            }
+            (Side::Local, dir.clone())
+        }
+        sftp_api::Target::Remote { sftp_id, dir } => match resolve(sftp_id).await {
+            Some(c) => (Side::Remote(c), dir.clone()),
+            None => return no_session(),
+        },
+    };
+
+    let name = base_name(&src_path);
+    if let Err(e) = sftp::check_name(&name) {
+        return bad_request(&e.to_string());
+    }
+    // The top-level name: the one question, asked before anything is written.
+    let mut target_name = name.clone();
+    let mut replace = false;
+    if exists(&dst, &join_any(&dst, &dst_dir, &name)).await {
+        match req.on_conflict {
+            OnConflict::Ask => {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({ "error": format!("{name} already exists there"), "conflict": name })),
+                )
+                    .into_response();
+            }
+            OnConflict::Skip => return Json(json!({ "skipped": true })).into_response(),
+            OnConflict::Replace => replace = true,
+            OnConflict::KeepBoth => {
+                let mut n = 1;
+                loop {
+                    let candidate = numbered(&name, n);
+                    if !exists(&dst, &join_any(&dst, &dst_dir, &candidate)).await {
+                        target_name = candidate;
+                        break;
+                    }
+                    n += 1;
+                }
+            }
+        }
+    }
+
+    let plan = match walk(&src, &src_path).await {
+        Ok(p) => p,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": format!("{e:#}") })),
+            )
+                .into_response();
+        }
+    };
+    let total = plan.iter().map(|e| e.size).sum();
+    let files_total = plan.iter().filter(|e| !e.dir).count() as u64;
+    let job = Arc::new(Job {
+        id: uuid::Uuid::new_v4().to_string(),
+        owner: user.map(|u| u.id.clone()),
+        name: target_name.clone(),
+        path: join_any(&dst, &dst_dir, &target_name),
+        total,
+        files_total,
+        bytes: AtomicU64::new(0),
+        files_done: AtomicU64::new(0),
+        cancel: AtomicBool::new(false),
+        outcome: Mutex::new((Phase::Running, None, None)),
+    });
+    {
+        let mut all = jobs().lock().unwrap();
+        all.retain(|_, j| {
+            j.outcome
+                .lock()
+                .unwrap()
+                .2
+                .is_none_or(|t| t.elapsed() < KEEP_FINISHED)
+        });
+        all.insert(job.id.clone(), job.clone());
+    }
+    let id = job.id.clone();
+    tokio::spawn(async move {
+        let result = run(
+            &job,
+            &src,
+            &src_path,
+            &dst,
+            &dst_dir,
+            &target_name,
+            &plan,
+            replace,
+        )
+        .await;
+        match result {
+            Ok(()) => job.finish(Phase::Done, None),
+            Err(_) if job.cancel.load(Ordering::Relaxed) => job.finish(Phase::Cancelled, None),
+            Err(e) => job.finish(Phase::Failed, Some(format!("{e:#}"))),
+        }
+    });
+    Json(json!({ "id": id })).into_response()
+}
+
+pub(crate) async fn list(user: Option<Extension<Arc<User>>>) -> Response {
+    let owner = as_user(&user).map(|u| u.id.clone());
+    let views: Vec<View> = jobs()
+        .lock()
+        .unwrap()
+        .values()
+        .filter(|j| j.owner == owner)
+        .map(|j| j.view())
+        .collect();
+    Json(views).into_response()
+}
+
+pub(crate) async fn cancel(user: Option<Extension<Arc<User>>>, Path(id): Path<String>) -> Response {
+    let owner = as_user(&user).map(|u| u.id.clone());
+    match jobs().lock().unwrap().get(&id) {
+        Some(job) if job.owner == owner => {
+            job.cancel.store(true, Ordering::Relaxed);
+            StatusCode::NO_CONTENT.into_response()
+        }
+        _ => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "no such transfer" })),
+        )
+            .into_response(),
+    }
+}
+
+/// Copy the planned entries, in order: a directory before what it holds.
+#[allow(clippy::too_many_arguments)]
+async fn run(
+    job: &Job,
+    src: &Side,
+    src_path: &str,
+    dst: &Side,
+    dst_dir: &str,
+    target_name: &str,
+    plan: &[Entry],
+    replace: bool,
+) -> Result<()> {
+    let root = join_any(dst, dst_dir, target_name);
+    for entry in plan {
+        if job.cancel.load(Ordering::Relaxed) {
+            anyhow::bail!("cancelled");
+        }
+        let from = if entry.rel.is_empty() {
+            src_path.to_string()
+        } else {
+            join_any(src, src_path, &entry.rel)
+        };
+        let to = if entry.rel.is_empty() {
+            root.clone()
+        } else {
+            join_any(dst, &root, &entry.rel)
+        };
+        if entry.dir {
+            ensure_dir(dst, &to).await?;
+            continue;
+        }
+        copy_file(job, src, &from, dst, &to, replace).await?;
+        job.files_done.fetch_add(1, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+async fn copy_file(
+    job: &Job,
+    src: &Side,
+    from: &str,
+    dst: &Side,
+    to: &str,
+    replace: bool,
+) -> Result<()> {
+    let mut reader: Box<dyn AsyncRead + Unpin + Send> = match src {
+        Side::Local => Box::new(tokio::fs::File::open(from).await?),
+        Side::Remote(c) => Box::new(c.open_read(from).await?.0),
+    };
+    let (dir, name) = split_any(dst, to);
+    match dst {
+        Side::Remote(c) => {
+            let mut up = c.begin_upload(&dir, &name, replace).await?;
+            let pumped = pump(job, &mut reader, &mut up.file).await;
+            let pumped = match pumped {
+                Ok(()) => up.file.shutdown().await.map_err(anyhow::Error::from),
+                Err(e) => Err(e),
+            };
+            match pumped {
+                Ok(()) => {
+                    c.finish_upload(up).await?;
+                }
+                Err(e) => {
+                    c.abort_upload(up).await;
+                    return Err(e);
+                }
+            }
+        }
+        Side::Local => {
+            let target = PathBuf::from(to);
+            if !replace && tokio::fs::try_exists(&target).await.unwrap_or(false) {
+                anyhow::bail!(sftp::SftpRefusal::Exists(to.to_string()));
+            }
+            let part = FsPath::new(&dir).join(format!(".{name}.rite-part"));
+            let written = async {
+                let mut out = tokio::fs::File::create(&part).await?;
+                pump(job, &mut reader, &mut out).await?;
+                out.sync_all().await?;
+                tokio::fs::rename(&part, &target).await?;
+                Ok::<(), anyhow::Error>(())
+            }
+            .await;
+            if let Err(e) = written {
+                let _ = tokio::fs::remove_file(&part).await;
+                return Err(e);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Copy bytes in chunks, counting them, and stop when the transfer is cancelled.
+async fn pump(
+    job: &Job,
+    reader: &mut (dyn AsyncRead + Unpin + Send),
+    writer: &mut (impl AsyncWrite + Unpin),
+) -> Result<()> {
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        if job.cancel.load(Ordering::Relaxed) {
+            anyhow::bail!("cancelled");
+        }
+        let n = reader.read(&mut buf).await?;
+        if n == 0 {
+            return Ok(());
+        }
+        writer.write_all(&buf[..n]).await?;
+        job.bytes.fetch_add(n as u64, Ordering::Relaxed);
+    }
+}
+
+/// Everything under `path` (the item itself first), with sizes, links skipped.
+async fn walk(side: &Side, path: &str) -> Result<Vec<Entry>> {
+    match side {
+        Side::Local => {
+            let path = PathBuf::from(path);
+            tokio::task::spawn_blocking(move || {
+                let mut out = Vec::new();
+                walk_local(&path, &path, &mut out)?;
+                Ok::<_, anyhow::Error>(out)
+            })
+            .await?
+        }
+        Side::Remote(c) => {
+            let mut out = Vec::new();
+            walk_remote(c, path, "", &mut out).await?;
+            Ok(out)
+        }
+    }
+}
+
+fn walk_local(root: &FsPath, at: &FsPath, out: &mut Vec<Entry>) -> Result<()> {
+    let meta = std::fs::symlink_metadata(at)?;
+    let rel = at
+        .strip_prefix(root)
+        .unwrap_or(at)
+        .to_string_lossy()
+        .into_owned();
+    if meta.is_dir() {
+        out.push(Entry {
+            rel,
+            dir: true,
+            size: 0,
+        });
+        let mut children: Vec<_> = std::fs::read_dir(at)?.flatten().map(|e| e.path()).collect();
+        children.sort();
+        for child in children {
+            walk_local(root, &child, out)?;
+        }
+    } else if meta.is_file() {
+        out.push(Entry {
+            rel,
+            dir: false,
+            size: meta.len(),
+        });
+    }
+    // A link is neither followed nor copied: following one could leave the tree.
+    Ok(())
+}
+
+async fn walk_remote(
+    c: &SftpConnection,
+    path: &str,
+    rel: &str,
+    out: &mut Vec<Entry>,
+) -> Result<()> {
+    // The item itself: a file, or a directory to descend into.
+    let (dir, name) = sftp::split(path).ok_or_else(|| anyhow::anyhow!("not a path: {path}"))?;
+    if rel.is_empty() {
+        let parent = c.list(dir).await?;
+        let me = parent
+            .entries
+            .iter()
+            .find(|e| e.name == name)
+            .ok_or_else(|| anyhow::anyhow!("{path} is not there"))?;
+        if me.kind != EntryKind::Dir {
+            out.push(Entry {
+                rel: String::new(),
+                dir: false,
+                size: me.size,
+            });
+            return Ok(());
+        }
+        out.push(Entry {
+            rel: String::new(),
+            dir: true,
+            size: 0,
+        });
+    }
+    let listing = c.list(path).await?;
+    for e in listing.entries {
+        let child_rel = if rel.is_empty() {
+            e.name.clone()
+        } else {
+            format!("{rel}/{}", e.name)
+        };
+        match e.kind {
+            EntryKind::Dir => {
+                out.push(Entry {
+                    rel: child_rel.clone(),
+                    dir: true,
+                    size: 0,
+                });
+                Box::pin(walk_remote(c, &sftp::join(path, &e.name), &child_rel, out)).await?;
+            }
+            EntryKind::File => out.push(Entry {
+                rel: child_rel,
+                dir: false,
+                size: e.size,
+            }),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+async fn exists(side: &Side, path: &str) -> bool {
+    match side {
+        Side::Local => tokio::fs::try_exists(path).await.unwrap_or(false),
+        Side::Remote(c) => c.exists(path).await.unwrap_or(false),
+    }
+}
+
+async fn ensure_dir(side: &Side, path: &str) -> Result<()> {
+    match side {
+        Side::Local => Ok(tokio::fs::create_dir_all(path).await?),
+        Side::Remote(c) => c.ensure_dir(path).await,
+    }
+}
+
+/// Join on either side: both speak `/`-separated absolute paths here.
+fn join_any(_side: &Side, dir: &str, rel: &str) -> String {
+    sftp::join(dir, rel)
+}
+
+fn split_any(_side: &Side, path: &str) -> (String, String) {
+    sftp::split(path)
+        .map(|(d, n)| (d.to_string(), n.to_string()))
+        .unwrap_or_else(|| ("/".to_string(), path.to_string()))
+}
+
+fn base_name(path: &str) -> String {
+    sftp::split(path)
+        .map(|(_, n)| n.to_string())
+        .unwrap_or_default()
+}
+
+/// `report.pdf` → `report (1).pdf`; `photos` → `photos (1)`; `.env` stays a dotfile.
+pub(crate) fn numbered(name: &str, n: u32) -> String {
+    match name.rfind('.') {
+        Some(i) if i > 0 => format!("{} ({n}){}", &name[..i], &name[i..]),
+        _ => format!("{name} ({n})"),
+    }
+}
+
+fn no_session() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({ "error": "no such SFTP session" })),
+    )
+        .into_response()
+}
+
+fn bad_request(why: &str) -> Response {
+    (StatusCode::BAD_REQUEST, Json(json!({ "error": why }))).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kept_copy_takes_a_number_before_the_extension() {
+        assert_eq!(numbered("report.pdf", 1), "report (1).pdf");
+        assert_eq!(numbered("archive.tar.gz", 2), "archive.tar (2).gz");
+        assert_eq!(numbered("photos", 1), "photos (1)");
+        assert_eq!(numbered(".env", 1), ".env (1)");
+    }
+
+    #[test]
+    fn a_local_walk_lists_a_folder_before_what_it_holds_and_skips_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("pkg");
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::write(root.join("bin/tool"), b"12345").unwrap();
+        std::fs::write(root.join("README"), b"abc").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("/etc", root.join("escape")).unwrap();
+        let mut out = Vec::new();
+        walk_local(&root, &root, &mut out).unwrap();
+        let rels: Vec<_> = out
+            .iter()
+            .map(|e| (e.rel.as_str(), e.dir, e.size))
+            .collect();
+        assert_eq!(
+            rels,
+            [
+                ("", true, 0),
+                ("README", false, 3),
+                ("bin", true, 0),
+                ("bin/tool", false, 5)
+            ]
+        );
+    }
+}
