@@ -47,6 +47,16 @@ async function openFiles(page: Page, machineName: string) {
   await page.getByTestId('dash-files').click();
 }
 
+/** From the machine row's own Files button: a dashboard would start probes, which ask first. */
+async function openFilesFromRow(page: Page, machineName: string) {
+  await page.goto('/');
+  await page
+    .getByText(machineName, { exact: true })
+    .locator('xpath=ancestor::*[.//*[@data-testid="lib-files"]][1]')
+    .getByTestId('lib-files')
+    .click();
+}
+
 test('desktop: this computer and the machine side by side, a drag and a send between them', async ({
   page,
   request,
@@ -158,7 +168,7 @@ test('an unknown host key: the pane waits, the modal trusts it, the pane opens a
     const collection = await ensureCollection(request, 'e2e-files');
     await createMachine(request, collection, { name: machine, hostname: '127.0.0.2' });
 
-    await openFiles(page, machine);
+    await openFilesFromRow(page, machine);
     await expect(remotePane(page).getByTestId('files-open-error')).toContainText('host key', {
       timeout: 20_000,
     });
@@ -186,13 +196,7 @@ test('a machine that keeps no password asks for it when its files open', async (
     const collection = await ensureCollection(request, 'e2e-files');
     await createMachine(request, collection, { name: machine, needsPassword: true });
 
-    // From the row's own button: a dashboard would ask for the password first, for its probes.
-    await page.goto('/');
-    await page
-      .getByText(machine, { exact: true })
-      .locator('xpath=ancestor::*[.//*[@data-testid="lib-files"]][1]')
-      .getByTestId('lib-files')
-      .click();
+    await openFilesFromRow(page, machine);
     const prompt = page.getByTestId('password-prompt');
     await expect(prompt).toBeVisible({ timeout: 20_000 });
     await expect(prompt).toContainText(machine);
@@ -238,5 +242,72 @@ test("desktop: this computer's pane writes too — a folder made, renamed and re
     await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
     await expect(row(localPane(page), `${made}-renamed`)).toHaveCount(0);
     expect(existsSync(`${E2E_HOME}/${made}-renamed`)).toBeFalsy();
+  });
+});
+
+test('desktop: a folder travels with what it holds, and a taken name asks once', async ({
+  page,
+  request,
+}) => {
+  await withAcceptedHostKeys(request, async () => {
+    const stamp = Date.now();
+    const machine = `files-dir-${stamp}`;
+    const collection = await ensureCollection(request, 'e2e-files');
+    const machineId = await createMachine(request, collection, { name: machine });
+
+    const folder = `bundle-${stamp}`;
+    mkdirSync(`${E2E_HOME}/${folder}/sub`, { recursive: true });
+    writeFileSync(`${E2E_HOME}/${folder}/a.txt`, 'aaa\n');
+    writeFileSync(`${E2E_HOME}/${folder}/sub/b.txt`, 'bbbb\n');
+
+    await asDesktop(page);
+    await openFiles(page, machine);
+    await expect(remotePane(page).getByTestId('files-path')).toContainText('home', {
+      timeout: 20_000,
+    });
+    await expect(row(localPane(page), folder)).toBeVisible();
+
+    // Send the folder to the machine: the panel follows it to the end.
+    await row(localPane(page), folder).click();
+    await localPane(page).getByTestId('files-send-to').click();
+    await localPane(page)
+      .getByRole('button', { name: new RegExp(machine) })
+      .click();
+    const panel = page.getByTestId('transfers-panel');
+    await expect(panel.locator('[data-testid="transfer-row"][data-state="done"]')).toHaveCount(1, {
+      timeout: 20_000,
+    });
+    await expect(row(remotePane(page), folder)).toBeVisible();
+
+    // What arrived, read back through the API: the whole tree, byte for byte.
+    const opened = await (
+      await request.post('/api/sftp/open', { data: { connectionId: machineId } })
+    ).json();
+    const read = async (p: string) =>
+      (
+        await (
+          await request.get(`/api/sftp/${opened.sftpId}/download?path=${encodeURIComponent(p)}`)
+        ).body()
+      ).toString();
+    expect(await read(`${opened.home}/${folder}/a.txt`)).toBe('aaa\n');
+    expect(await read(`${opened.home}/${folder}/sub/b.txt`)).toBe('bbbb\n');
+
+    // Again: the name is taken, the pane asks once; keeping both makes "folder (1)".
+    await row(localPane(page), folder).click();
+    await localPane(page).getByTestId('files-send-to').click();
+    await localPane(page)
+      .getByRole('button', { name: new RegExp(machine) })
+      .click();
+    await expect(localPane(page).getByTestId('files-conflict')).toBeVisible();
+    await localPane(page).getByRole('button', { name: 'Keep both' }).click();
+    await expect(row(remotePane(page), `${folder} (1)`)).toBeVisible({ timeout: 20_000 });
+
+    for (const name of [folder, `${folder} (1)`]) {
+      await request.post(`/api/sftp/${opened.sftpId}/delete`, {
+        data: { path: `${opened.home}/${name}`, recursive: true },
+      });
+    }
+    await request.delete(`/api/sftp/${opened.sftpId}`);
+    rmSync(`${E2E_HOME}/${folder}`, { recursive: true });
   });
 });
