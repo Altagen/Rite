@@ -473,8 +473,8 @@ Shipped on the branch:
       leaves no partial file), new folder, rename, delete (recursive, never `/` or home)
 - [x] This computer's files (`/api/files/local/list`), desktop only — an instance with
       accounts refuses it
-- [x] One streamed copy between any two sides (`/api/files/copy`): local → machine,
-      machine → local, machine → machine relayed by the client
+- [x] Copies between any two sides: local → machine, machine → local, machine → machine
+      relayed by the client
 - [x] The pane: breadcrumb, parent, refresh, hidden files, new folder, rename, delete,
       "Send to" another files pane, a fixed action bar, the last transfer's status
 - [x] Drag a file between panes, onto the directory shown or a folder row
@@ -494,10 +494,12 @@ Left for 0.3.0:
 - [ ] Files dropped from the operating system onto the desktop window: the native drop
       event (real paths), measured on the desktop bench — WebKitGTK does not hand the page
       what Chromium does
-- [ ] Directories: recursive copy, and the archive path (`.tar.gz` packed on the fly,
-      unpacked on the target over the remote exec) for thousands of small files
-- [ ] A transfer queue: progress in bytes, cancel, several at once; on a taken name
-      replace / rename / skip, once for all
+- [x] Directories: a recursive copy between any two sides
+- [ ] The archive path for a folder of thousands of small files (`.tar.gz` packed on the
+      fly, unpacked on the target over the remote exec)
+- [x] Transfers in the background (`/api/transfers`): progress in bytes and files, cancel
+      (no partial file left), several at once, a panel that follows them; on a taken name
+      replace / keep both / skip, asked once in the pane
 - [x] Writing on this computer from its pane (new folder, rename, delete)
 - [ ] A large browser download streamed rather than assembled in memory
 - [ ] `kind = "files"` in `[[layout.pane]]`; duplicating a tab keeps its files panes
