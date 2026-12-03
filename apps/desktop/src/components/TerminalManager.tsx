@@ -823,18 +823,23 @@ export function TerminalManager({
         {viewOverlay && (
           <div className="absolute inset-0 z-10 overflow-hidden bg-background">{viewOverlay}</div>
         )}
+        {/* The panes in a stacking context of their own, under the overlay: a z-index
+            inside a pane (a sticky header, a menu) is then measured against the other
+            panes only, and can never paint over the view laid on top of them. */}
         {paneTree && (
-          <PaneDragProvider>
-            <PaneContainer
-              node={paneTree}
-              onSplitRatioChange={onSplitRatioChange}
-              onClosePane={onClosePane}
-              onFocusPane={onFocusPane}
-              onSplitPane={onSplitPane}
-              onDetachPane={onDetachPane}
-              onReorganizePane={onReorganizePane}
-            />
-          </PaneDragProvider>
+          <div className="relative z-0 flex min-h-0 min-w-0 flex-1">
+            <PaneDragProvider>
+              <PaneContainer
+                node={paneTree}
+                onSplitRatioChange={onSplitRatioChange}
+                onClosePane={onClosePane}
+                onFocusPane={onFocusPane}
+                onSplitPane={onSplitPane}
+                onDetachPane={onDetachPane}
+                onReorganizePane={onReorganizePane}
+              />
+            </PaneDragProvider>
+          </div>
         )}
 
         {/* Drop zone indicator */}
