@@ -203,7 +203,8 @@ export function splitPane(
   tree: LayoutTree,
   paneId: string,
   direction: SplitDirection,
-  newSession: TerminalSession,
+  /** A session for a new terminal pane, or a pane already made (a files pane). */
+  newSession: TerminalSession | { pane: LeafPaneNode },
   options: SplitOptions = {},
 ): LayoutTree {
   if (!tree) return null;
@@ -211,7 +212,11 @@ export function splitPane(
   if (tree.id === paneId && isLeaf(tree)) {
     // Found the pane to split - replace it with a split container
     const existingPane: LeafPaneNode = { ...tree, isFocused: false };
-    const newPane = createTerminalPane(newSession, true); // New pane gets focus
+    // The new pane gets focus.
+    const newPane =
+      'pane' in newSession
+        ? { ...newSession.pane, isFocused: true }
+        : createTerminalPane(newSession, true);
 
     // Out-of-range ratios are refused at the file's edge with a line number; anything
     // that reaches here is clamped to what the drag handle allows rather than laying

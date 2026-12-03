@@ -415,3 +415,51 @@ test('the Files button: a machine on each side, picked in place, and the actions
     await request.delete(`/api/sftp/${opened.sftpId}`);
   });
 });
+
+test('one side split into several machines, and a machine view laid over the panes hides them', async ({
+  page,
+  request,
+}) => {
+  await withAcceptedHostKeys(request, async () => {
+    const stamp = Date.now();
+    const a = `split-a-${stamp}`;
+    const b = `split-b-${stamp}`;
+    const collection = await ensureCollection(request, 'e2e-files');
+    await createMachine(request, collection, { name: a });
+    await createMachine(request, collection, { name: b });
+
+    await asDesktop(page);
+    await page.goto('/');
+    await page.getByTestId('toolbar-files').click();
+    await expect(panes(page)).toHaveCount(2);
+
+    // The right side picks a machine, then splits: the new pane waits for its own source.
+    const right = panes(page).nth(1);
+    await right.locator(`[data-testid="files-source"][data-name="${a}"]`).click();
+    await expect(panes(page).nth(1).getByTestId('files-path')).toContainText('home', {
+      timeout: 20_000,
+    });
+    await panes(page).nth(1).getByTestId('files-split-down').click();
+    await expect(panes(page)).toHaveCount(3);
+    const fresh = page.locator('[data-testid="files-pane"][data-side="pick"]');
+    await expect(fresh).toHaveCount(1);
+    await fresh.locator(`[data-testid="files-source"][data-name="${b}"]`).click();
+    await expect(page.locator('[data-testid="files-pane"][data-side="remote"]')).toHaveCount(2);
+    await expect(page.getByTestId('files-title')).toHaveText(['This computer', a, b]);
+
+    // With two panes across, "Copy to" asks which one.
+    await expect(panes(page).nth(0).getByTestId('files-row').first()).toBeVisible();
+
+    // A machine's view over the tab: nothing of the panes may show through it — their
+    // sticky headers used to, at the same z-index as the view and later in the page.
+    const head = panes(page).nth(1).locator('thead');
+    const box = (await head.boundingBox())!;
+    await page.getByText(a, { exact: true }).first().click(); // the library row: its view
+    await expect(page.getByTestId('dash-files')).toBeVisible();
+    const through = await page.evaluate(
+      ({ x, y }) => !!document.elementFromPoint(x, y)?.closest('[data-testid="files-pane"]'),
+      { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+    );
+    expect(through).toBe(false);
+  });
+});

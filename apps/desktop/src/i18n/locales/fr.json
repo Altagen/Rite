@@ -1907,6 +1907,8 @@
     "key": {
       "delete": "Suppr"
     },
-    "itemOne": "1 élément"
+    "itemOne": "1 élément",
+    "splitRight": "Diviser : une autre source à droite",
+    "splitDown": "Diviser : une autre source en dessous"
   }
 }

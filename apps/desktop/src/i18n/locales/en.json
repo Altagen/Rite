@@ -1907,6 +1907,8 @@
     "key": {
       "delete": "Del"
     },
-    "itemOne": "1 item"
+    "itemOne": "1 item",
+    "splitRight": "Split: another source on the right",
+    "splitDown": "Split: another source below"
   }
 }

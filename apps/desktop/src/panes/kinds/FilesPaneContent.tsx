@@ -811,6 +811,26 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
             )}
           </>
         )}
+        {chrome.onSplitHorizontal && (
+          <ToolButton
+            label={t('files.splitRight')}
+            onClick={chrome.onSplitHorizontal}
+            testId="files-split-right"
+          >
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M12 4v16" />
+          </ToolButton>
+        )}
+        {chrome.onSplitVertical && (
+          <ToolButton
+            label={t('files.splitDown')}
+            onClick={chrome.onSplitVertical}
+            testId="files-split-down"
+          >
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M3 12h18" />
+          </ToolButton>
+        )}
         <ToolButton label={t('files.close')} onClick={chrome.onClose}>
           <path d="M6 6l12 12M18 6L6 18" />
         </ToolButton>

@@ -1588,6 +1588,19 @@ export function Workspace({
       const cutPane = getAllPanes(
         tabGroups.find((t) => t.id === activeTabId)?.paneTree ?? null,
       ).find((pane) => pane.id === paneId);
+      // A files pane splits into another files pane, waiting for its source: one tab can
+      // hold this computer on one side and several machines on the other.
+      if (cutPane?.type === 'files' && !target) {
+        const pane = createFilesPane({ kind: 'pick' });
+        setTabGroups((prev) =>
+          prev.map((tab) =>
+            tab.id === activeTabId
+              ? { ...tab, paneTree: splitPane(tab.paneTree, paneId, direction, { pane }) }
+              : tab,
+          ),
+        );
+        return;
+      }
       // The session is named whatever it is, local or SSH, and the SERVER decides whether
       // it can answer: `local_cwd` matches on a local session and returns nothing for
       // anything else. A matching check here would be the same rule in two places — and
