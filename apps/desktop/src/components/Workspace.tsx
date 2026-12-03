@@ -83,6 +83,7 @@ import { CreateVaultDialog } from './CreateVaultDialog';
 import { transport } from '../utils/transport';
 import { Toast } from './Toast';
 import { FilesSessions } from '../utils/filesSessions';
+import { TransfersPanel } from './TransfersPanel';
 import { ErrorBoundary } from './ErrorBoundary';
 import { AnyPaneNode, SplitDirection, Tab, type SplitTarget } from '../types/pane';
 import {
@@ -3239,6 +3240,9 @@ export function Workspace({
       )}
 
       {/* Quick SSH Modal */}
+      {/* Copies between panes, followed while they run (ADR 0034). */}
+      <TransfersPanel />
+
       {/* Raised by `askSecret` from wherever a connection is opened (ADR 0024 §4).
           Mounted once, like the create-vault dialog, for the same reason. */}
       <SecretPrompt />

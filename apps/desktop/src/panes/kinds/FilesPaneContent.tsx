@@ -17,6 +17,7 @@ import {
   joinPath,
   parentPath,
   type CopyEnd,
+  type OnConflict,
   type CopyTarget,
   type FileEntry,
   type Listing,
@@ -24,6 +25,7 @@ import {
 import { FilesPanes, FilesSessions, type MountedFilesPane } from '../../utils/filesSessions';
 import { isNativeShell } from '../../utils/nativeShell';
 import { RiteHttpError } from '../../utils/httpError';
+import { Transfers } from '../../utils/transfers';
 import { askConfirm } from '../../utils/confirmPrompt';
 
 /** What a dragged row carries, so the pane it is dropped on can aim a copy. */
@@ -67,6 +69,11 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
   const [others, setOthers] = useState<MountedFilesPane[]>([]);
   const [sendOpen, setSendOpen] = useState(false);
   /** A name being typed in place: a new folder, or the selected entry's new name. */
+  /** A copy refused because the name is taken, waiting for the person's choice. */
+  const [conflict, setConflict] = useState<{
+    name: string;
+    resolve: (policy: OnConflict) => void;
+  } | null>(null);
   const [naming, setNaming] = useState<{ mode: 'mkdir' | 'rename'; value: string } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const dir = listing?.path ?? node.startPath ?? '';
@@ -205,12 +212,36 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
     }
   };
 
-  const copyTo = async (from: CopyEnd, name: string, target: CopyTarget, targetKey: string) => {
-    await transfer(
-      name,
-      (overwrite) => SftpApi.copy(from, target, overwrite),
-      () => FilesPanes.changed(targetKey, target.dir),
-    );
+  /**
+   * Start a copy in the background (`TransfersPanel` follows it). A taken name asks once,
+   * here in the pane: replace, keep both, or skip.
+   */
+  const copyTo = async (
+    from: CopyEnd,
+    name: string,
+    target: CopyTarget,
+    targetKey: string,
+    onConflict: OnConflict = 'ask',
+  ) => {
+    setConflict(null);
+    try {
+      const started = await SftpApi.startTransfer(from, target, onConflict);
+      if (started.id) {
+        Transfers.started(started.id, { sideKey: targetKey, dir: target.dir });
+        setStatus({ kind: 'done', label: t('files.started', { name }) });
+      } else {
+        setStatus({ kind: 'idle' });
+      }
+    } catch (e) {
+      if (e instanceof RiteHttpError && e.status === 409) {
+        setConflict({
+          name,
+          resolve: (policy) => void copyTo(from, name, target, targetKey, policy),
+        });
+      } else {
+        setStatus({ kind: 'error', label: message(e) });
+      }
+    }
   };
 
   const uploadFiles = async (files: FileList | File[], into: string) => {
@@ -303,8 +334,8 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
 
   const onRowDragStart = (e: React.DragEvent, entry: FileEntry) => {
     const from = endFor(entry.name);
-    if (!from || isDirLike(entry)) {
-      e.preventDefault(); // directories travel in a later step
+    if (!from) {
+      e.preventDefault();
       return;
     }
     const payload: DraggedFile = { paneId: node.id, from, name: entry.name };
@@ -322,6 +353,9 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
   };
 
   const fileSelected = !!selectedEntry && !isDirLike(selectedEntry);
+  // Files and folders both travel: a folder is copied with what it holds.
+  const canSend =
+    !!selectedEntry && (selectedEntry.kind === 'file' || selectedEntry.kind === 'dir');
   // A machine once its session is open; this computer always (its pane exists on the desktop only).
   const canWrite = side.kind === 'local' || !!sftpId;
   const canUpload = side.kind === 'remote' && !!sftpId;
@@ -469,7 +503,7 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
         {selectedEntry ? (
           <div className="flex h-full items-center gap-1 px-2" data-testid="files-actions">
             <span className="mr-1 truncate text-muted-foreground">{selectedEntry.name}</span>
-            {fileSelected && others.length > 0 && (
+            {canSend && others.length > 0 && (
               <div className="relative">
                 <button
                   type="button"
@@ -581,7 +615,7 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
                     key={entry.name}
                     data-testid="files-row"
                     data-name={entry.name}
-                    draggable={!isDir}
+                    draggable
                     onDragStart={(e) => onRowDragStart(e, entry)}
                     onDragOver={isDir ? (e) => onDragOver(e, path) : undefined}
                     onDrop={isDir ? (e) => onDrop(e, path) : undefined}
@@ -621,6 +655,39 @@ export function FilesPaneContent({ node, chrome }: PaneContentProps<FilesPaneNod
           </div>
         )}
       </div>
+
+      {/* A taken name: one question, in the pane, before anything is written. */}
+      {conflict && (
+        <div
+          data-testid="files-conflict"
+          className="flex flex-wrap items-center gap-2 border-t border-border bg-muted/40 px-2 py-1.5 text-xs"
+        >
+          <span className="min-w-0 flex-1 truncate">
+            {t('files.conflictTitle', { name: conflict.name })}
+          </span>
+          <button
+            type="button"
+            className="rounded px-2 py-0.5 text-destructive hover:bg-muted"
+            onClick={() => conflict.resolve('replace')}
+          >
+            {t('files.replace')}
+          </button>
+          <button
+            type="button"
+            className="rounded px-2 py-0.5 hover:bg-muted"
+            onClick={() => conflict.resolve('keepBoth')}
+          >
+            {t('files.keepBoth')}
+          </button>
+          <button
+            type="button"
+            className="rounded px-2 py-0.5 hover:bg-muted"
+            onClick={() => setConflict(null)}
+          >
+            {t('files.skip')}
+          </button>
+        </div>
+      )}
 
       {/* The last transfer, or what went wrong. */}
       {status.kind !== 'idle' && (

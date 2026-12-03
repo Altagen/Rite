@@ -30,6 +30,20 @@ export interface Listing {
 export type CopyEnd =
   { side: 'local'; path: string } | { side: 'remote'; sftpId: string; path: string };
 
+export type OnConflict = 'ask' | 'replace' | 'keepBoth' | 'skip';
+
+export interface TransferView {
+  id: string;
+  name: string;
+  state: 'running' | 'done' | 'failed' | 'cancelled';
+  bytes: number;
+  total: number;
+  filesDone: number;
+  filesTotal: number;
+  path: string;
+  error: string | null;
+}
+
 export type CopyTarget =
   { side: 'local'; dir: string } | { side: 'remote'; sftpId: string; dir: string };
 
@@ -165,13 +179,22 @@ export const SftpApi = {
   async localList(path?: string): Promise<Listing> {
     return (await call(`/api/files/local/list?${q({ path })}`)).json();
   },
-  /** Copy one file between two sides, streamed by the server. */
-  async copy(
+  /**
+   * Start a copy of a file or a folder between two sides, in the background. A taken name
+   * is a 409 (`RiteHttpError`) unless `onConflict` says what to do.
+   */
+  async startTransfer(
     from: CopyEnd,
     to: CopyTarget,
-    overwrite = false,
-  ): Promise<{ path: string; bytes: number }> {
-    return (await call('/api/files/copy', jsonBody({ from, to, overwrite }))).json();
+    onConflict: OnConflict = 'ask',
+  ): Promise<{ id?: string; skipped?: boolean }> {
+    return (await call('/api/transfers', jsonBody({ from, to, onConflict }))).json();
+  },
+  async listTransfers(): Promise<TransferView[]> {
+    return (await call('/api/transfers')).json();
+  },
+  async cancelTransfer(id: string): Promise<void> {
+    await call(`/api/transfers/${id}`, { method: 'DELETE' }).catch(() => undefined);
   },
 };
 
