@@ -3770,6 +3770,7 @@ dependencies = [
  "base64 0.23.1",
  "dirs",
  "fslock",
+ "glib",
  "image",
  "rfd",
  "rite-server",

@@ -390,11 +390,19 @@ fn main() -> Result<()> {
             // The default is `install::APP_ID`, not a literal: it is also the `.desktop`
             // basename and the icon filename, and a Wayland compositor matches the three to
             // find the icon (ADR 0030 §3).
-            builder.with_app_id(app_id(
+            let id = app_id(
                 std::env::var("RITE_APP_ID").ok().as_deref(),
                 &data_dir(),
                 &default_data_dir(),
-            ));
+            );
+            // The id has to reach the WINDOW, not only the GApplication. tao gives it to a
+            // `gtk::Application` that its windows never join, and GTK 3 then names a Wayland
+            // window by the program name: KWin saw `rite`, looked for `rite.desktop`, found
+            // `io.github.altagen.rite.desktop` instead, and the window overview showed the
+            // generic Wayland icon while the launcher showed Rite's. Set before GTK starts,
+            // the program name is what the window announces (and X11's WM_CLASS name).
+            glib::set_prgname(Some(id.as_str()));
+            builder.with_app_id(id);
         }
         builder.build()
     };

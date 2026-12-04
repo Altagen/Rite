@@ -28,3 +28,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 base64 = "0.23"
 fslock = "0.2"
 rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
+
+# The program name GTK announces a window by (`set_prgname`): the version tao and wry
+# already link, so no second copy of GLib.
+[target.'cfg(target_os = "linux")'.dependencies]
+glib = "0.22"
