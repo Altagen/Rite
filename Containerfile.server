@@ -43,7 +43,7 @@
 # user with its home. Both used to run in this file — twice per release under emulation,
 # and once per pull request, since CI builds this image too. They happen weekly now, when
 # nobody is waiting.
-FROM ghcr.io/altagen/rite-runtime:df96a51a6275-20261130@sha256:93fa6880b58a4450bb787bc3d396ea6f5e2b63498f626c4f6360299cbd71820f AS runtime
+FROM ghcr.io/altagen/rite-runtime:aa541ca60d94-20261202@sha256:1bef85ece2c959472254ac7ba5fc6823dfe4e225cee32712b927c420cc776a71 AS runtime
 
 # BuildKit sets TARGETARCH per platform: `amd64` or `arm64`, the same spelling the build
 # jobs use for their artifact names. One COPY therefore serves both architectures, and a

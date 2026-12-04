@@ -14,6 +14,7 @@
  * clear. Editing is personal-only for now; team edits stay in the team panel.
  */
 
+import { SftpApi } from '../utils/sftpApi';
 import { useCallback, useRef, useState } from 'react';
 import type { VocabEntry } from './labelsFormat';
 import { Backend } from '../utils/backend';
@@ -567,6 +568,27 @@ export function useAccountsConnectionsSource(): ConnectionsSource {
     return sessionId;
   }, []);
 
+  /** The files counterpart of `connect` (ADR 0034): the same decrypted target, the same gate. */
+  const openFiles = useCallback(async (conn: ConnectionInfo): Promise<string> => {
+    const entry = entries.current.get(conn.id);
+    if (!entry) throw new Error('connection is not available');
+    const { record } = entry;
+    if (record.authMethod.type === 'publicKey' && !isNativeShell()) {
+      throw new Error(translate('connections.keyOnDiskNeedsDesktop'));
+    }
+    const authMethod = await authFor(conn.id, record, record.name || conn.name);
+    if (authMethod === null) throw new Error('cancelled');
+    const opened = await SftpApi.openQuick({
+      host: record.hostname,
+      port: record.port,
+      username: record.username,
+      authMethod,
+      jumps: resolveJumpChain(entries.current, record),
+      ...(entry.collectionId ? { collectionId: entry.collectionId, itemId: conn.id } : {}),
+    });
+    return opened.sftpId;
+  }, []);
+
   /**
    * Hand back what this machine stores (ADR 0024 §5).
    *
@@ -804,6 +826,7 @@ export function useAccountsConnectionsSource(): ConnectionsSource {
     select,
     remove,
     connect,
+    openFiles,
     create,
     update,
     reveal,

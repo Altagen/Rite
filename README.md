@@ -41,6 +41,8 @@ them with `RITE_SHOTS=1 npx playwright test --project=shots`.
 - **Layouts** — a TOML file on the machine declares what opens where, on which host, running what
 - **Jump hosts** (ProxyJump, chainable), **port forwarding**, and a **pre-connect hook** per machine
 - **Machine dashboard** — containers, services and forwards, read agentlessly over the session
+- **Files** — this computer and machines side by side over SFTP: copy, move, drag and drop,
+  transfers in the background, folders as one `.tar.gz` stream
 
 **Secrets**
 
@@ -192,6 +194,7 @@ rite/
 - [Architecture](docs/ARCHITECTURE.md) — Technical architecture
 - [Server](docs/SERVER.md) — Running an instance for a team: TLS, the container, policies as code
 - [Layouts](docs/LAYOUTS.md) — The workspace file: presets and layouts
+- [Files](docs/FILES.md) — The files view: sources, copy and move, transfers
 - [Security](docs/SECURITY.md) — Security policy and practices
 - [Roadmap](docs/ROADMAP.md) — Feature roadmap
 - [Release](docs/RELEASE.md) — Release process and conventional commits

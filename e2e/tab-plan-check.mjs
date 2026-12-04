@@ -99,7 +99,10 @@ check('a nested split cuts the pane that holds its area', () => {
   // a | (b / c) — the right side is cut in two after it exists.
   const tree = split('horizontal', 0.5, leaf('a'), split('vertical', 0.6, leaf('b'), leaf('c')));
   const plan = planFromTree(tree, null);
-  assert.deepEqual(plan.panes.map((p) => p.machine), ['a', 'b', 'c']);
+  assert.deepEqual(
+    plan.panes.map((p) => p.machine),
+    ['a', 'b', 'c'],
+  );
   assert.deepEqual(plan.steps, [
     { pane: 1, anchor: 0, direction: 'horizontal', before: false, ratio: 0.5 },
     // c is cut out of b's area, NOT out of a's: b holds the right half by then.
@@ -111,7 +114,10 @@ check('a split on the LEFT anchors to pane 0, which kept its place', () => {
   // (a / b) | c — the left side is cut, and pane 0 is still the pane holding it.
   const tree = split('horizontal', 0.5, split('vertical', 0.4, leaf('a'), leaf('b')), leaf('c'));
   const plan = planFromTree(tree, null);
-  assert.deepEqual(plan.panes.map((p) => p.machine), ['a', 'c', 'b']);
+  assert.deepEqual(
+    plan.panes.map((p) => p.machine),
+    ['a', 'c', 'b'],
+  );
   assert.deepEqual(plan.steps, [
     { pane: 1, anchor: 0, direction: 'horizontal', before: false, ratio: 0.5 },
     { pane: 2, anchor: 0, direction: 'vertical', before: false, ratio: 0.4 },
@@ -132,7 +138,10 @@ check('every step anchors to a pane an earlier step had already placed', () => {
   assert.equal(plan.panes.length, 5);
   const placed = new Set([0]);
   for (const step of plan.steps) {
-    assert.ok(placed.has(step.anchor), `step adding ${step.pane} anchors to unplaced ${step.anchor}`);
+    assert.ok(
+      placed.has(step.anchor),
+      `step adding ${step.pane} anchors to unplaced ${step.anchor}`,
+    );
     assert.ok(!placed.has(step.pane), `pane ${step.pane} is placed twice`);
     placed.add(step.pane);
   }
@@ -181,6 +190,39 @@ check('a machine name is trimmed, since it is matched by name', () => {
   // machine into a missing one — which opens a plain shell carrying a note instead.
   const node = leaf('  web-01  ');
   assert.deepEqual(planFromTree(node, null).panes, [{ machine: 'web-01', command: '' }]);
+});
+
+console.log('\nfiles panes (ADR 0034):');
+
+const files = (side, startPath) => ({
+  id: `p${++next}`,
+  type: 'files',
+  side,
+  ...(startPath ? { startPath } : {}),
+});
+
+check('a files pane is planned as a files pane, on the same side', () => {
+  // Until `kind` existed it was planned as a shell on that machine: the right place, the
+  // wrong thing — duplicating a files tab opened terminals.
+  const plan = planFromTree(
+    split(
+      'horizontal',
+      0.5,
+      files({ kind: 'local' }),
+      files({ kind: 'remote', connectionId: 'c9', connectionName: ' web-01 ' }, '/var/log'),
+    ),
+    'files',
+  );
+  assert.deepEqual(plan.panes, [
+    { kind: 'files', command: '' },
+    { kind: 'files', command: '', machine: 'web-01', path: '/var/log' },
+  ]);
+});
+
+check('a pane still waiting for its source is copied waiting', () => {
+  assert.deepEqual(planFromTree(files({ kind: 'pick' }), null).panes, [
+    { kind: 'files', command: '', pick: true },
+  ]);
 });
 
 console.log();

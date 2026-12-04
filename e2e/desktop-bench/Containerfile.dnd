@@ -1,0 +1,11 @@
+# The bench image plus python3-gi, for the `osdrop` scenario: a small GTK window that
+# offers a file the way a file manager does (text/uri-list), so a drop from outside Rite
+# can be made with the real pointer under Xvfb.
+#
+#   podman build -t localhost/rite-ime-dnd:local -f e2e/desktop-bench/Containerfile.dnd .
+#   RITE_BENCH_IMAGE=localhost/rite-ime-dnd:local RITE_BENCH_NET=host \
+#     sh e2e/desktop-bench/run.sh osdrop
+FROM localhost/rite-ime:local
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3-gi gir1.2-gtk-3.0 \
+ && rm -rf /var/lib/apt/lists/*

@@ -172,7 +172,7 @@ check('nothing else decides what newTabCwd means', () => {
   // itself stands — silently, and nowhere anybody asked for. The home directory is the
   // answer there, which is what no pane at all gives.
   assert.ok(
-    /standing\?\.session\.connectionId === 'local' \? standing\.session\.id : undefined/.test(
+    /standingSession\?\.connectionId === 'local' \? standingSession\.id : undefined/.test(
       workspace,
     ),
     'Workspace follows a pane whose directory is not on this machine',

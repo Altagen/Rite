@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.11"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.85"
 authors = ["Ange Cesari"]
@@ -33,6 +33,7 @@ zeroize = { version = "1.8", features = ["derive", "serde"] }
 
 # SSH
 russh = "0.65"
+russh-sftp = "4"
 
 # FTP (for future use)
 suppaftp = "10.0"

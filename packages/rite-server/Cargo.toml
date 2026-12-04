@@ -21,6 +21,10 @@ rustls-pki-types = "1"
 webpki-roots = "1"
 sha2 = "0.11"
 futures-util = "0.3"
+tokio-util = { version = "0.7", features = ["io", "io-util"] }
+# The archive path (ADR 0034 §6): a folder packed and unpacked on the fly, as a stream.
+tar = "0.4"
+flate2 = "1"
 zeroize = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }

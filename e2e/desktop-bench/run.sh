@@ -58,8 +58,14 @@ mkdir -p "$BENCH/.home" "$BENCH/out"
 # Agent sessions, shaped like real ones, for a manager that has to be LOOKED at rather
 # than asserted. Behind a flag because every other scenario wants an empty machine.
 [ -n "${RITE_BENCH_AGENTS:-}" ] && sh "$BENCH/seed-agents.sh" "$BENCH/.home"
+# A vault made beforehand (e2e/test-window.sh's data directory), to watch the window open it.
+[ -n "${RITE_BENCH_SEED_DATA:-}" ] && mkdir -p "$BENCH/.home/.local/share" \
+  && cp -r "$RITE_BENCH_SEED_DATA/rite" "$BENCH/.home/.local/share/rite" \
+  && rm -f "$BENCH/.home/.local/share/rite/rite.lock"
 
-exec podman run --rm \
+# RITE_BENCH_NET=host shares the host's network, so the window reaches the SSH harness
+# on 127.0.0.1:2222 (`sh e2e/harness-up.sh`) — what the `files` scenario connects to.
+exec podman run --rm ${RITE_BENCH_NET:+--network="$RITE_BENCH_NET"} \
   -v "$REPO":/workspace:Z \
   -v "$DIST":/dist:Z \
   -v "$BENCH/.home":/bench:Z \

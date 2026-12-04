@@ -8,6 +8,8 @@ import type {
   AgentConversation,
   AgentPaneNode,
   AnyPaneNode,
+  FilesPaneNode,
+  FilesSide,
   LeafPaneNode,
   TerminalPaneNode,
   SplitPaneNode,
@@ -76,6 +78,37 @@ export function createTerminalPane(session: TerminalSession, isFocused = false):
 /**
  * Create an agent pane node: a resumed conversation and the session it runs in.
  */
+/** A files pane (ADR 0034) on one side, at `startPath` or home. */
+export function createFilesPane(
+  side: FilesSide,
+  isFocused = false,
+  startPath?: string,
+): FilesPaneNode {
+  return {
+    id: generateId(),
+    type: 'files',
+    side,
+    isFocused,
+    ...(startPath ? { startPath } : {}),
+  };
+}
+
+/** The tree with leaf `id` replaced by what `fn` makes of it; the same tree when absent. */
+export function updateLeaf(
+  tree: LayoutTree,
+  id: string,
+  fn: (leaf: LeafPaneNode) => LeafPaneNode,
+): LayoutTree {
+  const walk = (node: AnyPaneNode): AnyPaneNode => {
+    if (isLeaf(node)) return node.id === id ? fn(node) : node;
+    const [a, b] = node.children;
+    const first = walk(a);
+    const second = walk(b);
+    return first === a && second === b ? node : { ...node, children: [first, second] };
+  };
+  return walk(tree as AnyPaneNode) as LayoutTree;
+}
+
 export function createAgentPane(
   session: TerminalSession,
   agent: AgentConversation,
@@ -170,7 +203,8 @@ export function splitPane(
   tree: LayoutTree,
   paneId: string,
   direction: SplitDirection,
-  newSession: TerminalSession,
+  /** A session for a new terminal pane, or a pane already made (a files pane). */
+  newSession: TerminalSession | { pane: LeafPaneNode },
   options: SplitOptions = {},
 ): LayoutTree {
   if (!tree) return null;
@@ -178,7 +212,11 @@ export function splitPane(
   if (tree.id === paneId && isLeaf(tree)) {
     // Found the pane to split - replace it with a split container
     const existingPane: LeafPaneNode = { ...tree, isFocused: false };
-    const newPane = createTerminalPane(newSession, true); // New pane gets focus
+    // The new pane gets focus.
+    const newPane =
+      'pane' in newSession
+        ? { ...newSession.pane, isFocused: true }
+        : createTerminalPane(newSession, true);
 
     // Out-of-range ratios are refused at the file's edge with a line number; anything
     // that reaches here is clamped to what the drag handle allows rather than laying
@@ -494,12 +532,9 @@ export function updateSession(
   if (!tree) return null;
 
   if (isLeaf(tree)) {
-    const session = paneSession(tree);
-    if (session && session.id === sessionId) {
-      return {
-        ...tree,
-        session: updater(session),
-      };
+    // Only a leaf that holds a session has one to update; a files pane holds none.
+    if ('session' in tree && tree.session.id === sessionId) {
+      return { ...tree, session: updater(tree.session) };
     }
     return tree;
   }

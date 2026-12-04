@@ -27,6 +27,8 @@ interface LibrarySidebarProps {
   onEdit: (connection: ConnectionInfo) => void;
   onDelete: (connection: ConnectionInfo) => void;
   onConnect: (connection: ConnectionInfo) => void;
+  /** Browse a machine's files (ADR 0034). */
+  onFiles?: (connection: ConnectionInfo) => void;
   onForward?: (connection: ConnectionInfo) => void; // open the port-forwarding panel
   onMoveMachine?: (connection: ConnectionInfo) => void; // move to another folder (collection ctx)
   // ADR 0016: open a collection in the main area (accounts context only).
@@ -553,6 +555,7 @@ function MachineRow({
   onMove,
   onDelete,
   onConnect,
+  onFiles,
   onForward,
 }: {
   connection: ConnectionInfo;
@@ -564,6 +567,7 @@ function MachineRow({
   onMove?: () => void;
   onDelete: () => void;
   onConnect: () => void;
+  onFiles?: () => void;
   onForward?: () => void;
 }) {
   const { t } = useTranslation();
@@ -636,6 +640,30 @@ function MachineRow({
         >
           <IconPlay className="h-3.5 w-3.5" />
         </button>
+        {onFiles && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onFiles();
+            }}
+            aria-label={t('files.open')}
+            title={t('files.openTitle')}
+            data-testid="lib-files"
+          >
+            <svg
+              className="h-3.5 w-3.5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinejoin="round"
+                d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"
+              />
+            </svg>
+          </button>
+        )}
         <button
           onClick={(e) => {
             e.stopPropagation();
@@ -868,6 +896,7 @@ export function LibrarySidebar({
   onEdit,
   onDelete,
   onConnect,
+  onFiles,
   onForward,
   onMoveMachine,
   onOpenCollection,
@@ -916,6 +945,7 @@ export function LibrarySidebar({
       onMove={onMoveMachine ? () => onMoveMachine(c) : undefined}
       onDelete={() => onDelete(c)}
       onConnect={() => onConnect(c)}
+      onFiles={onFiles ? () => onFiles(c) : undefined}
       onForward={onForward ? () => onForward(c) : undefined}
     />
   );

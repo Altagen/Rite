@@ -218,7 +218,7 @@ impl HostKeyTrust {
 }
 
 /// SSH Client Handler with host key verification
-struct SshClientHandler {
+pub(crate) struct SshClientHandler {
     db: Arc<SqlitePool>,
     host: String,
     port: u16,
@@ -778,7 +778,7 @@ async fn open_jump_tunnel(
 /// open). Shared by interactive sessions (which then open a shell channel) and
 /// port forwards (which open direct-tcpip channels).
 #[allow(clippy::too_many_arguments)]
-async fn establish_authenticated_handle(
+pub(crate) async fn establish_authenticated_handle(
     connection: &Connection,
     auth_method: &AuthMethod,
     events: SharedEvents,
@@ -1315,6 +1315,8 @@ pub struct SessionManager {
     sessions: Arc<Mutex<HashMap<SessionId, Session>>>,
     /// Running local port forwards, keyed by forward id.
     forwards: Arc<Mutex<HashMap<String, PortForward>>>,
+    /// Open SFTP sessions (ADR 0034), by id. Shared: several requests use one at once.
+    sftp: Arc<Mutex<HashMap<String, Arc<crate::sftp::SftpConnection>>>>,
     db: Database,
     auth: crate::auth::AuthManager,
 }
@@ -1324,6 +1326,7 @@ impl SessionManager {
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             forwards: Arc::new(Mutex::new(HashMap::new())),
+            sftp: Arc::new(Mutex::new(HashMap::new())),
             db,
             auth,
         }
@@ -1495,6 +1498,74 @@ impl SessionManager {
     /// can answer for it — for a session that has gone, and on any platform that will not
     /// say (see `LocalSession::shell_cwd`). Every one of those is the same answer to the
     /// caller: open where you would have.
+    /// Open an SFTP session on a saved machine (ADR 0034): the same resolution a terminal
+    /// uses — vault record, session secret, jump chain, host-key owner. Returns the
+    /// session id and the directory it starts in.
+    pub async fn open_sftp(
+        &self,
+        connection_id: &str,
+        events: SharedEvents,
+        interactive: Option<SharedInteractive>,
+        session_secret: Option<String>,
+        owner: &str,
+    ) -> Result<(String, String)> {
+        let (connection, auth_method) = self.resolve_saved(connection_id).await?;
+        let auth_method = match session_secret {
+            Some(secret) => auth_method.with_session_secret(secret),
+            None => auth_method,
+        };
+        let jumps = self.resolve_jump_chain(connection.jump.as_deref()).await?;
+        self.open_sftp_with(connection, auth_method, events, interactive, jumps, owner)
+            .await
+    }
+
+    /// Open an SFTP session on a connection resolved elsewhere — the remote-context path,
+    /// where the record comes from the instance's vault rather than this database.
+    pub async fn open_sftp_with(
+        &self,
+        connection: Connection,
+        auth_method: AuthMethod,
+        events: SharedEvents,
+        interactive: Option<SharedInteractive>,
+        jumps: Vec<(Connection, AuthMethod)>,
+        owner: &str,
+    ) -> Result<(String, String)> {
+        let conn = crate::sftp::SftpConnection::connect(
+            &connection,
+            &auth_method,
+            events,
+            Arc::new(self.db.pool().clone()),
+            HostKeyTrust::of(owner),
+            interactive,
+            &jumps,
+        )
+        .await?;
+        let (id, home) = (conn.id.clone(), conn.home.clone());
+        self.sftp.lock().await.insert(id.clone(), Arc::new(conn));
+        Ok((id, home))
+    }
+
+    /// An open SFTP session, shared.
+    pub async fn sftp(&self, id: &str) -> Option<Arc<crate::sftp::SftpConnection>> {
+        self.sftp.lock().await.get(id).cloned()
+    }
+
+    pub async fn has_sftp(&self, id: &str) -> bool {
+        self.sftp.lock().await.contains_key(id)
+    }
+
+    /// Close an SFTP session. The connection goes when the last request using it ends.
+    pub async fn close_sftp(&self, id: &str) -> bool {
+        let conn = self.sftp.lock().await.remove(id);
+        match conn {
+            Some(conn) => {
+                conn.close().await;
+                true
+            }
+            None => false,
+        }
+    }
+
     pub async fn local_cwd(&self, session_id: &SessionId) -> Option<std::path::PathBuf> {
         let sessions = self.sessions.lock().await;
         match sessions.get(session_id) {
