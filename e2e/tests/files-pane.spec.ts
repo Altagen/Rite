@@ -1,5 +1,6 @@
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
-import { mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { ensureCollection, createMachine } from './support/localVault';
 
 /**
@@ -68,8 +69,8 @@ test('desktop: this computer and the machine side by side, a drag and a send bet
     await createMachine(request, collection, { name: machine });
 
     // Something on "this computer" to send.
-    const localDir = `${E2E_HOME}/files-e2e-${stamp}`;
-    mkdirSync(localDir, { recursive: true });
+    // mkdtemp, not a fixed path under /tmp another user could have planted a link at.
+    const localDir = mkdtempSync(join(E2E_HOME, 'files-e2e-'));
     writeFileSync(`${localDir}/from-local.txt`, 'made on this computer\n');
 
     await asDesktop(page);
@@ -92,7 +93,7 @@ test('desktop: this computer and the machine side by side, a drag and a send bet
 
     // The local pane opens at this computer's home; the file is one folder down.
     await expect(localPane(page).getByTestId('files-path')).toContainText('rite-e2e-home');
-    await row(localPane(page), `files-e2e-${stamp}`).dblclick();
+    await row(localPane(page), basename(localDir)).dblclick();
     await expect(row(localPane(page), 'from-local.txt')).toBeVisible();
 
     // Drag the local file onto the machine's pane: it lands in the directory shown.
@@ -256,10 +257,11 @@ test('desktop: a folder travels with what it holds, and a taken name asks once',
     const collection = await ensureCollection(request, 'e2e-files');
     const machineId = await createMachine(request, collection, { name: machine });
 
-    const folder = `bundle-${stamp}`;
-    mkdirSync(`${E2E_HOME}/${folder}/sub`, { recursive: true });
-    writeFileSync(`${E2E_HOME}/${folder}/a.txt`, 'aaa\n');
-    writeFileSync(`${E2E_HOME}/${folder}/sub/b.txt`, 'bbbb\n');
+    const bundle = mkdtempSync(join(E2E_HOME, 'bundle-'));
+    const folder = basename(bundle);
+    mkdirSync(join(bundle, 'sub'));
+    writeFileSync(join(bundle, 'a.txt'), 'aaa\n');
+    writeFileSync(join(bundle, 'sub/b.txt'), 'bbbb\n');
 
     await asDesktop(page);
     await openFiles(page, machine);
@@ -303,7 +305,7 @@ test('desktop: a folder travels with what it holds, and a taken name asks once',
       });
     }
     await request.delete(`/api/sftp/${opened.sftpId}`);
-    rmSync(`${E2E_HOME}/${folder}`, { recursive: true });
+    rmSync(bundle, { recursive: true });
   });
 });
 
@@ -467,11 +469,8 @@ test('one side split into several machines, and a machine view laid over the pan
 test('desktop: this computer twice, files moved from one folder to another — by the button and by a Shift drag', async ({
   page,
 }) => {
-  const stamp = Date.now();
-  const from = `${E2E_HOME}/move-from-${stamp}`;
-  const to = `${E2E_HOME}/move-to-${stamp}`;
-  mkdirSync(from, { recursive: true });
-  mkdirSync(to, { recursive: true });
+  const from = mkdtempSync(join(E2E_HOME, 'move-from-'));
+  const to = mkdtempSync(join(E2E_HOME, 'move-to-'));
   writeFileSync(`${from}/by-button.txt`, 'button\n');
   writeFileSync(`${from}/by-drag.txt`, 'drag\n');
   try {

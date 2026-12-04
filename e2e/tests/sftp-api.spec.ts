@@ -10,7 +10,9 @@ import {
   existsSync,
   readFileSync,
   symlinkSync,
+  mkdtempSync,
 } from 'node:fs';
+import { basename, join } from 'node:path';
 import { ensureCollection, createMachine } from './support/localVault';
 
 /**
@@ -169,7 +171,10 @@ test('a cancelled transfer leaves nothing behind, not even its temporary file', 
   const home = process.env.RITE_E2E_HOME ?? '/tmp/rite-e2e-home';
   const before = await hostKeyMode(request);
   await request.put('/api/settings/host_key_verification_mode', { data: { value: 'accept' } });
-  const big = `${home}/cancel-me-${Date.now()}.bin`;
+  // A directory of its own, created by mkdtemp: a fixed path under /tmp is one another
+  // user could have planted a link at first.
+  const dir = mkdtempSync(join(home, 'cancel-'));
+  const big = join(dir, `cancel-me-${Date.now()}.bin`);
   // 300 MB, sparse: long enough to cancel mid-way, nothing to write up front.
   const fd = openSync(big, 'w');
   ftruncateSync(fd, 300 * 1024 * 1024);
@@ -209,7 +214,7 @@ test('a cancelled transfer leaves nothing behind, not even its temporary file', 
     expect(listing.entries.map((e) => e.name)).not.toContain(`.${name}.rite-part`);
     await request.delete(`/api/sftp/${sftpId}`);
   } finally {
-    rmSync(big, { force: true });
+    rmSync(dir, { recursive: true, force: true });
     if (before)
       await request.put('/api/settings/host_key_verification_mode', { data: { value: before } });
   }
@@ -222,10 +227,8 @@ test('a move: a rename on one machine, a copy then a delete between two, the ori
   const before = await hostKeyMode(request);
   await request.put('/api/settings/host_key_verification_mode', { data: { value: 'accept' } });
   const stamp = Date.now();
-  const a = `${home}/move-a-${stamp}`;
-  const b = `${home}/move-b-${stamp}`;
-  mkdirSync(a, { recursive: true });
-  mkdirSync(b, { recursive: true });
+  const a = mkdtempSync(join(home, 'move-a-'));
+  const b = mkdtempSync(join(home, 'move-b-'));
   try {
     const transfer = (data: object) => request.post('/api/transfers', { data });
     const waitDone = async (id: string) =>
@@ -352,11 +355,10 @@ test('a folder of many files travels as one tar.gz stream, both ways and machine
   const before = await hostKeyMode(request);
   await request.put('/api/settings/host_key_verification_mode', { data: { value: 'accept' } });
   const stamp = Date.now();
-  const tree = `tree-${stamp}`;
-  const src = `${home}/${tree}`;
-  const back = `${home}/back-${stamp}`;
+  const src = mkdtempSync(join(home, 'tree-'));
+  const tree = basename(src);
+  const back = mkdtempSync(join(home, 'back-'));
   mkdirSync(`${src}/nested/deeper`, { recursive: true });
-  mkdirSync(back, { recursive: true });
   for (let i = 0; i < 250; i++) writeFileSync(`${src}/f-${i}.txt`, `file ${i}\n`);
   writeFileSync(`${src}/nested/deeper/end.txt`, 'the end\n');
   try {
@@ -514,9 +516,11 @@ test('hostile names and links: no command runs from a name, and a link is refuse
   // Quotes, a command substitution, a separator and an option-looking start: every way a
   // name could leave the quoting of the `tar` line run on the machine.
   const evil = `-x it's $(touch pwned-${stamp}) ; touch pwned2-${stamp}`;
-  const src = `${home}/${evil}`;
-  const link = `${home}/link-${stamp}`;
-  mkdirSync(src, { recursive: true });
+  // The hostile name inside a directory of our own (mkdtemp), the name itself unchanged.
+  const parent = mkdtempSync(join(home, 'evil-'));
+  const src = join(parent, evil);
+  const link = join(parent, `link-${stamp}`);
+  mkdirSync(src);
   writeFileSync(`${src}/inside.txt`, 'inside\n');
   symlinkSync('/etc', link);
   try {
@@ -573,8 +577,7 @@ test('hostile names and links: no command runs from a name, and a link is refuse
     });
     await request.delete(`/api/sftp/${sftpId}`);
   } finally {
-    rmSync(src, { recursive: true, force: true });
-    rmSync(link, { force: true });
+    rmSync(parent, { recursive: true, force: true });
     if (before)
       await request.put('/api/settings/host_key_verification_mode', { data: { value: before } });
   }
