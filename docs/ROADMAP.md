@@ -534,6 +534,10 @@ After 0.3.0:
 - [ ] Rename split presets ("Préréglages") to what they do — opening a pane that runs a
       command ("Lanceurs"?), with the `preset =` key of layouts migrated
 - [ ] SCP as a fallback for a server without `sftp-server`
+- [ ] Edit a remote file from the files view (right-click "Edit", without downloading it
+      first): an editor pane kind beside terminal, agent and files — CodeMirror 6, syntax by
+      extension, search, saved over SFTP (temporary name, renamed into place), refusing to
+      overwrite a file that changed on the machine since it was opened
 - [ ] A cap on concurrent transfers per member of an instance, so one member cannot tie
       up the server's bandwidth or its sessions
 - [ ] Dragging a file out of Rite onto the operating system (WebKitGTK has no reliable way)
