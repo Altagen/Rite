@@ -34,7 +34,9 @@ use tokio::sync::broadcast;
 mod assets;
 pub mod config;
 mod probe;
+mod sftp_api;
 mod tls_pin;
+mod transfers;
 mod vault_conn;
 mod ws_events;
 use ws_events::{KbdRegistry, WsInteractiveAuth, WsSessionEvents};
@@ -59,6 +61,10 @@ pub struct ServerState {
     /// bearer token) instead of the loopback launch token. Mutually exclusive
     /// with `token` in practice (local shell vs shared server).
     pub accounts: bool,
+    /// This computer's disk is served (ADR 0034): the files of the machine the server runs
+    /// on. Only the desktop shell turns it on, for its own in-process server — a server on
+    /// its own, a container above all, never shows its disk, with or without accounts.
+    pub local_disk: bool,
     /// Settings the operator declared as code (ADR 0020). Empty in every deployment that
     /// has not asked for it, which is why the resolver below falls through to the database.
     pub config: Arc<config::InstanceConfig>,
@@ -383,6 +389,7 @@ impl ServerState {
             events_tx,
             token: None,
             accounts: false,
+            local_disk: false,
             config: {
                 let loaded = config::InstanceConfig::load()?;
                 Self::apply_core_settings(&loaded);
@@ -489,6 +496,12 @@ impl ServerState {
     /// (loopback Host enforced too). Set by the desktop shell.
     pub fn with_token(mut self, token: impl Into<String>) -> Self {
         self.token = Some(Arc::new(token.into()));
+        self
+    }
+
+    /// Serve this computer's disk: the desktop shell's own server, and nothing else.
+    pub fn with_local_disk(mut self) -> Self {
+        self.local_disk = true;
         self
     }
 
@@ -916,6 +929,34 @@ pub fn build_router(state: ServerState) -> Router {
         .route("/api/labels", get(get_labels))
         .route("/api/admin/labels", put(set_labels))
         .route("/api/terminal/local", post(create_local))
+        // SFTP and the client's own files (ADR 0034).
+        .route("/api/sftp/open", post(sftp_api::open))
+        .route("/api/sftp/open-quick", post(sftp_api::open_quick))
+        .route("/api/sftp/{id}", delete(sftp_api::close))
+        .route("/api/sftp/{id}/list", get(sftp_api::list))
+        .route("/api/sftp/{id}/download", get(sftp_api::download))
+        .route(
+            "/api/sftp/{id}/download-ticket",
+            post(sftp_api::download_ticket),
+        )
+        .route("/api/sftp/{id}/fetch", get(sftp_api::fetch))
+        .route("/api/sftp/{id}/upload", put(sftp_api::upload))
+        .route("/api/sftp/{id}/mkdir", post(sftp_api::mkdir))
+        .route("/api/sftp/{id}/rename", post(sftp_api::rename))
+        .route("/api/sftp/{id}/chmod", post(sftp_api::chmod))
+        .route("/api/sftp/{id}/touch", post(sftp_api::touch))
+        .route("/api/sftp/{id}/delete", post(sftp_api::remove))
+        .route("/api/files/local/list", get(sftp_api::local_list))
+        .route("/api/files/local/mkdir", post(sftp_api::local_mkdir))
+        .route("/api/files/local/rename", post(sftp_api::local_rename))
+        .route("/api/files/local/chmod", post(sftp_api::local_chmod))
+        .route("/api/files/local/touch", post(sftp_api::local_touch))
+        .route("/api/files/local/delete", post(sftp_api::local_remove))
+        .route(
+            "/api/transfers",
+            post(transfers::start).get(transfers::list),
+        )
+        .route("/api/transfers/{id}", delete(transfers::cancel))
         .route("/api/terminal/preconnect", post(run_preconnect))
         .route("/api/forwards", get(list_forwards).post(start_forward))
         .route("/api/forwards/quick", post(start_quick_forward))
@@ -1084,7 +1125,7 @@ async fn guard(State(state): State<ServerState>, mut req: Request, next: Next) -
 
     // Shared server (ADR 0010): a valid session is required, except for the
     // public auth endpoints (prelogin/login/bootstrap/logout/mode) and health.
-    if is_api && state.accounts && !is_public_server_path(&path) {
+    if is_api && state.accounts && !is_public_server_path(&path) && !is_ticket_fetch(&path) {
         let user = match extract_token(&req) {
             Some(token) => {
                 match rite_core::server_auth::validate_session(state.db.pool(), &token).await {
@@ -1246,6 +1287,25 @@ async fn served_locally(state: &ServerState, path: &str) -> bool {
     {
         return true;
     }
+    // SFTP opens where SSH opens (ADR 0034 §3): from the client, with the client's vault.
+    // A session this server holds is driven here; one it does not hold is not its own.
+    if let Some(rest) = path.strip_prefix("/api/sftp") {
+        return match rest {
+            "/open" | "/open-quick" => true,
+            _ => {
+                let id = rest.trim_start_matches('/').split('/').next().unwrap_or("");
+                !id.is_empty() && state.sessions.has_sftp(id).await
+            }
+        };
+    }
+    // The client's own disk, and copies that touch it or relay between machines, are the
+    // client's (ADR 0034 §2, §5): never the instance's.
+    if path.starts_with("/api/files/")
+        || path == "/api/transfers"
+        || path.starts_with("/api/transfers/")
+    {
+        return true;
+    }
     let Some(rest) = path.strip_prefix("/api/terminal") else {
         return false;
     };
@@ -1353,6 +1413,17 @@ fn is_public_server_path(path: &str) -> bool {
             | "/api/server/register"
             | "/api/server/logout"
     )
+}
+
+/// `/api/sftp/{id}/fetch`, exactly: a download whose ticket is its credential (a plain link
+/// cannot carry the bearer token). Matched by segments, so nothing that merely begins
+/// like it is let through.
+fn is_ticket_fetch(path: &str) -> bool {
+    let mut parts = path.trim_start_matches("/api/sftp/").split('/');
+    path.starts_with("/api/sftp/")
+        && parts.next().is_some_and(|id| !id.is_empty())
+        && parts.next() == Some("fetch")
+        && parts.next().is_none()
 }
 
 /// Pull the bearer token from the Authorization header, or the `token` query
@@ -6886,6 +6957,73 @@ mod tests {
         ServerState::new(&dir.path().join("vault.db"))
             .await
             .unwrap()
+    }
+
+    /// A server on its own never shows its disk (ADR 0034): a container without accounts
+    /// refuses this computer's files exactly as an instance with accounts does. Only the
+    /// desktop shell's server, which turns `local_disk` on, lists them.
+    #[tokio::test]
+    async fn this_computers_disk_is_the_desktops_alone() {
+        let ask = |app: axum::Router, method: Method, path: &'static str, body: &'static str| async move {
+            app.oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("host", "127.0.0.1")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+        };
+        let transfer = r#"{"from":{"side":"local","path":"/etc/hostname"},"to":{"side":"local","dir":"/tmp"}}"#;
+        for (who, app) in [
+            ("a container", build_router(test_state().await)),
+            (
+                "an instance",
+                build_router(test_state().await.with_accounts().with_local_disk()),
+            ),
+        ] {
+            for (method, path, body) in [
+                (Method::GET, "/api/files/local/list", ""),
+                (
+                    Method::POST,
+                    "/api/files/local/mkdir",
+                    r#"{"dir":"/tmp","name":"x"}"#,
+                ),
+                (
+                    Method::POST,
+                    "/api/files/local/delete",
+                    r#"{"path":"/tmp/x"}"#,
+                ),
+                (Method::POST, "/api/transfers", transfer),
+            ] {
+                let status = ask(app.clone(), method, path, body).await;
+                // An instance answers 401 before anything (no session sent); either way, no disk.
+                assert!(
+                    status == StatusCode::FORBIDDEN || status == StatusCode::UNAUTHORIZED,
+                    "{who}: {path} gave {status}"
+                );
+            }
+        }
+        // The desktop's server lists it.
+        let desktop = build_router(test_state().await.with_local_disk());
+        assert_eq!(
+            ask(desktop, Method::GET, "/api/files/local/list", "").await,
+            StatusCode::OK
+        );
+    }
+
+    #[test]
+    fn only_the_ticket_fetch_skips_the_session() {
+        assert!(is_ticket_fetch("/api/sftp/abc/fetch"));
+        assert!(!is_ticket_fetch("/api/sftp/abc/fetch/more"));
+        assert!(!is_ticket_fetch("/api/sftp//fetch"));
+        assert!(!is_ticket_fetch("/api/sftp/abc/download"));
+        assert!(!is_ticket_fetch("/api/sftp/abc/fetchx"));
+        assert!(!is_ticket_fetch("/api/files/abc/fetch"));
     }
 
     /// The rule reaches the ROUTE, not just the function (#394).

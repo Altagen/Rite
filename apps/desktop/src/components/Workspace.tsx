@@ -13,7 +13,13 @@ import { askConfirm } from '../utils/confirmPrompt';
 import { createPortal } from 'react-dom';
 import { Backend } from '../utils/backend';
 import { disposeAllPanes, paneKind } from '../panes/registry';
-import { planLayout, NEW_TAB_CWD_HOME, type Layout, type TabPlan } from '../store/layoutsFormat';
+import {
+  planLayout,
+  NEW_TAB_CWD_HOME,
+  type Layout,
+  type LayoutPane,
+  type TabPlan,
+} from '../store/layoutsFormat';
 // Reading a live pane tree back into a plan, so a duplicate goes through the same
 // opener a layout does rather than a second tree-walker.
 import { planFromTree } from '../store/tabPlan';
@@ -40,7 +46,7 @@ import { MemberPicker } from './MemberPicker';
 import { BoardModal } from './BoardModal';
 import { CollectionEditDialog } from './CollectionEditDialog';
 import { CollectionFolderDialog } from './CollectionFolderDialog';
-import { IconTerminal, IconBolt, IconLock, IconChevronDown } from './icons';
+import { IconTerminal, IconBolt, IconLock, IconChevronDown, IconFolder } from './icons';
 import { LibraryFolderDialog } from './LibraryFolderDialog';
 import { MoveToFolderDialog } from './MoveToFolderDialog';
 import { MoveMachineDialog } from './MoveMachineDialog';
@@ -82,17 +88,30 @@ import { VaultRemoveDialog } from './VaultRemoveDialog';
 import { CreateVaultDialog } from './CreateVaultDialog';
 import { transport } from '../utils/transport';
 import { Toast } from './Toast';
+import { FilesMachines, FilesSessions } from '../utils/filesSessions';
+import { TransfersPanel } from './TransfersPanel';
 import { ErrorBoundary } from './ErrorBoundary';
-import { AnyPaneNode, SplitDirection, Tab, type SplitTarget } from '../types/pane';
+import {
+  AnyPaneNode,
+  SplitDirection,
+  Tab,
+  type FilesSide,
+  type LeafPaneNode,
+  type SplitTarget,
+} from '../types/pane';
 import {
   createTerminalPane,
   createAgentPane,
+  createFilesPane,
+  updateLeaf,
+  createSplitPane,
   splitPane,
   closePane,
   setFocusedPane,
   updateSplitRatio,
   getFocusedPane,
   getAllPanes,
+  getAllSessions,
   getSessionsInPane,
   extractPane,
   reorganizePane,
@@ -238,10 +257,9 @@ export function Workspace({
   const broadcastTab = useBroadcast((s) => s.tabId);
   const toggleBroadcast = useBroadcast((s) => s.toggle);
   const retargetBroadcast = useBroadcast((s) => s.retarget);
+  // Sessions, not panes: a files pane holds none and takes no keystrokes.
   const activeSessions = (tabId: string | null) =>
-    getAllPanes(tabGroups.find((t) => t.id === tabId)?.paneTree ?? null).map(
-      (pane) => pane.session.id,
-    );
+    getAllSessions(tabGroups.find((t) => t.id === tabId)?.paneTree ?? null).map((s) => s.id);
   useShortcut(
     'terminal.broadcast',
     () => activeTabId && toggleBroadcast(activeTabId, activeSessions(activeTabId)),
@@ -253,9 +271,9 @@ export function Workspace({
     // render, so listing it as a dependency would run this on every render — and leaving
     // it out would be a lie the linter is right to refuse. `tabGroups` is what changes
     // when a pane opens or closes, which is the only thing that can make the list wrong.
-    const sessions = getAllPanes(
+    const sessions = getAllSessions(
       tabGroups.find((t) => t.id === broadcastTab)?.paneTree ?? null,
-    ).map((pane) => pane.session.id);
+    ).map((s) => s.id);
     retargetBroadcast(broadcastTab, sessions);
   }, [broadcastTab, tabGroups, retargetBroadcast]);
 
@@ -813,6 +831,76 @@ export function Workspace({
     }
   };
 
+  // Files panes open machines through whichever source this context uses (ADR 0034).
+  useEffect(() => {
+    const open = conns.openFiles;
+    FilesSessions.setOpener(
+      open
+        ? (id: string) => {
+            const c = conns.connections.find((x) => x.id === id);
+            if (!c) return Promise.reject(new Error('connection is not available'));
+            return open(c);
+          }
+        : null,
+    );
+  }, [conns.openFiles, conns.connections]);
+
+  // The machines a files pane's picker offers, and the way a pane changes what it shows.
+  useEffect(() => {
+    FilesMachines.set(
+      conns.connections
+        .filter((c) => c.protocol !== 'Local')
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          username: c.username,
+          hostname: c.hostname,
+          port: c.port,
+          collectionName: c.collectionName,
+          color: c.color,
+        })),
+    );
+  }, [conns.connections]);
+  useEffect(() => {
+    FilesSessions.setSideSetter((paneId, side) =>
+      setTabGroups((prev) =>
+        prev.map((tab) => {
+          const paneTree = updateLeaf(tab.paneTree, paneId, (leaf) =>
+            leaf.type === 'files' ? { ...leaf, side, startPath: undefined } : leaf,
+          );
+          return paneTree === tab.paneTree ? tab : { ...tab, paneTree };
+        }),
+      ),
+    );
+    return () => FilesSessions.setSideSetter(null);
+  }, []);
+
+  /**
+   * The files view (ADR 0034): two panes, each choosing what it shows. On the desktop the
+   * left one starts on this computer; in a browser, which has no local side, both pick a
+   * machine. From a machine's row, that machine is on the right, already open.
+   */
+  const handleOpenFiles = (connection?: ConnectionInfo) => {
+    const right = createFilesPane(
+      connection
+        ? { kind: 'remote', connectionId: connection.id, connectionName: connection.name }
+        : { kind: 'pick' },
+      true,
+    );
+    const left = createFilesPane(isNativeShell() ? { kind: 'local' } : { kind: 'pick' });
+    const newTab: Tab = {
+      id: crypto.randomUUID(),
+      name: connection ? `${t('files.open')} — ${connection.name}` : t('files.open'),
+      paneTree: createSplitPane('horizontal', left, right),
+    };
+    setTabGroups((prev) => [...prev, newTab]);
+    setActiveTabId(newTab.id);
+    setMainView('terminal');
+  };
+
+  // The palette's way to the files view (ADR 0034); no chord unless one is set.
+  useShortcut('files.open', () => handleOpenFiles(), true);
+
   // Helper function to create a new tab group with a terminal session
   const addTerminalToTree = (session: TerminalSession) => {
     const newPane = createTerminalPane(session, true);
@@ -1214,6 +1302,12 @@ export function Workspace({
   // modal; the connection only proceeds when it exits 0.
   const handleConnect = async (connection: ConnectionInfo) => {
     if (!(await runPreconnect(connection))) return;
+    // A machine declared SFTP is a place for files, not a shell: opening it opens the
+    // files view on it (ADR 0034). Its hook ran first, as for any other way in.
+    if (connection.protocol.toLowerCase() === 'sftp') {
+      handleOpenFiles(connection);
+      return;
+    }
     await doConnect(connection);
   };
 
@@ -1302,10 +1396,17 @@ export function Workspace({
     setHostKeyBusy(true);
     try {
       await Backend.Ssh.acceptHostKey(hostKeyPrompt.host, hostKeyPrompt.port);
+      const { host, port } = hostKeyPrompt;
       setHostKeyPrompt(null);
-      if (lastConnectionRef.current) {
+      // Whatever was waiting on this key retries: a files pane listens for this (ADR 0034).
+      window.dispatchEvent(new CustomEvent('rite-host-key-accepted', { detail: { host, port } }));
+      const last = lastConnectionRef.current;
+      // The terminal retries only if the prompt was its own. A files pane raises the same
+      // prompt, and retrying the last terminal connection then opened a terminal nobody
+      // asked for — on another machine, if that is where the last one went.
+      if (last && last.hostname === host && last.port === port) {
         // Pre-connect already ran before the host-key prompt — go straight to SSH.
-        await doConnect(lastConnectionRef.current);
+        await doConnect(last);
       }
     } catch (error) {
       console.error('[Workspace] Failed to accept host key:', error);
@@ -1360,7 +1461,8 @@ export function Workspace({
     // another computer, so there is nothing here to follow and the home directory answers
     // instead — the same as no pane at all. Passing its id would have the server find no
     // local session and start the shell wherever Rite stands, which is nobody's directory.
-    const following = standing?.session.connectionId === 'local' ? standing.session.id : undefined;
+    const standingSession = standing && 'session' in standing ? standing.session : undefined;
+    const following = standingSession?.connectionId === 'local' ? standingSession.id : undefined;
     const start = newTabCwdStart({
       asked: newTabCwd,
       runsHere: isNativeShell(),
@@ -1508,12 +1610,29 @@ export function Workspace({
       const cutPane = getAllPanes(
         tabGroups.find((t) => t.id === activeTabId)?.paneTree ?? null,
       ).find((pane) => pane.id === paneId);
+      // A files pane splits into another files pane, waiting for its source: one tab can
+      // hold this computer on one side and several machines on the other.
+      if (cutPane?.type === 'files' && !target) {
+        const pane = createFilesPane({ kind: 'pick' });
+        setTabGroups((prev) =>
+          prev.map((tab) =>
+            tab.id === activeTabId
+              ? { ...tab, paneTree: splitPane(tab.paneTree, paneId, direction, { pane }) }
+              : tab,
+          ),
+        );
+        return;
+      }
       // The session is named whatever it is, local or SSH, and the SERVER decides whether
       // it can answer: `local_cwd` matches on a local session and returns nothing for
       // anything else. A matching check here would be the same rule in two places — and
       // the one that cannot be skipped is the server's, because it is the side that can
       // read a directory at all.
-      const newSession = await sessionForTarget(target, undefined, cutPane?.session.id);
+      const newSession = await sessionForTarget(
+        target,
+        undefined,
+        cutPane && 'session' in cutPane ? cutPane.session.id : undefined,
+      );
 
       // Split the pane in the active tab's tree
       setTabGroups((prev) =>
@@ -1557,6 +1676,21 @@ export function Workspace({
    * arrangement is subtle enough that having one implementation of it matters more than
    * the two callers looking different.
    */
+  /**
+   * What a files pane of a plan shows: the machine it names — its hook run once per
+   * machine for the whole plan, as for a terminal — or this computer. A machine that is
+   * not in the library, or whose hook says no, leaves the pane open and waiting for a
+   * source rather than failing the arrangement.
+   */
+  const filesSideFor = async (p: LayoutPane, gate: Map<string, boolean>): Promise<FilesSide> => {
+    if (p.pick) return { kind: 'pick' };
+    const machine = p.machine?.trim();
+    if (!machine) return isNativeShell() ? { kind: 'local' } : { kind: 'pick' };
+    const connection = conns.connections.find((c) => c.name === machine);
+    if (!connection || !(await runPreconnect(connection, gate))) return { kind: 'pick' };
+    return { kind: 'remote', connectionId: connection.id, connectionName: connection.name };
+  };
+
   const openPlans = async (plans: TabPlan[], fallbackName: string) => {
     // One hook per machine for the whole run, however many panes name it.
     const gate = new Map<string, boolean>();
@@ -1579,21 +1713,33 @@ export function Workspace({
         }
       };
 
-      let tree = createTerminalPane(await sessionFor(0), true) as AnyPaneNode;
+      // The pane a plan asks for: a terminal on its session, or a file browser on its side.
+      const leafFor = async (index: number): Promise<LeafPaneNode> => {
+        const p = plan.panes[index];
+        if (p.kind === 'files') return createFilesPane(await filesSideFor(p, gate), false, p.path);
+        return createTerminalPane(await sessionFor(index));
+      };
+
+      let tree = { ...(await leafFor(0)), isFocused: true } as AnyPaneNode;
       const paneIds = new Map<number, string>([[0, tree.id]]);
 
       for (const step of plan.steps) {
         const anchorId = paneIds.get(step.anchor);
         if (!anchorId) continue;
-        const session = await sessionFor(step.pane);
-        const grown = splitPane(tree, anchorId, step.direction, session, {
-          before: step.before,
-          ratio: step.ratio,
-        });
+        const pane = await leafFor(step.pane);
+        const grown = splitPane(
+          tree,
+          anchorId,
+          step.direction,
+          { pane },
+          {
+            before: step.before,
+            ratio: step.ratio,
+          },
+        );
         if (!grown) continue;
         tree = grown;
-        const added = getAllPanes(tree).find((pane) => pane.session.id === session.id);
-        if (added) paneIds.set(step.pane, added.id);
+        paneIds.set(step.pane, pane.id);
       }
 
       opened.push({ id: crypto.randomUUID(), name: plan.tab ?? fallbackName, paneTree: tree });
@@ -2266,6 +2412,17 @@ export function Workspace({
           </button>
         )}
 
+        {/* The files view: two panes, each picking this computer or a machine (ADR 0034). */}
+        <button
+          onClick={() => handleOpenFiles()}
+          className="m-btn m-btn-sm"
+          title={t('files.openTitle')}
+          data-testid="toolbar-files"
+        >
+          <IconFolder className="h-4 w-4" />
+          <span className="hidden md:inline">{t('files.open')}</span>
+        </button>
+
         {/* Quick SSH — hidden when the server forbids it (server-governed capability),
             and when this person hid it. The two are not the same thing: the first is
             a rule, the second is a view, and only the rule decides what is allowed. */}
@@ -2554,6 +2711,7 @@ export function Workspace({
                   onEdit={handleEditConnection}
                   onDelete={handleDeleteConnection}
                   onConnect={handleConnect}
+                  onFiles={handleOpenFiles}
                   onForward={setForwardTarget}
                   onMoveMachine={setMoveMachineTarget}
                   onOpenCollection={handleOpenCollection}
@@ -2694,6 +2852,7 @@ export function Workspace({
                       connection={openMachine}
                       connections={conns.connections}
                       onConnect={handleConnect}
+                      onFiles={handleOpenFiles}
                       onEdit={handleEditConnection}
                       onForward={setForwardTarget}
                       startForward={conns.startForward}
@@ -3183,6 +3342,9 @@ export function Workspace({
       )}
 
       {/* Quick SSH Modal */}
+      {/* Copies between panes, followed while they run (ADR 0034). */}
+      <TransfersPanel />
+
       {/* Raised by `askSecret` from wherever a connection is opened (ADR 0024 §4).
           Mounted once, like the create-vault dialog, for the same reason. */}
       <SecretPrompt />

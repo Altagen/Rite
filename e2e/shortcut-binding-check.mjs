@@ -320,7 +320,7 @@ check('the table carries one, so the optional field is exercised', () => {
   // means shipping something nobody can find.
   assert.deepEqual(
     chordless.map((c) => c.id),
-    ['settings.open', 'terminal.broadcast'],
+    ['settings.open', 'terminal.broadcast', 'files.open'],
   );
 });
 

@@ -1691,8 +1691,287 @@ def scenario_chords(wid):
     shot("chords")
 
 
+def api(method, path, body=None, raw=None, timeout=30):
+    """Call the client's own server from inside the page, with the page's token."""
+    if raw is not None:
+        payload = f", body: {json.dumps(raw)}, headers: {{authorization: 'Bearer ' + window.__RITE_TOKEN__}}"
+    elif body is not None:
+        payload = (", headers: {'content-type': 'application/json', authorization: 'Bearer ' + window.__RITE_TOKEN__},"
+                   f" body: {json.dumps(json.dumps(body))}")
+    else:
+        payload = ", headers: {authorization: 'Bearer ' + window.__RITE_TOKEN__}"
+    return js(
+        f"(async () => {{ const r = await fetch({json.dumps(path)}, {{method: {json.dumps(method)}{payload}}});"
+        " const t = await r.text(); let v = t; try { v = JSON.parse(t); } catch (e) {}"
+        " return {status: r.status, body: v}; })()",
+        timeout=timeout,
+    )
+
+
+def create_local_vault():
+    """A vault through the screens a person meets: the sidebar's button, the dialog's
+    submit, then the master password twice."""
+    click_text("Create local vault")
+    time.sleep(0.8)
+    js(
+        "(() => { const bs = Array.from(document.querySelectorAll('button'))"
+        "   .filter(b => (b.textContent || '').trim() === 'Create vault');"
+        " bs[bs.length - 1]?.click(); })()"
+    )
+    time.sleep(1.5)
+    for sel in ("#password", "#confirmPassword"):
+        js(
+            "(() => { const i = document.querySelector('" + sel + "'); if (!i) return;"
+            " Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')"
+            "   .set.call(i, 'bench-vault-123');"
+            " i.dispatchEvent(new Event('input', { bubbles: true })); })()"
+        )
+        time.sleep(0.3)
+    js("document.querySelector('form button[type=submit]')?.click(); 1")
+    time.sleep(2.5)
+    return js("!!document.querySelector('[data-testid=vault-pastille]')"
+              " && !document.querySelector('[data-testid=vault-primary-action]')")
+
+
+def real_drag(wid, src_selector, dst_selector, shift=False):
+    """Drag with the real pointer, from the middle of one element to the middle of
+    another. WebKitGTK starts an HTML5 drag from GTK's own motion events, so it is a
+    pointer that has to move, in steps, with the button held — not dispatched events."""
+    rects = js(
+        "(() => { const r = (s) => { const e = document.querySelector(s); if (!e) return null;"
+        " const b = e.getBoundingClientRect(); return {x: Math.round(b.left + b.width/2),"
+        " y: Math.round(b.top + b.height/2)}; };"
+        f" return {{src: r({json.dumps(src_selector)}), dst: r({json.dumps(dst_selector)})}}; }})()"
+    )
+    if not rects or not rects["src"] or not rects["dst"]:
+        return False
+    geo = x("xdotool", "getwindowgeometry", "--shell", wid)
+    org = dict(l.split("=", 1) for l in geo.splitlines() if "=" in l)
+    ox, oy = int(org["X"]), int(org["Y"])
+    sx, sy = ox + rects["src"]["x"], oy + rects["src"]["y"]
+    dx, dy = ox + rects["dst"]["x"], oy + rects["dst"]["y"]
+    subprocess.run(["xdotool", "mousemove", str(sx), str(sy)], check=False)
+    subprocess.run(["xdotool", "mousedown", "1"], check=False)
+    time.sleep(0.3)
+    steps = 12
+    for i in range(1, steps + 1):
+        # Shift goes down once the drag is under way: held before the button, the engine
+        # takes it for a selection and never starts a drag (WebKitGTK and Chromium alike).
+        if shift and i == 3:
+            subprocess.run(["xdotool", "keydown", "shift"], check=False)
+        subprocess.run(["xdotool", "mousemove",
+                        str(sx + (dx - sx) * i // steps), str(sy + (dy - sy) * i // steps)], check=False)
+        time.sleep(0.08)
+    time.sleep(0.4)
+    subprocess.run(["xdotool", "mouseup", "1"], check=False)
+    if shift:
+        subprocess.run(["xdotool", "keyup", "shift"], check=False)
+    time.sleep(1.5)
+    return True
+
+
+def files_setup(wid, title):
+    """A vault, a machine on the harness, its files opened side by side. Returns what the
+    checks need: the SFTP session id and home, and the name of a local file to move."""
+    print(f"\n{title}")
+    focus(wid)
+    check("a vault is created", create_local_vault())
+
+    api("PUT", "/api/settings/host_key_verification_mode", {"value": "accept"})
+    col = api("POST", "/api/local/collections", {"name": "bench-files"})
+    check("a collection is created", col["status"] in (200, 201), str(col))
+    machine = api("POST", f"/api/local/collections/{col['body']['id']}/machines", {
+        "name": "harness", "protocol": "ssh", "hostname": "127.0.0.1", "port": 2222,
+        "username": "riteuser", "authMethod": {"type": "password", "password": "ritepass123"},
+        "color": None, "icon": None, "folder": None, "notes": None,
+        "sshKeepAliveOverride": None, "sshKeepAliveInterval": None, "preconnect": None,
+        "jump": None, "forwards": [], "hc": None,
+    })
+    check("a machine is created", machine["status"] in (200, 201), str(machine)[:200])
+    machine_id = machine["body"]["id"] if isinstance(machine["body"], dict) else None
+
+    stamp = str(int(time.time()))
+    local_name = f"bench-drag-{stamp}.txt"
+    with open(f"/bench/{local_name}", "w") as f:
+        f.write("dragged in webkitgtk\n")
+    remote_name = f"bench-sent-{stamp}.txt"
+    side = api("POST", "/api/sftp/open", {"connectionId": machine_id})
+    check("an sftp session opens from the client", side["status"] == 200, str(side)[:200])
+    sid = side["body"]["sftpId"]
+    home = side["body"]["home"]
+    up = api("PUT", f"/api/sftp/{sid}/upload?dir={home}&name={remote_name}", raw="sent back with Send to\n")
+    check("a remote file is prepared", up["status"] == 200, str(up)[:200])
+
+    # The library has to see the new machine: reload, the vault stays open.
+    js("location.reload(); 1")
+    time.sleep(4)
+    # The row's own Files button, which is one of the two ways in.
+    js("document.querySelector('[data-testid=lib-files]')?.click(); 1")
+    time.sleep(3)
+    panes = js("document.querySelectorAll('[data-testid=files-pane]').length")
+    check("Files opens this computer and the machine side by side", panes == 2, f"{panes} panes")
+    remote_path = js("document.querySelector('[data-testid=files-pane][data-side=remote] [data-testid=files-path]')?.textContent || ''")
+    check("the machine's pane lists its home", "riteuser" in remote_path, remote_path)
+    local_row = f"[data-testid=files-pane][data-side=local] [data-testid=files-row][data-name='{local_name}']"
+    check("this computer's pane shows the file", js(f"!!document.querySelector({json.dumps(local_row)})"))
+    return sid, home, local_name, remote_name, local_row
+
+
+def scenario_files(wid):
+    """The files panes (ADR 0034) in the real webview, against the SSH harness.
+
+    Needs `RITE_BENCH_NET=host` and `sh e2e/harness-up.sh`: the machine is riteuser on
+    127.0.0.1:2222. A vault, a machine, "Files" from its dashboard, then the two gestures
+    that Chromium cannot vouch for here — a drag between panes with the real pointer, and
+    "Send to" — each checked on disk or by listing.
+    """
+    sid, home, local_name, remote_name, local_row = files_setup(wid, "files panes — real webview, real sftp-server")
+    shot("files-open")
+
+    # The real pointer drags the local file onto the machine's list.
+    # Onto a file's row, not the empty space below the rows: a full folder has none.
+    # A full folder: the drop crosses rows and lands on one, never on empty space. WebKit
+    # fires only dragenter on each new row, so this is what proves dragenter accepts it.
+    crowd = [f"bench-crowd-{i:02d}.txt" for i in range(16)]
+    for name in crowd:
+        api("POST", f"/api/sftp/{sid}/touch", {"dir": home, "name": name})
+    js("document.querySelector('[data-testid=files-pane][data-side=remote] [data-testid=files-refresh]')?.click(); 1")
+    time.sleep(1)
+    real_drag(wid, local_row, "[data-testid=files-pane][data-side=remote] [data-testid=files-list]")
+    time.sleep(1.5)
+    listed = api("GET", f"/api/sftp/{sid}/list?path={home}")
+    names = [e["name"] for e in listed["body"].get("entries", [])] if isinstance(listed["body"], dict) else []
+    check("a real drag copies the file onto the machine", local_name in names, f"{names}")
+    status = js("document.querySelector('[data-testid=files-pane][data-side=remote] [data-testid=files-status]')?.dataset.status || ''")
+    check("and the pane says it is done", status == "done", status)
+
+    # "Copy to This computer", the one pane across: the remote file comes back here.
+    js(f"document.querySelector(\"[data-testid=files-pane][data-side=remote] [data-testid=files-row][data-name='{remote_name}']\")?.click(); 1")
+    time.sleep(0.4)
+    js("document.querySelector('[data-testid=files-pane][data-side=remote] [data-testid=files-send-to]')?.click(); 1")
+    time.sleep(2)
+    got = open(f"/bench/{remote_name}").read() if os.path.exists(f"/bench/{remote_name}") else None
+    check("Send to writes it on this computer", got == "sent back with Send to\n", repr(got))
+    shot("files")
+
+    # Shift held through the drag: a move — on the machine, and gone from this computer.
+    moved_name = f"bench-move-{int(time.time())}.txt"
+    with open(f"/bench/{moved_name}", "w") as f:
+        f.write("moved with shift\n")
+    js("document.querySelector('[data-testid=files-pane][data-side=local] [data-testid=files-refresh]')?.click(); 1")
+    time.sleep(1)
+    real_drag(wid, f"[data-testid=files-pane][data-side=local] [data-testid=files-row][data-name='{moved_name}']",
+              "[data-testid=files-pane][data-side=remote] [data-testid=files-list]", shift=True)
+    time.sleep(2)
+    listed = api("GET", f"/api/sftp/{sid}/list?path={home}")
+    names = [e["name"] for e in listed["body"].get("entries", [])] if isinstance(listed["body"], dict) else []
+    check("a drag with Shift moves the file onto the machine", moved_name in names, f"{names}")
+    check("and it is gone from this computer", not os.path.exists(f"/bench/{moved_name}"))
+
+    for name in (local_name, remote_name, moved_name, *crowd):
+        api("POST", f"/api/sftp/{sid}/delete", {"path": f"{home}/{name}"})
+    api("DELETE", f"/api/sftp/{sid}")
+
+
+DRAG_SOURCE = r"""
+import sys, gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, Gdk
+path = sys.argv[1]
+win = Gtk.Window(title="rite-drag-source")
+win.set_default_size(180, 80)
+win.move(1210, 20)
+box = Gtk.EventBox()
+box.add(Gtk.Label(label="drag me"))
+win.add(box)
+box.drag_source_set(Gdk.ModifierType.BUTTON1_MASK, [], Gdk.DragAction.COPY)
+box.drag_source_add_uri_targets()
+box.connect("drag-data-get", lambda w, ctx, data, info, t: data.set_uris(["file://" + path]))
+win.connect("destroy", Gtk.main_quit)
+win.show_all()
+Gtk.main()
+"""
+
+
+def scenario_osdrop(wid):
+    """A file dropped from outside Rite onto a machine's pane, the way Dolphin drops one.
+
+    Needs the dnd image (`Containerfile.dnd`) for python3-gi, `RITE_BENCH_NET=host` and
+    the harness. A small GTK window offers the file as text/uri-list; the real pointer
+    drags it onto the machine's list. The shell takes the drop (wry's native handler) and
+    hands the page the paths; the pane under the pointer starts a transfer from this computer
+    into the directory it shows. WebKitGTK's own `drop` never reaches the page here.
+    """
+    sid, home, _local, remote_name, _row = files_setup(wid, "a drop from outside Rite")
+    stamp = str(int(time.time()))
+    name = f"os-drop-{stamp}.txt"
+    with open(f"/tmp/{name}", "w") as f:
+        f.write("dropped from a file manager\n")
+    with open("/tmp/drag_source.py", "w") as f:
+        f.write(DRAG_SOURCE)
+    src = subprocess.Popen(["python3", "/tmp/drag_source.py", f"/tmp/{name}"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(2)
+    try:
+        found = x("xdotool", "search", "--name", "rite-drag-source").split()
+        check("the drag source is on screen", bool(found))
+        if not found:
+            return
+        geo = x("xdotool", "getwindowgeometry", "--shell", found[0])
+        g = dict(l.split("=", 1) for l in geo.splitlines() if "=" in l)
+        sx, sy = int(g["X"]) + int(g["WIDTH"]) // 2, int(g["Y"]) + int(g["HEIGHT"]) // 2
+        dst = js("(() => { const e = document.querySelector('[data-testid=files-pane][data-side=remote] [data-testid=files-list]');"
+                 " if (!e) return null; const b = e.getBoundingClientRect();"
+                 " return {x: Math.round(b.left + b.width/2), y: Math.round(b.top + b.height/2)}; })()")
+        rg = dict(l.split("=", 1) for l in x("xdotool", "getwindowgeometry", "--shell", wid).splitlines() if "=" in l)
+        dx, dy = int(rg["X"]) + dst["x"], int(rg["Y"]) + dst["y"]
+        subprocess.run(["xdotool", "mousemove", str(sx), str(sy)], check=False)
+        subprocess.run(["xdotool", "mousedown", "1"], check=False)
+        time.sleep(0.3)
+        for i in range(1, 31):
+            subprocess.run(["xdotool", "mousemove", str(sx + (dx - sx) * i // 30), str(sy + (dy - sy) * i // 30)], check=False)
+            time.sleep(0.05)
+        # Hover over the target, the way a hand settles before letting go: XDND sends a
+        # position per motion, and the page answers each with dragover.
+        for k in range(8):
+            subprocess.run(["xdotool", "mousemove", str(dx + (k % 2) * 4), str(dy + (k % 3))], check=False)
+            time.sleep(0.12)
+        subprocess.run(["xdotool", "mouseup", "1"], check=False)
+        time.sleep(4)
+        listed = api("GET", f"/api/sftp/{sid}/list?path={home}")
+        names = [e["name"] for e in listed["body"].get("entries", [])] if isinstance(listed["body"], dict) else []
+        check("a file dropped from outside lands on the machine", name in names, f"{names}")
+        shot("osdrop")
+    finally:
+        src.kill()
+        for leftover in (name, remote_name):
+            api("POST", f"/api/sftp/{sid}/delete", {"path": f"{home}/{leftover}"})
+
+
+def scenario_unlock(wid):
+    """Open a vault made beforehand (`RITE_BENCH_SEED_DATA`) and unlock it with its password."""
+    print("\nunlock a vault made beforehand")
+    text = lambda: js("document.body.innerText.slice(0, 600)")
+    print("BEFORE:", text())
+    shot("unlock-before")
+    click_text("Unlock vault")
+    time.sleep(1.5)
+    js("(() => { const i = document.querySelector('#password'); if (!i) return;"
+       " Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'Rite-Test-Window-1!');"
+       " i.dispatchEvent(new Event('input', { bubbles: true })); })()")
+    time.sleep(0.5)
+    js("document.querySelector('form button[type=submit]')?.click(); 1")
+    time.sleep(3)
+    print("AFTER:", text())
+    shot("unlock-after")
+    check("the machines are listed", js("document.body.innerText.includes('harness')"))
+
+
 SCENARIOS = {
     "chords": scenario_chords,
+    "files": scenario_files,
+    "osdrop": scenario_osdrop,
+    "unlock": scenario_unlock,
     "design": scenario_design,
     "probe": scenario_probe,
     "size": scenario_size,

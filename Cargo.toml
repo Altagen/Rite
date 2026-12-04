@@ -33,6 +33,7 @@ zeroize = { version = "1.8", features = ["derive", "serde"] }
 
 # SSH
 russh = "0.65"
+russh-sftp = "4"
 
 # FTP (for future use)
 suppaftp = "10.0"

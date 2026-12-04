@@ -37,6 +37,11 @@ async fn main() -> Result<()> {
     }
     // RITE_ACCOUNTS enables server mode (accounts + sessions, ADR 0010) for a
     // shared/team server.
+    // The e2e harness stands in for the desktop shell, whose server shows this computer's
+    // files; nothing deployed sets this, and a container must not.
+    if std::env::var("RITE_E2E_LOCAL_DISK").is_ok_and(|v| v == "1") {
+        state = state.with_local_disk();
+    }
     if std::env::var("RITE_ACCOUNTS").is_ok_and(|v| v == "1" || v == "true") {
         state = state.with_accounts();
         info!("[rite-server] server mode enabled (accounts + sessions)");

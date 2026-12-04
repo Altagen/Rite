@@ -136,14 +136,36 @@ which is what lets a file with eight panes produce exactly eight panes.
 
 | Key | Type | Meaning |
 | --- | --- | --- |
+| `kind` | `terminal` · `files` | What the pane is. `files` opens a [file browser](FILES.md) instead of a shell. Defaults to `terminal`. |
 | `machine` | string | A machine from your library, **by the name you gave it** — not its address. Omit it for this computer. |
-| `command` | string | Typed into the pane once it is open. Omit it, or leave it empty, for a plain shell. |
+| `command` | string | Typed into the pane once it is open. Omit it, or leave it empty, for a plain shell. Not for a files pane. |
+| `path` | absolute path | Where a files pane opens, on its side. Defaults to the home folder. Only for a files pane. |
 | `preset` | string | Run a `[[preset]]`'s command instead of repeating it. Not together with `command`. |
 | `name` | string | A label for the pane's header, and the name `of` points at. |
 | `split` | `right` · `down` · `left` · `up` | Which way this pane is cut out of the area. |
 | `of` | string | The pane this one is cut out of, by `name`. Defaults to the previous pane. |
 | `size` | percent string | This pane's share of the area being cut, `"10%"` to `"90%"`. Defaults to half. |
 | `tab` | string | The tab this pane belongs to. The first mention creates it; the following panes stay in it until another `tab` appears. |
+
+A files pane next to a terminal on the same machine:
+
+```toml
+[[layout]]
+name = "web-01 logs"
+
+  [[layout.pane]]
+  kind = "files"
+  machine = "web-01"
+  path = "/var/log/nginx"
+
+  [[layout.pane]]
+  machine = "web-01"
+  command = "tail -f /var/log/nginx/error.log"
+  split = "right"
+```
+
+A files pane without `machine` shows this computer on the desktop; in a browser, which has
+no local side, it opens waiting for a source. Duplicating a tab keeps its files panes.
 
 A `machine` is resolved against the library of the vault or server you are in. It
 needs that vault **open**: your machines are encrypted, and a locked vault has no

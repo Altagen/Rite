@@ -31,6 +31,7 @@ sha2 = "0.11"
 
 # SSH + local PTY
 russh = { workspace = true }
+russh-sftp = { workspace = true }
 portable-pty = "0.9"
 
 # Utilities

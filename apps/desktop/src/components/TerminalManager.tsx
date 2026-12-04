@@ -19,6 +19,7 @@ import {
   getAllSessions,
   getFocusedPane,
   getFirstLeafPane,
+  getAllPanes,
   isLeaf,
   paneInDirection,
   type FocusDirection,
@@ -561,7 +562,12 @@ export function TerminalManager({
                     strokeLinecap="round"
                     strokeLinejoin="round"
                     strokeWidth={2}
-                    d="M4 17l6-5-6-5M12 19h8"
+                    d={
+                      // A tab of file browsers says so; anything holding a shell is a terminal.
+                      getAllPanes(tab.paneTree).every((p) => p.type === 'files')
+                        ? 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z'
+                        : 'M4 17l6-5-6-5M12 19h8'
+                    }
                   />
                 </svg>
 
@@ -817,18 +823,23 @@ export function TerminalManager({
         {viewOverlay && (
           <div className="absolute inset-0 z-10 overflow-hidden bg-background">{viewOverlay}</div>
         )}
+        {/* The panes in a stacking context of their own, under the overlay: a z-index
+            inside a pane (a sticky header, a menu) is then measured against the other
+            panes only, and can never paint over the view laid on top of them. */}
         {paneTree && (
-          <PaneDragProvider>
-            <PaneContainer
-              node={paneTree}
-              onSplitRatioChange={onSplitRatioChange}
-              onClosePane={onClosePane}
-              onFocusPane={onFocusPane}
-              onSplitPane={onSplitPane}
-              onDetachPane={onDetachPane}
-              onReorganizePane={onReorganizePane}
-            />
-          </PaneDragProvider>
+          <div className="relative z-0 flex min-h-0 min-w-0 flex-1">
+            <PaneDragProvider>
+              <PaneContainer
+                node={paneTree}
+                onSplitRatioChange={onSplitRatioChange}
+                onClosePane={onClosePane}
+                onFocusPane={onFocusPane}
+                onSplitPane={onSplitPane}
+                onDetachPane={onDetachPane}
+                onReorganizePane={onReorganizePane}
+              />
+            </PaneDragProvider>
+          </div>
         )}
 
         {/* Drop zone indicator */}

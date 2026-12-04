@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { createRequire } from 'node:module';
 // The harness's key pairs and sshd coordinates, shared with the local-vault specs.
@@ -397,6 +398,123 @@ test('web member workspace: personal connections, zero-knowledge, server-execute
   await page.getByText('my-web-box').dblclick();
   const req = await quickSsh;
   expect((req.postDataJSON() as { host: string }).host).toBe('web-secret-host');
+});
+
+test("a member browses a machine's files: decrypted in the browser, opened by the server (ADR 0034)", async ({
+  page,
+}) => {
+  await page.goto('/');
+  await expect(page.getByText('Sign in to the server')).toBeVisible({ timeout: 15_000 });
+  await page.locator('#username').fill('carol');
+  await page.locator('#password').fill(CAROL_NEW);
+  await page.getByRole('button', { name: /^sign in$/i }).click();
+  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+
+  // A machine on the SSH harness, sealed in carol's Personal collection.
+  await page.getByRole('button', { name: 'Add to collection' }).first().click();
+  await page.getByRole('button', { name: 'New machine here' }).click();
+  await page.getByPlaceholder('My Server').fill('files-harness');
+  await page.getByPlaceholder('example.com or 192.168.1.1').fill(SSH.hostname);
+  await page.locator('input[type="number"]').first().fill(String(SSH.port));
+  await page.getByPlaceholder('user').fill(SSH.username);
+  await page.getByPlaceholder('Password', { exact: true }).fill(SSH.password);
+  await page.getByRole('button', { name: 'Save Connection' }).click();
+  await expect(page.getByText('files-harness')).toBeVisible({ timeout: 15_000 });
+
+  // The server cannot read the vault, so the browser hands it the decrypted target.
+  const opened = page.waitForRequest(
+    (r) => r.url().endsWith('/api/sftp/open-quick') && r.method() === 'POST',
+  );
+  const machineRow = page
+    .getByText('files-harness', { exact: true })
+    .locator('xpath=ancestor::*[.//*[@data-testid="lib-files"]][1]');
+  await machineRow.getByTestId('lib-files').click();
+  expect(((await opened).postDataJSON() as { host: string }).host).toBe(SSH.hostname);
+
+  // A server keeps its own known_hosts per member: trust the key, the pane opens alone.
+  const trust = page.getByRole('dialog').getByRole('button', { name: /trust & connect/i });
+  await expect(trust).toBeVisible({ timeout: 20_000 });
+  await trust.click();
+  const pane = page.locator('[data-testid="files-pane"][data-side="remote"]');
+  await expect(pane.getByTestId('files-path')).toContainText('home', { timeout: 25_000 });
+  // A browser has no local side: the other pane offers the machines to pick from.
+  await expect(page.getByTestId('files-pane')).toHaveCount(2);
+  await expect(page.locator('[data-testid="files-pane"][data-side="pick"]')).toHaveCount(1);
+
+  // A file up from the page, then down again: by a one-time ticket and a plain link, so
+  // the browser writes it to disk itself and the page never holds the bytes.
+  const name = `ticket-${Date.now()}.txt`;
+  await pane
+    .getByTestId('files-upload-input')
+    .setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('down by ticket\n') });
+  await expect(pane.locator(`[data-testid="files-row"][data-name="${name}"]`)).toBeVisible({
+    timeout: 20_000,
+  });
+  const ticketed = page.waitForRequest((r) => r.url().endsWith('/download-ticket'));
+  const download = page.waitForEvent('download');
+  await pane.locator(`[data-testid="files-row"][data-name="${name}"]`).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Download' }).click();
+  await ticketed;
+  const file = await download;
+  // A plain link: the ticket in the URL is all it carries, no token.
+  const link = { url: () => file.url() };
+  expect(file.url()).toMatch(/\/api\/sftp\/[^/]+\/fetch\?ticket=[0-9a-f]{64}$/);
+  expect(file.suggestedFilename()).toBe(name);
+  expect(readFileSync((await file.path())!, 'utf8')).toBe('down by ticket\n');
+
+  // The ticket was spent: the same link again is refused, and the exception is that
+  // route alone — the rest of the SFTP API still wants a session.
+  const again = await page.request.get(link.url(), { headers: { authorization: '' } });
+  expect(again.status()).toBe(403);
+  const sftpId = new URL(link.url()).pathname.split('/')[3];
+  const bare = await page.request.get(`${BASE}/api/sftp/${sftpId}/list`, {
+    headers: { authorization: '' },
+  });
+  expect(bare.status()).toBe(401);
+
+  // Another member cannot reach carol's files: not her session, not a ticket on it, not a
+  // transfer out of it, and not her transfers — seen or cancelled.
+  const carolT = (await loginFull(page.request, 'carol', CAROL_NEW)).token;
+  const adminT = (await loginFull(page.request, 'admin', ADMIN.password)).token;
+  const as = (token: string) => ({ headers: auth(token) });
+  expect((await page.request.get(`${BASE}/api/sftp/${sftpId}/list`, as(adminT))).status()).toBe(
+    404,
+  );
+  expect(
+    (
+      await page.request.post(`${BASE}/api/sftp/${sftpId}/download-ticket`, {
+        ...as(adminT),
+        data: { path: `/home/riteuser/${name}` },
+      })
+    ).status(),
+  ).toBe(404);
+  const out = {
+    from: { side: 'remote', sftpId, path: `/home/riteuser/${name}` },
+    to: { side: 'remote', sftpId, dir: '/home/riteuser' },
+    onConflict: 'keepBoth',
+  };
+  expect(
+    (await page.request.post(`${BASE}/api/transfers`, { ...as(adminT), data: out })).status(),
+  ).toBe(404);
+  // Nor the disk of the server itself, whoever asks.
+  expect((await page.request.get(`${BASE}/api/files/local/list`, as(adminT))).status()).toBe(403);
+
+  const mine = await page.request.post(`${BASE}/api/transfers`, { ...as(carolT), data: out });
+  expect(mine.ok(), await mine.text()).toBeTruthy();
+  const jobId = (await mine.json()).id as string;
+  const listed = async (token: string) =>
+    (
+      (await (await page.request.get(`${BASE}/api/transfers`, as(token))).json()) as {
+        id: string;
+      }[]
+    ).map((t) => t.id);
+  expect(await listed(carolT)).toContain(jobId);
+  expect(await listed(adminT)).not.toContain(jobId);
+  expect((await page.request.delete(`${BASE}/api/transfers/${jobId}`, as(adminT))).status()).toBe(
+    404,
+  );
 });
 
 test('collections: shared zero-knowledge with roles + RBAC (ADR 0016)', async ({ request }) => {

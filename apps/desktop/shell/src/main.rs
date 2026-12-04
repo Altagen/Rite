@@ -224,6 +224,14 @@ enum UserEvent {
         token: String,
         path: Option<PathBuf>,
     },
+    /// Files dropped onto the window from the desktop (a file manager): their paths and
+    /// where the pointer let go, in the page's coordinates (ADR 0034 §6).
+    FilesDropped {
+        window: WindowId,
+        paths: Vec<PathBuf>,
+        x: i32,
+        y: i32,
+    },
 }
 
 /// Which native file chooser to raise on the dialog thread. New/Open carry the window that
@@ -382,11 +390,19 @@ fn main() -> Result<()> {
             // The default is `install::APP_ID`, not a literal: it is also the `.desktop`
             // basename and the icon filename, and a Wayland compositor matches the three to
             // find the icon (ADR 0030 §3).
-            builder.with_app_id(app_id(
+            let id = app_id(
                 std::env::var("RITE_APP_ID").ok().as_deref(),
                 &data_dir(),
                 &default_data_dir(),
-            ));
+            );
+            // The id has to reach the WINDOW, not only the GApplication. tao gives it to a
+            // `gtk::Application` that its windows never join, and GTK 3 then names a Wayland
+            // window by the program name: KWin saw `rite`, looked for `rite.desktop`, found
+            // `io.github.altagen.rite.desktop` instead, and the window overview showed the
+            // generic Wayland icon while the launcher showed Rite's. Set before GTK starts,
+            // the program name is what the window announces (and X11's WM_CLASS name).
+            glib::set_prgname(Some(id.as_str()));
+            builder.with_app_id(id);
         }
         builder.build()
     };
@@ -556,6 +572,19 @@ fn main() -> Result<()> {
                     }
                 }
             }
+            // The page finds the files pane under the pointer and copies the paths into it.
+            Event::UserEvent(UserEvent::FilesDropped { window, paths, x, y }) => {
+                if let Some(w) = windows.get(&window) {
+                    let paths: Vec<_> = paths.iter().map(|p| p.to_string_lossy()).collect();
+                    let detail = serde_json::json!({ "paths": paths, "x": x, "y": y });
+                    let js = format!(
+                        "window.dispatchEvent(new CustomEvent('rite-os-drop', {{ detail: {detail} }}));"
+                    );
+                    if let Err(e) = w.webview.evaluate_script(&js) {
+                        tracing::warn!("[rite-desktop] couldn't hand over the dropped files: {e}");
+                    }
+                }
+            }
             Event::UserEvent(UserEvent::VaultPicked(pick)) => match pick {
                 // A new vault: rebuild its window onto it, carrying `pendingLabel` so the frontend
                 // registers it after setup (register-after-password). No roster change yet.
@@ -692,10 +721,26 @@ fn build_context_view(
         test_hook = test_ipc_hook(),
     );
     let ipc_proxy = proxy.clone();
+    let drop_proxy = proxy.clone();
     let webview_builder = WebViewBuilder::new()
         .with_url(&url)
         .with_initialization_script(&init)
-        .with_ipc_handler(move |request| handle_ipc(&ipc_proxy, window_id, request.into_body()));
+        .with_ipc_handler(move |request| handle_ipc(&ipc_proxy, window_id, request.into_body()))
+        // A drop from the desktop arrives here with its paths. WebKitGTK's own handling
+        // gives the page neither a dependable `drop` nor the paths, and would navigate to
+        // the file; taking the drop hands the paths to the page instead (ADR 0034 §6).
+        .with_drag_drop_handler(move |event| match event {
+            wry::DragDropEvent::Drop { paths, position } => {
+                let _ = drop_proxy.send_event(UserEvent::FilesDropped {
+                    window: window_id,
+                    paths,
+                    x: position.0,
+                    y: position.1,
+                });
+                true
+            }
+            _ => false,
+        });
 
     // On Linux, wry is GTK-based: it must be built into the window's GTK vbox, not
     // from a raw window handle. Other platforms use the window handle directly.
@@ -1281,7 +1326,9 @@ fn start_server(token: String, db_path: &Path) -> Result<(u16, oneshot::Sender<(
                 let state = rite_server::ServerState::new(&db_path)
                     .await
                     .context("open vault")?
-                    .with_token(token);
+                    .with_token(token)
+                    // This computer's files are the desktop's to show (ADR 0034).
+                    .with_local_disk();
                 rite_server::serve_with_shutdown(
                     state,
                     "127.0.0.1:0",
