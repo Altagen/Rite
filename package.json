@@ -23,7 +23,7 @@
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
-    "@playwright/test": "^1.65.1",
+    "@playwright/test": "^1.65.2",
     "@types/node": "^26.6.11",
     "husky": "^9.1.7",
     "prettier": "^3.10.1",
