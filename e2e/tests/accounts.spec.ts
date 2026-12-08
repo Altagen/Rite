@@ -143,8 +143,13 @@ const auth = (token: string) => ({ authorization: `Bearer ${token}` });
 const ADMIN = { username: 'admin', password: 'AdminPass123!' };
 // Carol is admin-provisioned, so she starts on a temp password (must_change_password)
 // and sets her own on first UI login (ADR 0010 addendum) — after which CAROL_NEW is hers.
-/** What `ssh-keygen -lf e2e/.keys/e2e_plain.pub` prints: the identity the form must show. */
-const KEY_FINGERPRINT = 'SHA256:Zn1iECukTpW09hzo2CB3mS7btkQCoAcng/jgosVrWh0';
+/**
+ * What `ssh-keygen -lf e2e/.keys/e2e_plain.pub` prints: the identity the form must show.
+ * Asked of ssh-keygen at run time: the harness generates that key on each machine, so a
+ * value written here matched one checkout only.
+ */
+const keyFingerprint = () =>
+  execFileSync('ssh-keygen', ['-lf', `${SSH.keyPlain}.pub`], { encoding: 'utf8' }).split(' ')[1];
 const CAROL_TEMP = 'CarolPass123!';
 const CAROL_NEW = 'CarolNew123!';
 
@@ -1557,7 +1562,7 @@ test('a key chosen in the browser opens a real session on the server', async ({ 
   // swallows the click.
   await page.getByRole('complementary').getByText('e2e-browser-key').click({ button: 'right' });
   await page.getByRole('button', { name: /^edit$/i }).click();
-  await expect(page.getByTestId('auth-key-stored')).toContainText(KEY_FINGERPRINT);
+  await expect(page.getByTestId('auth-key-stored')).toContainText(keyFingerprint());
   await expect(page.getByTestId('auth-key-stored')).toContainText('ssh-ed25519');
   await expect(page.getByTestId('auth-key-file')).toHaveCount(0);
 
