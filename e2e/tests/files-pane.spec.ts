@@ -430,6 +430,10 @@ test('one side split into several machines, and a machine view laid over the pan
     await createMachine(request, collection, { name: a });
     await createMachine(request, collection, { name: b });
 
+    // A row on "this computer" for the step below. The home is empty on a fresh machine
+    // and after /tmp is cleared; this test used to pass on what earlier runs had left.
+    const localDir = mkdtempSync(join(E2E_HOME, 'split-e2e-'));
+
     await asDesktop(page);
     await page.goto('/');
     await page.getByTestId('toolbar-files').click();
@@ -463,6 +467,7 @@ test('one side split into several machines, and a machine view laid over the pan
       { x: box.x + box.width / 2, y: box.y + box.height / 2 },
     );
     expect(through).toBe(false);
+    rmSync(localDir, { recursive: true, force: true });
   });
 });
 
