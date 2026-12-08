@@ -36,6 +36,7 @@ pub mod config;
 mod probe;
 mod sftp_api;
 mod tls_pin;
+pub use tls_pin::provider as crypto_provider;
 mod transfers;
 mod vault_conn;
 mod ws_events;
