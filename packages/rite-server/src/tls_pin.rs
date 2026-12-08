@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::ring::default_provider;
+use rustls::crypto::CryptoProvider;
 use rustls::{ClientConfig, DigitallySignedStruct, Error, RootCertStore, SignatureScheme};
 use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
 use sha2::{Digest, Sha256};
@@ -27,12 +27,24 @@ pub fn cert_fingerprint(cert: &CertificateDer<'_>) -> String {
         .collect()
 }
 
+/// The crypto provider of the server and of every TLS client here: ring. `main` installs
+/// it as the process default; the clients below name it explicitly, because the unit tests
+/// never install one.
+///
+/// rustls 0.23.48 deprecates ring's `default_provider` because ring has no post-quantum
+/// key exchange; the provider it points to, aws-lc-rs, needs cmake and a C toolchain in
+/// every build. Moving is a decision of its own, not a side effect of a patch bump, so
+/// the deprecation is acknowledged here, in the one place that names the provider.
+/// `the_provider_is_ring_with_its_exact_suites` pins what this returns.
+#[allow(deprecated)]
+pub fn provider() -> CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 fn webpki() -> Arc<WebPkiServerVerifier> {
     let mut roots = RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    // Use the explicit ring provider (not the process default, which the unit
-    // tests never install) to enumerate supported signature algorithms.
-    WebPkiServerVerifier::builder_with_provider(Arc::new(roots), Arc::new(default_provider()))
+    WebPkiServerVerifier::builder_with_provider(Arc::new(roots), Arc::new(provider()))
         .build()
         .expect("build webpki verifier")
 }
@@ -154,7 +166,7 @@ impl ServerCertVerifier for CaptureVerifier {
 /// Build a rustls `ClientConfig` with a custom cert verifier (explicit ring
 /// provider, so it doesn't depend on a process-installed default).
 pub fn client_config(verifier: Arc<dyn ServerCertVerifier>) -> ClientConfig {
-    ClientConfig::builder_with_provider(Arc::new(default_provider()))
+    ClientConfig::builder_with_provider(Arc::new(provider()))
         .with_safe_default_protocol_versions()
         .expect("rustls protocol versions")
         .dangerous()
@@ -170,6 +182,65 @@ mod tests {
         let name = ServerName::try_from("example.com").unwrap();
         v.verify_server_cert(cert, &[], &name, &[], UnixTime::now())
             .map(|_| ())
+    }
+
+    /// What the provider offers, pinned to the letter: a rustls release that reshapes
+    /// ring's defaults, or a move to another provider, changes this list and has to say so.
+    ///
+    /// It already caught one: 0.23.48 prefers secp384r1 for the key exchange, where 0.23.46
+    /// offered X25519 first. The suites and the signature schemes did not move.
+    #[test]
+    fn the_provider_is_ring_with_its_exact_suites() {
+        let p = provider();
+        let suites: Vec<String> = p
+            .cipher_suites
+            .iter()
+            .map(|s| format!("{:?}", s.suite()))
+            .collect();
+        assert_eq!(
+            suites,
+            [
+                "TLS13_AES_256_GCM_SHA384",
+                "TLS13_AES_128_GCM_SHA256",
+                "TLS13_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+                "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+                "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+            ]
+        );
+        let groups: Vec<String> = p
+            .kx_groups
+            .iter()
+            .map(|g| format!("{:?}", g.name()))
+            .collect();
+        assert_eq!(groups, ["secp384r1", "X25519", "secp256r1"]);
+    }
+
+    /// The signatures a pinned connection accepts from a server, in the provider's order.
+    #[test]
+    fn the_pinned_verifier_accepts_exactly_these_signature_schemes() {
+        let schemes: Vec<String> = PinnedVerifier::new(Arc::new(Mutex::new(None)))
+            .supported_verify_schemes()
+            .iter()
+            .map(|s| format!("{s:?}"))
+            .collect();
+        assert_eq!(
+            schemes,
+            [
+                "ECDSA_NISTP384_SHA384",
+                "ECDSA_NISTP256_SHA256",
+                "ED25519",
+                "RSA_PSS_SHA512",
+                "RSA_PSS_SHA384",
+                "RSA_PSS_SHA256",
+                "RSA_PKCS1_SHA512",
+                "RSA_PKCS1_SHA384",
+                "RSA_PKCS1_SHA256",
+            ]
+        );
     }
 
     #[test]
