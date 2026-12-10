@@ -21,7 +21,9 @@ export const agentKind: PaneKind<AgentPaneNode> = {
   Content: AgentPaneContent,
   // The project, not the tool: a tab reading "Claude Code" three times names nothing,
   // and the conversation is about the project.
-  title: (node) => node.agent.project,
+  // The tool's name, as the tab it opened in is called: `project` is Claude's slug of
+  // the directory (`-home-me-src-app`), which is not a name anyone gave it.
+  title: (node) => node.agent.toolName,
   // The same release as a terminal's, because it is the same thing underneath: one
   // SSH channel. Closing the pane ends the agent, which is what closing it means.
   dispose: async (node) => {
