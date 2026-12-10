@@ -231,8 +231,23 @@ export function Workspace({
     return Number.isFinite(stored) && stored > 0 ? clampSidebar(stored) : SIDEBAR_DEFAULT;
   });
   const [resizingSidebar, setResizingSidebar] = useState(false);
+  // The handle exists only once the sidebar is fully open. While it slides in or out its
+  // width is an animation frame, not `sidebarWidth`, and a drag started there would jump.
+  const [sidebarSettled, setSidebarSettled] = useState(true);
+  const sidebarWasOpen = useRef(isSidebarOpen);
+  useEffect(() => {
+    if (sidebarWasOpen.current === isSidebarOpen) return;
+    sidebarWasOpen.current = isSidebarOpen;
+    setSidebarSettled(false);
+    // `transitionend` does not fire in a hidden window; the slide lasts 300 ms.
+    const settle = setTimeout(() => setSidebarSettled(true), 400);
+    return () => clearTimeout(settle);
+  }, [isSidebarOpen]);
   const startSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
+    if (e.button !== 0) return;
+    // No text selection while dragging. Not `preventDefault`, which would also cancel the
+    // double-click that restores the default width.
+    document.body.style.userSelect = 'none';
     const startX = e.clientX;
     const startWidth = sidebarWidth;
     let width = startWidth;
@@ -245,7 +260,8 @@ export function Workspace({
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       setResizingSidebar(false);
-      deviceStore.setItem(SIDEBAR_WIDTH_KEY, String(width));
+      document.body.style.userSelect = '';
+      if (width !== startWidth) deviceStore.setItem(SIDEBAR_WIDTH_KEY, String(width));
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -2573,6 +2589,9 @@ export function Workspace({
             resizingSidebar ? '' : 'transition-all duration-300'
           }`}
           style={{ width: isSidebarOpen ? sidebarWidth : 0 }}
+          onTransitionEnd={(e) => {
+            if (e.target === e.currentTarget && e.propertyName === 'width') setSidebarSettled(true);
+          }}
           data-testid="sidebar"
         >
           {isLocked ? (
@@ -2842,7 +2861,7 @@ export function Workspace({
               </div>
             </>
           )}
-          {isSidebarOpen && (
+          {isSidebarOpen && sidebarSettled && (
             <div
               role="separator"
               aria-orientation="vertical"
