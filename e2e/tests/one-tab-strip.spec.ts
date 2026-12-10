@@ -17,6 +17,8 @@ test('the machine dashboard opens under a single tab strip', async ({ page, requ
   const collectionId = await createCollection(request, 'e2e-strip');
   await createMachine(request, collectionId, { name: 'e2e-strip-host', hostname: SSH.hostname });
 
+  // Connecting by double-click is a setting, off by default.
+  await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
   await page.goto('/');
 
   // A terminal tab and a machine tab, both open at once — the case with two strips.

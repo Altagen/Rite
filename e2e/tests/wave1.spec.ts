@@ -38,6 +38,8 @@ test('pre-connect hook runs before SSH and its output reaches the modal', async 
 }) => {
   await machine(request, { name: 'e2e-preconnect-ok', preconnect: 'echo PRECONNECT_RAN_OK' });
 
+  // Connecting by double-click is a setting, off by default.
+  await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
   await page.goto('/');
   await page.getByText('e2e-preconnect-ok').dblclick();
 

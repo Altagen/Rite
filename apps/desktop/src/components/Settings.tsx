@@ -1357,6 +1357,13 @@ export function Settings({ onClose, connections, libraryReadable }: SettingsProp
                 disagree for two releases without anything failing. */}
             <section hidden={shown !== 'ssh'} className="pb-2">
               <SettingsHead title={t('settings.sshConnections')} />
+              <SettingsToggle
+                title={t('settings.doubleClickConnect')}
+                hint={t('settings.doubleClickConnectDesc')}
+                checked={settings.doubleClickConnect}
+                onChange={(next) => void updateSettings({ doubleClickConnect: next })}
+                testId="double-click-connect"
+              />
 
               {/* On a shared server every connection is the server's, so there the policy
                   is the instance's and this row reports it instead of offering a dropdown.
