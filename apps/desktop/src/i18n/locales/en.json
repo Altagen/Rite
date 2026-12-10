@@ -1047,6 +1047,7 @@
     "openVaultHint": "Open a vault to see the saved connections. The local terminal and Quick SSH work without one.",
     "createLocalVault": "Create local vault",
     "openLocalVault": "Open local vault",
+    "resizeSidebar": "Drag to resize · double-click: default width",
     "hideSidebar": "Hide sidebar",
     "showSidebar": "Show sidebar",
     "searchConnections": "Search connections…",

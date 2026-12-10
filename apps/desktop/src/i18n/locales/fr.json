@@ -1047,6 +1047,7 @@
     "openVaultHint": "Ouvrir un coffre pour voir les connexions enregistrées. Le terminal local et Quick SSH fonctionnent sans.",
     "createLocalVault": "Créer un coffre local",
     "openLocalVault": "Ouvrir un coffre local",
+    "resizeSidebar": "Glisser pour redimensionner · double-clic : largeur par défaut",
     "hideSidebar": "Masquer le panneau latéral",
     "showSidebar": "Afficher le panneau latéral",
     "searchConnections": "Rechercher une connexion…",
