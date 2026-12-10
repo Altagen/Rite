@@ -1487,6 +1487,10 @@ async fn health() -> Json<Value> {
 const API_VERSION: u32 = 1;
 /// Oldest client semver this server still supports.
 const MIN_CLIENT: &str = "0.1.2";
+/// The release that set `MIN_CLIENT` to its value. When it is the running release, the
+/// admin console says the minimum moved. `e2e/api-compat-check.mjs` reads it off the table
+/// in docs/API-COMPATIBILITY.md, so the two cannot disagree.
+const MIN_CLIENT_SINCE: &str = "0.2.0";
 
 /// Version/capability handshake for loose client/server coupling (ADR 0008).
 /// A client compares this against what it needs and prompts to update whichever
@@ -1501,6 +1505,7 @@ async fn capabilities() -> Json<Value> {
         "builtAt": built_at(),
         "apiVersion": API_VERSION,
         "minClient": MIN_CLIENT,
+        "minClientSince": MIN_CLIENT_SINCE,
     }))
 }
 
@@ -7448,6 +7453,10 @@ mod tests {
         assert_eq!(
             payload["minClient"], "0.1.2",
             "the oldest client still supported"
+        );
+        assert_eq!(
+            payload["minClientSince"], "0.2.0",
+            "the release that set the oldest client"
         );
 
         // What the build is, which Settings ▸ System shows and a bug report asks for.

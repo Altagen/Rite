@@ -1,10 +1,15 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import { readFileSync } from 'fs';
+
+// The client's own release, for the version check against a remote server (ADR 0008).
+const { version } = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf8'));
 
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],
+  define: { __RITE_VERSION__: JSON.stringify(version) },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

@@ -1931,5 +1931,12 @@
     "dropMoveInto": "Move into {path}",
     "archiveTag": "archive",
     "archiveSent": "{size} sent, compressed"
+  },
+  "compat": {
+    "clientOld": "This Rite ({version}) is older than this server accepts (≥ {min}). Update Rite.",
+    "serverApiOld": "This server speaks an older API (v{server}, this client v{client}): some features will not work. Update the server.",
+    "dismiss": "Dismiss",
+    "adminRaised": "Rite {version} accepts only desktop clients {min} or later. Older clients get a banner asking to update. See docs/API-COMPATIBILITY.md.",
+    "adminLine": "Desktop clients accepted: {min} or later · API v{api}"
   }
 }
