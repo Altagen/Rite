@@ -247,7 +247,7 @@ export function Workspace({
     if (e.button !== 0) return;
     // No text selection while dragging. Not `preventDefault`, which would also cancel the
     // double-click that restores the default width.
-    document.body.style.userSelect = 'none';
+    document.body.classList.add('select-none');
     const startX = e.clientX;
     const startWidth = sidebarWidth;
     let width = startWidth;
@@ -260,7 +260,7 @@ export function Workspace({
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       setResizingSidebar(false);
-      document.body.style.userSelect = '';
+      document.body.classList.remove('select-none');
       if (width !== startWidth) deviceStore.setItem(SIDEBAR_WIDTH_KEY, String(width));
     };
     window.addEventListener('pointermove', move);
