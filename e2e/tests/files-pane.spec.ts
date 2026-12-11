@@ -533,6 +533,8 @@ test('a machine declared SFTP opens the files view, not a terminal', async ({ pa
     const name = `sftp-only-${Date.now()}`;
     const collection = await ensureCollection(request, 'e2e-files');
     await createMachine(request, collection, { name, protocol: 'sftp' });
+    // Connecting by double-click is a setting, off by default.
+    await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
 
     await asDesktop(page);
     await page.goto('/');

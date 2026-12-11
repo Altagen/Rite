@@ -255,3 +255,34 @@ test('the teams list is searched and paged on the server', async ({ page }) => {
   await page.getByTestId('team-search').fill('');
   expect((await paged).url()).toContain('limit=');
 });
+
+test('the console says which clients the server accepts, and warns when a release raised it', async ({
+  page,
+}) => {
+  await signIn(page);
+  await openAdmin(page);
+  await page.getByRole('button', { name: 'Instance', exact: true }).click();
+  // The real server: 0.1.2 since 0.2.0, so a line and no banner.
+  await expect(page.getByTestId('admin-compat-line')).toHaveText(
+    'Desktop clients accepted: 0.1.2 or later · API v1',
+  );
+  await expect(page.getByTestId('admin-compat-banner')).toHaveCount(0);
+
+  // A release that raised the minimum: the banner, until it is dismissed on this device.
+  await page.route('**/api/capabilities', async (route) => {
+    const real = await (await route.fetch()).json();
+    await route.fulfill({
+      json: { ...real, minClient: '0.3.0', minClientSince: real.version },
+    });
+  });
+  await page.reload();
+  await openAdmin(page);
+  const banner = page.getByTestId('admin-compat-banner');
+  await expect(banner).toContainText('accepts only desktop clients 0.3.0 or later');
+  await banner.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(banner).toHaveCount(0);
+  await page.reload();
+  await openAdmin(page);
+  await expect(page.getByRole('button', { name: 'Instance', exact: true })).toBeVisible();
+  await expect(page.getByTestId('admin-compat-banner')).toHaveCount(0);
+});

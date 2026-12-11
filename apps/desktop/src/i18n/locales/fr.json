@@ -287,6 +287,8 @@
     "typeDelete": "Saisir DELETE ALL DATA",
     "resetConfirmLabel": "Confirmation de réinitialisation",
     "sshConnections": "Connexions SSH",
+    "doubleClickConnect": "Double-clic pour se connecter",
+    "doubleClickConnectDesc": "Un double-clic sur une machine du panneau latéral ouvre sa session SSH.",
     "autoReconnect": "Reconnecter automatiquement les connexions SSH perdues",
     "focusMode": "Mode focus",
     "autoCollapse": "Replier le panneau latéral en mode focus",
@@ -1047,6 +1049,7 @@
     "openVaultHint": "Ouvrir un coffre pour voir les connexions enregistrées. Le terminal local et Quick SSH fonctionnent sans.",
     "createLocalVault": "Créer un coffre local",
     "openLocalVault": "Ouvrir un coffre local",
+    "resizeSidebar": "Glisser pour redimensionner · double-clic : largeur par défaut",
     "hideSidebar": "Masquer le panneau latéral",
     "showSidebar": "Afficher le panneau latéral",
     "searchConnections": "Rechercher une connexion…",
@@ -1111,7 +1114,8 @@
     "folderMenu": "Menu du dossier",
     "addToCollection": "Ajouter à une collection",
     "collectionMenu": "Menu de la collection",
-    "machineHint": "Clic : tableau de bord · double-clic : connexion",
+    "machineHint": "Clic : tableau de bord",
+    "machineHintDouble": "Clic : tableau de bord · double-clic : connexion",
     "viaJump": "Atteinte via un hôte de rebond",
     "hasForwards": "A des transferts de port enregistrés",
     "connect": "Se connecter",
@@ -1927,5 +1931,12 @@
     "dropMoveInto": "Déplacer dans {path}",
     "archiveTag": "archive",
     "archiveSent": "{size} envoyés, compressés"
+  },
+  "compat": {
+    "clientOld": "Ce Rite ({version}) est plus ancien que ce que ce serveur accepte (≥ {min}). Mettre à jour Rite.",
+    "serverApiOld": "Ce serveur utilise une API plus ancienne (v{server}, ce client v{client}) : certaines fonctions ne marcheront pas. Mettre à jour le serveur.",
+    "dismiss": "Masquer",
+    "adminRaised": "Rite {version} n'accepte que les clients de bureau {min} ou plus récents. Les clients plus anciens voient un bandeau qui demande la mise à jour. Voir docs/API-COMPATIBILITY.md.",
+    "adminLine": "Clients de bureau acceptés : {min} ou plus récents · API v{api}"
   }
 }

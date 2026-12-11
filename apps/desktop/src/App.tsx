@@ -10,6 +10,7 @@ import { applyNativeContext, isNativeShell } from './utils/nativeShell';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ConnectionError } from './components/ConnectionError';
 import { OfflineBanner } from './components/OfflineBanner';
+import { CompatBanner } from './components/CompatBanner';
 import { transport } from './utils/transport';
 
 function Loading({ label }: { label: string }) {
@@ -86,6 +87,7 @@ function App() {
     if (!user) {
       return (
         <ErrorBoundary level="feature" name="ServerAuthScreen">
+          <CompatBanner />
           <ServerAuthScreen />
         </ErrorBoundary>
       );
@@ -93,6 +95,7 @@ function App() {
     return (
       <ErrorBoundary level="feature" name="AccountsShell">
         <OfflineBanner />
+        <CompatBanner />
         <AccountsShell />
       </ErrorBoundary>
     );

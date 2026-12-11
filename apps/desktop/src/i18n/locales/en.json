@@ -287,6 +287,8 @@
     "typeDelete": "Type DELETE ALL DATA",
     "resetConfirmLabel": "Reset confirmation",
     "sshConnections": "SSH connections",
+    "doubleClickConnect": "Double-click connects",
+    "doubleClickConnectDesc": "Double-click on a machine in the sidebar opens its SSH session.",
     "autoReconnect": "Auto-reconnect lost SSH connections",
     "focusMode": "Focus mode",
     "autoCollapse": "Auto-collapse sidebar in focus mode",
@@ -1047,6 +1049,7 @@
     "openVaultHint": "Open a vault to see the saved connections. The local terminal and Quick SSH work without one.",
     "createLocalVault": "Create local vault",
     "openLocalVault": "Open local vault",
+    "resizeSidebar": "Drag to resize · double-click: default width",
     "hideSidebar": "Hide sidebar",
     "showSidebar": "Show sidebar",
     "searchConnections": "Search connections…",
@@ -1111,7 +1114,8 @@
     "folderMenu": "Folder menu",
     "addToCollection": "Add to collection",
     "collectionMenu": "Collection menu",
-    "machineHint": "Click: dashboard · double-click: connect",
+    "machineHint": "Click: dashboard",
+    "machineHintDouble": "Click: dashboard · double-click: connect",
     "viaJump": "Reached through a jump host",
     "hasForwards": "Has saved port forwards",
     "connect": "Connect",
@@ -1927,5 +1931,12 @@
     "dropMoveInto": "Move into {path}",
     "archiveTag": "archive",
     "archiveSent": "{size} sent, compressed"
+  },
+  "compat": {
+    "clientOld": "This Rite ({version}) is older than this server accepts (≥ {min}). Update Rite.",
+    "serverApiOld": "This server speaks an older API (v{server}, this client v{client}): some features will not work. Update the server.",
+    "dismiss": "Dismiss",
+    "adminRaised": "Rite {version} accepts only desktop clients {min} or later. Older clients get a banner asking to update. See docs/API-COMPATIBILITY.md.",
+    "adminLine": "Desktop clients accepted: {min} or later · API v{api}"
   }
 }
