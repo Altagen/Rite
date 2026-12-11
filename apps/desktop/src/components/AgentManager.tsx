@@ -387,6 +387,22 @@ export function AgentManager({
   );
 
   /**
+   * Resume from a card or a row: ONE GESTURE, ONE BEHAVIOUR with the detail's button.
+   *
+   * The detail reopens a conversation in the directory the live read reports; a row used
+   * to resume with none, so the same word in two places opened the agent in two different
+   * places. It asks the same question first, and falls back to what the detail does when
+   * there is no answer: the tool's own default.
+   */
+  const resumeRow = useCallback(
+    async (r: Row) => {
+      const facts = await readFacts(r).catch(() => null);
+      resume(r, facts?.cwd || undefined);
+    },
+    [readFacts, resume],
+  );
+
+  /**
    * WHAT IS IN EFFECT on that machine for that directory — skills, commands and hooks.
    *
    * The same round trip `readFacts` makes and on the same gesture: explicit, one machine,
@@ -916,7 +932,7 @@ export function AgentManager({
                     onFold={() =>
                       setFolded((p) => ({ ...p, [b.adapter.id]: !(p[b.adapter.id] === true) }))
                     }
-                    onResume={(r) => resume(r)}
+                    onResume={(r) => void resumeRow(r)}
                     onRename={canEnrich ? setRenaming : undefined}
                     onOpen={setOpen1}
                     declared={declared}
@@ -934,7 +950,7 @@ export function AgentManager({
                   bands={bands}
                   active={railTool ?? bands[0]?.adapter.id ?? null}
                   onPick={setRailTool}
-                  onResume={(r) => resume(r)}
+                  onResume={(r) => void resumeRow(r)}
                   onRename={canEnrich ? setRenaming : undefined}
                   onOpen={setOpen1}
                   declared={declared}

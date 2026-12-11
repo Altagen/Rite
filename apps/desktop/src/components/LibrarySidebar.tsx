@@ -10,6 +10,7 @@
  * double-click a machine to connect, or use its menu (connect / edit / delete).
  */
 
+import { useSettingsStore } from '../store/settingsStore';
 import { useState } from 'react';
 import { useTranslation } from '../i18n/i18n';
 import { type ConnectionInfo } from '../store/connectionsStore';
@@ -571,6 +572,7 @@ function MachineRow({
   onForward?: () => void;
 }) {
   const { t } = useTranslation();
+  const doubleClickConnect = useSettingsStore((s) => s.settings.doubleClickConnect);
   const active = useHealth((s) =>
     s.checking[connection.id] ? ('checking' as const) : s.results[connection.id]?.status,
   );
@@ -579,9 +581,9 @@ function MachineRow({
     <div
       className={`m-tnode leaf select-none ${isSelected ? 'sel' : ''}`}
       style={{ paddingLeft: `${6 + depth * 15}px` }}
-      title={t('lib.machineHint')}
+      title={t(doubleClickConnect ? 'lib.machineHintDouble' : 'lib.machineHint')}
       onClick={onOpenMachine ?? onSelect}
-      onDoubleClick={onConnect}
+      onDoubleClick={doubleClickConnect ? onConnect : undefined}
     >
       <span className="m-ca" />
       <MachineIcon color={connection.color} />

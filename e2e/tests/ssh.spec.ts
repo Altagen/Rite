@@ -23,6 +23,8 @@ test('saved SSH connection: strict host-key prompt, trust, then run a command', 
   const collectionId = await createCollection(request, 'e2e-ssh');
   await createMachine(request, collectionId, { name: 'e2e-ssh-saved', hostname: 'localhost' });
 
+  // Connecting by double-click is a setting, off by default.
+  await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
   await page.goto('/');
   const item = page.getByText('e2e-ssh-saved');
   await expect(item).toBeVisible({ timeout: 15_000 });
@@ -90,6 +92,8 @@ test('a machine opens with a key named on disk', async ({ page, request }) => {
     keyPath: SSH.keyPlain,
   });
 
+  // Connecting by double-click is a setting, off by default.
+  await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
   await page.goto('/');
   await page.getByText('e2e-key-host').last().dblclick();
   // The shell prompt, not a connected-looking UI: the session has to really open, and a
@@ -111,6 +115,8 @@ test('a passphrase-protected key opens with the passphrase that was stored', asy
     passphrase: SSH.keyPassphrase,
   });
 
+  // Connecting by double-click is a setting, off by default.
+  await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
   await page.goto('/');
   await page.getByText('e2e-locked-host').last().dblclick();
   await expect(page.locator('.xterm-rows')).toContainText(`${SSH.username}@`, { timeout: 25_000 });
@@ -127,6 +133,8 @@ test('the same key with the wrong passphrase does not open', async ({ page, requ
     passphrase: 'not-the-passphrase',
   });
 
+  // Connecting by double-click is a setting, off by default.
+  await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
   await page.goto('/');
   await page.getByText('e2e-wrong-pass-host').last().dblclick();
   // The discriminating half of the pair above: without this, a build that ignored the
@@ -176,5 +184,27 @@ test('Quick SSH connects with a key path typed by hand', async ({ page, request 
   await dialog.getByTestId('auth-key-path').fill(SSH.keyPlain);
 
   await dialog.getByRole('button', { name: /^connect$/i }).click();
+  await expect(page.locator('.xterm-rows')).toContainText(`${SSH.username}@`, { timeout: 25_000 });
+});
+
+test('a double-click on a machine connects only when the setting is on', async ({
+  page,
+  request,
+}) => {
+  await request.put('/api/settings/host_key_verification_mode', { data: { value: 'accept' } });
+  await request.put('/api/settings/double_click_connect', { data: { value: 'false' } });
+  const collectionId = await createCollection(request, 'e2e-dblclick');
+  await createMachine(request, collectionId, { name: 'e2e-dblclick-host', keyPath: SSH.keyPlain });
+
+  // Off, the default: a double-click opens the dashboard and no session.
+  await page.goto('/');
+  await page.getByText('e2e-dblclick-host').last().dblclick();
+  await page.waitForTimeout(2_000);
+  await expect(page.locator('.xterm-rows')).toHaveCount(0);
+
+  // On, from Settings: the same gesture opens the session.
+  await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
+  await page.goto('/');
+  await page.getByText('e2e-dblclick-host').last().dblclick();
   await expect(page.locator('.xterm-rows')).toContainText(`${SSH.username}@`, { timeout: 25_000 });
 });

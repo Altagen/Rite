@@ -189,7 +189,7 @@ Then check the two records are current, because nothing else will:
 
 ### 2. Update Version
 
-**SIX CARRIERS**, and this step named four of them until 0.2.9. The 0.2.7 bump moved
+**SEVEN CARRIERS**, and this step named four of them until 0.2.9. The 0.2.7 bump moved
 five and left the Rust pin, which passed locally and failed in CI — that is what a
 carrier nobody lists costs.
 
@@ -200,16 +200,19 @@ carrier nobody lists costs.
 - `INSTALL.md` — twice: the `VERSION=` a reader is told to fetch, and the image tag
 - `packages/rite-server/src/lib.rs` — `capabilities_reports_version` asserts the number
   the server reports to a client
+- `docs/API-COMPATIBILITY.md` — a row for the new release: its API and oldest client.
+  If the release raises `MIN_CLIENT`, set `MIN_CLIENT_SINCE` to it: the admin console
+  then tells administrators which clients stop being accepted
 
-Two checks stand behind the list, which is why a miss is caught rather than published:
+Three checks stand behind the list, which is why a miss is caught rather than published:
 `e2e/version-check.mjs` holds the three manifests and INSTALL.md, `cargo test` holds the
-Rust pin, and both run in the gate.
+Rust pin, `e2e/api-compat-check.mjs` holds the table, and all three run in the gate.
 
 Commit on **develop** — the bump reaches main through the release PR like everything
 else:
 ```bash
 git add Cargo.toml Cargo.lock package.json apps/desktop/package.json INSTALL.md \
-  packages/rite-server/src/lib.rs
+  packages/rite-server/src/lib.rs docs/API-COMPATIBILITY.md
 git commit -m "chore(release): bump version to 0.2.9"
 git push origin develop
 ```

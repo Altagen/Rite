@@ -4,6 +4,7 @@
  * server-side as a setting and surfaced publicly on the login screen + header.
  */
 
+import { AdminCompatLine } from './AdminCompatNotice';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { LabelManager, type LabelTarget } from './LabelManager';
 import { useInstanceLabels } from '../store/instanceLabels';
@@ -315,6 +316,9 @@ export function InstanceSettingsPanel() {
       <div>
         <h2 className="text-xl font-semibold">{t('admin.inst.title')}</h2>
         <p className="mt-1 text-sm text-muted-foreground">{t('admin.inst.lead')}</p>
+        <div className="mt-1">
+          <AdminCompatLine />
+        </div>
       </div>
 
       {error && (

@@ -38,6 +38,8 @@ test('pre-connect hook runs before SSH and its output reaches the modal', async 
 }) => {
   await machine(request, { name: 'e2e-preconnect-ok', preconnect: 'echo PRECONNECT_RAN_OK' });
 
+  // Connecting by double-click is a setting, off by default.
+  await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
   await page.goto('/');
   await page.getByText('e2e-preconnect-ok').dblclick();
 
@@ -66,6 +68,8 @@ test('pre-connect hook runs before SSH and its output reaches the modal', async 
 });
 
 test('a failing pre-connect hook cancels the connection', async ({ page, request }) => {
+  // Connecting by double-click is a setting, off by default.
+  await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
   // Fail-fast: the second line must never run, and SSH must not open.
   await machine(request, {
     name: 'e2e-preconnect-fail',
@@ -96,6 +100,8 @@ test('a failing pre-connect hook cancels the connection', async ({ page, request
 });
 
 test('a connection reaches its target through a jump host', async ({ page, request }) => {
+  // Connecting by double-click is a setting, off by default.
+  await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
   // The harness sshd plays both roles: the bastion relays a direct-tcpip channel
   // back to itself, which is exactly the hop a real ProxyJump performs.
   const bastionId = await machine(request, { name: 'e2e-bastion' });
@@ -189,6 +195,8 @@ test('the dashboard card starts and stops a forward inline', async ({ page, requ
 });
 
 test('a snippet runs in the focused pane', async ({ page, request }) => {
+  // Connecting by double-click is a setting, off by default.
+  await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
   await machine(request, { name: 'e2e-snippets' });
 
   await page.goto('/');
@@ -261,6 +269,8 @@ test('a split opens a plain terminal, and a preset opens a named one', async ({
   page,
   request,
 }) => {
+  // Connecting by double-click is a setting, off by default.
+  await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
   await machine(request, { name: 'e2e-splits' });
 
   await page.goto('/');
@@ -323,6 +333,8 @@ test('a shortcut can be remapped, and it is the new chord that fires', async ({
   page,
   request,
 }) => {
+  // Connecting by double-click is a setting, off by default.
+  await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
   await machine(request, { name: 'e2e-keys' });
 
   await page.goto('/');
@@ -467,6 +479,8 @@ test('settings shows one section at a time, chosen from the rail', async ({ page
  * panes it was only meant to show.
  */
 test('a preset is editable, and a layout opens from the tab strip', async ({ page, request }) => {
+  // Connecting by double-click is a setting, off by default.
+  await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
   await machine(request, { name: 'e2e-editable' });
 
   await page.goto('/');
@@ -638,6 +652,8 @@ test('a layout runs a pre-connect hook once, however many panes name the machine
   page,
   request,
 }) => {
+  // Connecting by double-click is a setting, off by default.
+  await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
   // The per-test budget, not just the per-assertion one: this opens FOUR SSH panes and
   // runs the hook twice, and Playwright's default 30s killed the whole test on a busy
   // machine — the failure then names an assertion that had not timed out at all, which

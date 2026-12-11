@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { createRequire } from 'node:module';
@@ -7,6 +8,18 @@ import { resolve } from 'node:path';
 
 // hash-wasm + libsodium live in the desktop package (pnpm doesn't hoist them to the repo
 // root), so resolve them from there — the same bridge the e2e/*.mjs smoke checks use.
+/**
+ * Connecting by double-click is a setting, off by default. On a shared server it is this
+ * browser's, so it is set in the browser, for every page load that follows.
+ */
+async function doubleClickConnects(page: Page) {
+  await page.addInitScript(() => {
+    const key = 'rite.device-settings';
+    const stored = JSON.parse(localStorage.getItem(key) ?? '{}');
+    localStorage.setItem(key, JSON.stringify({ ...stored, doubleClickConnect: true }));
+  });
+}
+
 const requireFromApp = createRequire(resolve(__dirname, '../../apps/desktop/index.html'));
 type Argon2id = (opts: {
   password: string;
@@ -143,8 +156,13 @@ const auth = (token: string) => ({ authorization: `Bearer ${token}` });
 const ADMIN = { username: 'admin', password: 'AdminPass123!' };
 // Carol is admin-provisioned, so she starts on a temp password (must_change_password)
 // and sets her own on first UI login (ADR 0010 addendum) — after which CAROL_NEW is hers.
-/** What `ssh-keygen -lf e2e/.keys/e2e_plain.pub` prints: the identity the form must show. */
-const KEY_FINGERPRINT = 'SHA256:Zn1iECukTpW09hzo2CB3mS7btkQCoAcng/jgosVrWh0';
+/**
+ * What `ssh-keygen -lf e2e/.keys/e2e_plain.pub` prints: the identity the form must show.
+ * Asked of ssh-keygen at run time: the harness generates that key on each machine, so a
+ * value written here matched one checkout only.
+ */
+const keyFingerprint = () =>
+  execFileSync('ssh-keygen', ['-lf', `${SSH.keyPlain}.pub`], { encoding: 'utf8' }).split(' ')[1];
 const CAROL_TEMP = 'CarolPass123!';
 const CAROL_NEW = 'CarolNew123!';
 
@@ -331,6 +349,7 @@ test('web member workspace: personal connections, zero-knowledge, server-execute
   page,
   request,
 }) => {
+  await doubleClickConnects(page);
   await page.goto('/');
   await expect(page.getByText('Sign in to the server')).toBeVisible({ timeout: 15_000 });
   await page.locator('#username').fill('carol');
@@ -789,6 +808,7 @@ async function addMachine(
 }
 
 test('a jump host on a collection machine travels with the connect request', async ({ page }) => {
+  await doubleClickConnects(page);
   await signInCarol(page);
 
   await addMachine(page, {
@@ -1490,6 +1510,7 @@ test('an instance can hand the shell choice to its members, and take it back', a
  * `vaultKey` mapping are the two things under test, and both live in the page.
  */
 test('a key chosen in the browser opens a real session on the server', async ({ page }) => {
+  await doubleClickConnects(page);
   // Two admin round trips, a real SSH session, and the whole edit path through both key
   // supports. Past the default budget by design, not by slowness.
   test.setTimeout(120_000);
@@ -1557,7 +1578,7 @@ test('a key chosen in the browser opens a real session on the server', async ({ 
   // swallows the click.
   await page.getByRole('complementary').getByText('e2e-browser-key').click({ button: 'right' });
   await page.getByRole('button', { name: /^edit$/i }).click();
-  await expect(page.getByTestId('auth-key-stored')).toContainText(KEY_FINGERPRINT);
+  await expect(page.getByTestId('auth-key-stored')).toContainText(keyFingerprint());
   await expect(page.getByTestId('auth-key-stored')).toContainText('ssh-ed25519');
   await expect(page.getByTestId('auth-key-file')).toHaveCount(0);
 
