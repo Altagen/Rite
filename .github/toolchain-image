@@ -14,4 +14,4 @@
 #
 # To move it: run the `Toolchain image` workflow (it runs itself weekly, and on a push
 # that touches those files), then paste the line it prints here.
-ghcr.io/altagen/rite-ci:479f23fa17da-20261207@sha256:ccab3fa2e9071507f11b8bed650d799d775228df1d506d78bfb95273374ceee9
+ghcr.io/altagen/rite-ci:479f23fa17da-20261211@sha256:6b8b8b32d9fcc488b4ac66e70ca0e6612bd77fc6a3218b7692412197d5efc43b
