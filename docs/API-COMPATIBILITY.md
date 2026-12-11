@@ -27,6 +27,7 @@ release has no row, or when its row disagrees with `API_VERSION` and `MIN_CLIENT
 
 | Server | API | Oldest client |
 | --- | --- | --- |
+| 0.3.1 | 1 | 0.1.2 |
 | 0.3.0 | 1 | 0.1.2 |
 | 0.2.11 | 1 | 0.1.2 |
 | 0.2.10 | 1 | 0.1.2 |
