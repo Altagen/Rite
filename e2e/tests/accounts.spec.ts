@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { createRequire } from 'node:module';
@@ -7,6 +8,18 @@ import { resolve } from 'node:path';
 
 // hash-wasm + libsodium live in the desktop package (pnpm doesn't hoist them to the repo
 // root), so resolve them from there — the same bridge the e2e/*.mjs smoke checks use.
+/**
+ * Connecting by double-click is a setting, off by default. On a shared server it is this
+ * browser's, so it is set in the browser, for every page load that follows.
+ */
+async function doubleClickConnects(page: Page) {
+  await page.addInitScript(() => {
+    const key = 'rite.device-settings';
+    const stored = JSON.parse(localStorage.getItem(key) ?? '{}');
+    localStorage.setItem(key, JSON.stringify({ ...stored, doubleClickConnect: true }));
+  });
+}
+
 const requireFromApp = createRequire(resolve(__dirname, '../../apps/desktop/index.html'));
 type Argon2id = (opts: {
   password: string;
@@ -336,6 +349,7 @@ test('web member workspace: personal connections, zero-knowledge, server-execute
   page,
   request,
 }) => {
+  await doubleClickConnects(page);
   await page.goto('/');
   await expect(page.getByText('Sign in to the server')).toBeVisible({ timeout: 15_000 });
   await page.locator('#username').fill('carol');
@@ -794,6 +808,7 @@ async function addMachine(
 }
 
 test('a jump host on a collection machine travels with the connect request', async ({ page }) => {
+  await doubleClickConnects(page);
   await signInCarol(page);
 
   await addMachine(page, {
@@ -1495,6 +1510,7 @@ test('an instance can hand the shell choice to its members, and take it back', a
  * `vaultKey` mapping are the two things under test, and both live in the page.
  */
 test('a key chosen in the browser opens a real session on the server', async ({ page }) => {
+  await doubleClickConnects(page);
   // Two admin round trips, a real SSH session, and the whole edit path through both key
   // supports. Past the default budget by design, not by slowness.
   test.setTimeout(120_000);

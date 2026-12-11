@@ -835,7 +835,9 @@ export function TerminalManager({
                 onClosePane={onClosePane}
                 onFocusPane={onFocusPane}
                 onSplitPane={onSplitPane}
-                onDetachPane={onDetachPane}
+                // Alone in its tab, a pane is already detached: the action would make a
+                // new tab and close this one, and lose the tab's name on the way.
+                onDetachPane={paneTree.type === 'split' ? onDetachPane : undefined}
                 onReorganizePane={onReorganizePane}
               />
             </PaneDragProvider>

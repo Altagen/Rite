@@ -29,6 +29,9 @@ export interface Settings {
   sshKeepAliveInterval: number; // in seconds, 0 = disabled
   hostKeyVerificationMode: 'strict' | 'warn' | 'accept'; // SSH host key verification mode
   defaultShell: string; // Default shell for local terminals
+  // Double-click on a machine in the library connects. Off by default: a double-click
+  // that was not meant opens an SSH session nobody asked for.
+  doubleClickConnect: boolean;
 }
 
 interface SettingsState {
@@ -51,6 +54,7 @@ const DEFAULT_SETTINGS: Settings = {
   sshKeepAliveInterval: 30,
   hostKeyVerificationMode: 'strict',
   defaultShell: '/usr/bin/bash', // Bash is universally available
+  doubleClickConnect: false,
 };
 
 /** Where a browser on a shared server keeps what is its own. */
@@ -105,6 +109,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         hostKeyVerificationMode: (backendSettings.host_key_verification_mode || 'strict') as
           'strict' | 'warn' | 'accept',
         defaultShell: backendSettings.default_shell || '/usr/bin/bash',
+        doubleClickConnect: backendSettings.double_click_connect === 'true',
       };
 
       set({ settings, isLoading: false });
@@ -134,6 +139,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       }
       if (newSettings.autoLockTimeout !== undefined) {
         await Backend.Settings.setSetting('auto_lock_timeout', String(newSettings.autoLockTimeout));
+      }
+      if (newSettings.doubleClickConnect !== undefined) {
+        await Backend.Settings.setSetting(
+          'double_click_connect',
+          String(newSettings.doubleClickConnect),
+        );
       }
       if (newSettings.clipboardClearEnabled !== undefined) {
         await Backend.Settings.setSetting(

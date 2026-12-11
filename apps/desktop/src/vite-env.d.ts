@@ -1,5 +1,8 @@
 /// <reference types="vite/client" />
 
+/** This client's release, from package.json at build time (ADR 0008 version check). */
+declare const __RITE_VERSION__: string;
+
 /** The context a native window was opened for (ADR 0014 phase 4). `hub` is the
  * launch window: it shows the context picker before any context is chosen. */
 interface RiteNativeContext {

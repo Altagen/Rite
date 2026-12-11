@@ -30,6 +30,7 @@ import { AdminUsersPanel } from './AdminUsersPanel';
 import { InvitationsPanel } from './InvitationsPanel';
 import { TeamsPanel } from './TeamsPanel';
 import { InstanceSettingsPanel } from './InstanceSettingsPanel';
+import { AdminCompatBanner } from './AdminCompatNotice';
 import { DangerZone } from './DangerZone';
 import { IconUsers, IconShield, IconGear, IconCollection } from './icons';
 import { OverlayHeaderControls } from './OverlayHeaderControls';
@@ -215,6 +216,7 @@ export function AdminDashboard({ hideBack = false }: { hideBack?: boolean } = {}
         {/* Content — the nav only offers sections this role+shell may see; guard the panels too. */}
         <main className="min-w-0 flex-1 overflow-y-auto px-8 py-7">
           <div className="mx-auto max-w-[1400px]">
+            <AdminCompatBanner />
             {activeSec === 'overview' && <Overview onGo={setSec} />}
             {activeSec === 'users' && <AdminUsersPanel />}
             {activeSec === 'invitations' && <InvitationsPanel />}

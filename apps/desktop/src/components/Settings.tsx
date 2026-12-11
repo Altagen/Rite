@@ -1142,9 +1142,24 @@ export function Settings({ onClose, connections, libraryReadable }: SettingsProp
                   and the binary owns it. So one value, one home, and Settings is a way of
                   writing it. The file still wins when it is the only thing that was
                   touched, because this writes the file. */}
+              {/* What the chosen convention actually does, in the row of the control that
+                  chose it and above its separator. It is real behaviour — a tooltip would
+                  hide the one thing a reader is here for. */}
               <SettingsRow
                 title={t('settings.copyMode')}
-                hint={t(copyMode ? 'settings.copyModeFile' : 'settings.copyModeDefault')}
+                hint={
+                  <>
+                    {t(copyMode ? 'settings.copyModeFile' : 'settings.copyModeDefault')}
+                    <span className="mt-1.5 block" data-testid="copy-mode-means">
+                      {t(
+                        `settings.copyMode${
+                          (copyMode ?? DEFAULT_CLIPBOARD_MODE).charAt(0).toUpperCase() +
+                          (copyMode ?? DEFAULT_CLIPBOARD_MODE).slice(1)
+                        }`,
+                      )}
+                    </span>
+                  </>
+                }
               >
                 <SettingsControl>
                   <Dropdown<FileCopyMode>
@@ -1164,20 +1179,6 @@ export function Settings({ onClose, connections, libraryReadable }: SettingsProp
                   />
                 </SettingsControl>
               </SettingsRow>
-              {/* What the chosen convention actually does, under the control that chose
-                  it. It is four sentences of real behaviour — a tooltip would hide the one
-                  thing a reader is here for. */}
-              <p
-                className="-mt-1 pb-3 text-xs leading-relaxed text-muted-foreground"
-                data-testid="copy-mode-means"
-              >
-                {t(
-                  `settings.copyMode${
-                    (copyMode ?? DEFAULT_CLIPBOARD_MODE).charAt(0).toUpperCase() +
-                    (copyMode ?? DEFAULT_CLIPBOARD_MODE).slice(1)
-                  }`,
-                )}
-              </p>
               <SettingsToggle
                 title={t('settings.pasteConfirm')}
                 hint={t('settings.pasteConfirmDesc')}
@@ -1356,6 +1357,13 @@ export function Settings({ onClose, connections, libraryReadable }: SettingsProp
                 disagree for two releases without anything failing. */}
             <section hidden={shown !== 'ssh'} className="pb-2">
               <SettingsHead title={t('settings.sshConnections')} />
+              <SettingsToggle
+                title={t('settings.doubleClickConnect')}
+                hint={t('settings.doubleClickConnectDesc')}
+                checked={settings.doubleClickConnect}
+                onChange={(next) => void updateSettings({ doubleClickConnect: next })}
+                testId="double-click-connect"
+              />
 
               {/* On a shared server every connection is the server's, so there the policy
                   is the instance's and this row reports it instead of offering a dropdown.

@@ -97,6 +97,8 @@ const CapabilitiesSchema = z.object({
   builtAt: z.string().optional(),
   apiVersion: z.number(),
   minClient: z.string(),
+  // The release that set `minClient`. Absent on a server older than 0.3.1.
+  minClientSince: z.string().optional(),
 });
 export type Capabilities = z.infer<typeof CapabilitiesSchema>;
 

@@ -132,6 +132,11 @@ import {
   type ShippedAdapter,
 } from '../utils/agentAdapters';
 import riteLandscape from '../assets/rite.png';
+import { deviceStore } from '../utils/deviceStore';
+
+const SIDEBAR_WIDTH_KEY = 'rite-sidebar-width';
+const SIDEBAR_DEFAULT = 290;
+const clampSidebar = (w: number) => Math.round(Math.min(640, Math.max(220, w)));
 
 /**
  * How the enclosing shell exposes its auth/lock to the workspace. Local vault:
@@ -219,6 +224,52 @@ export function Workspace({
 
   // Sidebar state
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  // The sidebar's width, dragged from its right edge and kept on this device: a machine's
+  // name is cut at the default, and only the person knows how much room theirs need.
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const stored = Number(deviceStore.getItem(SIDEBAR_WIDTH_KEY));
+    return Number.isFinite(stored) && stored > 0 ? clampSidebar(stored) : SIDEBAR_DEFAULT;
+  });
+  const [resizingSidebar, setResizingSidebar] = useState(false);
+  // The handle exists only once the sidebar is fully open. While it slides in or out its
+  // width is an animation frame, not `sidebarWidth`, and a drag started there would jump.
+  const [sidebarSettled, setSidebarSettled] = useState(true);
+  const sidebarWasOpen = useRef(isSidebarOpen);
+  useEffect(() => {
+    if (sidebarWasOpen.current === isSidebarOpen) return;
+    sidebarWasOpen.current = isSidebarOpen;
+    setSidebarSettled(false);
+    // `transitionend` does not fire in a hidden window; the slide lasts 300 ms.
+    const settle = setTimeout(() => setSidebarSettled(true), 400);
+    return () => clearTimeout(settle);
+  }, [isSidebarOpen]);
+  const startSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    // No text selection while dragging. Not `preventDefault`, which would also cancel the
+    // double-click that restores the default width.
+    document.body.classList.add('select-none');
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+    let width = startWidth;
+    setResizingSidebar(true);
+    const move = (ev: PointerEvent) => {
+      width = clampSidebar(startWidth + ev.clientX - startX);
+      setSidebarWidth(width);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setResizingSidebar(false);
+      document.body.classList.remove('select-none');
+      if (width !== startWidth) deviceStore.setItem(SIDEBAR_WIDTH_KEY, String(width));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const resetSidebarWidth = () => {
+    setSidebarWidth(SIDEBAR_DEFAULT);
+    deviceStore.setItem(SIDEBAR_WIDTH_KEY, String(SIDEBAR_DEFAULT));
+  };
   // Whether the pointer is near the left edge, which is the only thing that shows the
   // reveal arrow for a collapsed library (see the arrow below).
   const [nearLeftEdge, setNearLeftEdge] = useState(false);
@@ -963,7 +1014,7 @@ export function Workspace({
         toolId: adapter.id,
         toolName: adapter.name,
         conversationId: conv.id,
-        // The project is what the tab is called, and a listing does not always give one.
+        // What the listing calls the project — a slug for Claude, so not a title.
         project: conv.project ?? conv.label ?? conv.id,
         // The directory it was REOPENED in when there is one — that is the fact, and it
         // outranks the slug. Otherwise only when the path says it: Grok's decodes
@@ -2534,9 +2585,14 @@ export function Workspace({
         {/* Sidebar: saved connections when a vault is open; otherwise a prompt to
             open one (the local terminal + Quick SSH in the header work without it). */}
         <aside
-          className={`m-side border-r border-border flex flex-col transition-all duration-300 overflow-hidden ${
-            isSidebarOpen ? 'w-[290px]' : 'w-0'
+          className={`m-side relative border-r border-border flex flex-col overflow-hidden ${
+            resizingSidebar ? '' : 'transition-all duration-300'
           }`}
+          style={{ width: isSidebarOpen ? sidebarWidth : 0 }}
+          onTransitionEnd={(e) => {
+            if (e.target === e.currentTarget && e.propertyName === 'width') setSidebarSettled(true);
+          }}
+          data-testid="sidebar"
         >
           {isLocked ? (
             <div className="flex flex-1 flex-col overflow-hidden">
@@ -2804,6 +2860,18 @@ export function Workspace({
                 />
               </div>
             </>
+          )}
+          {isSidebarOpen && sidebarSettled && (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t('ws.resizeSidebar')}
+              title={t('ws.resizeSidebar')}
+              onPointerDown={startSidebarResize}
+              onDoubleClick={resetSidebarWidth}
+              className="absolute right-0 top-0 z-20 h-full w-1.5 cursor-col-resize hover:bg-primary/30"
+              data-testid="sidebar-resize"
+            />
           )}
         </aside>
 

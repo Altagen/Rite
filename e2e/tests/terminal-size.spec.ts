@@ -162,6 +162,8 @@ test('a reconnected session tells the PTY the size of its pane', async ({ page, 
     if (m) resizes.push({ id: m[1], ...JSON.parse(r.postData() ?? '{}') });
   });
 
+  // Connecting by double-click is a setting, off by default.
+  await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
   await page.goto('/');
   // The panes the other tests left open share this vault, and each disconnected one owns a
   // Reconnect button. This test needs its own to be the only one.
