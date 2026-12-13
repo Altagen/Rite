@@ -57,8 +57,7 @@ export interface Mark {
 export const TAB_MAX = 40;
 
 /** A tab name as it is kept: one line, trimmed, capped. */
-export const cleanTab = (raw: string): string =>
-  raw.replace(/\s+/g, ' ').trim().slice(0, TAB_MAX);
+export const cleanTab = (raw: string): string => raw.replace(/\s+/g, ' ').trim().slice(0, TAB_MAX);
 
 /**
  * What survives a read: only what we wrote, and only the shape we wrote.
