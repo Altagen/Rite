@@ -312,6 +312,33 @@ test('a scoped label replaces the other value of its scope', async ({ page, requ
   await page.getByTestId('agent-rename-cancel').click();
 });
 
+test('a tab name given to a conversation names the tab its resume opens', async ({
+  page,
+  request,
+}) => {
+  await probed(page, request);
+  await page.getByTestId(`agent-rename-${GONE}`).click();
+  // Empty, the field shows what the tab would be called: the name above, then the tool.
+  await page.getByTestId('agent-rename-input').fill('The long investigation');
+  await expect(page.getByTestId('agent-tab-input')).toHaveAttribute(
+    'placeholder',
+    'The long investigation',
+  );
+  await page.getByTestId('agent-tab-input').fill('  invest   ');
+  await page.getByTestId('agent-rename-save').click();
+
+  const tabs = page.getByTestId('tab-select');
+  const before = await tabs.count();
+  await page.getByTestId(`agent-resume-${GONE}`).click();
+  await expect(tabs).toHaveCount(before + 1, { timeout: 30_000 });
+  await expect(tabs.last()).toHaveText(/^\s*invest\s*$/);
+
+  // Cleared, so the other tests see the conversation unmarked.
+  await page.getByTestId('nav-agents').click();
+  await page.getByTestId(`agent-rename-${GONE}`).click();
+  await page.getByTestId('agent-rename-clear').click();
+});
+
 test('resuming opens a pane and leaves the manager standing', async ({ page, request }) => {
   await probed(page, request);
   await page.getByTestId(`agent-resume-${GONE}`).click();

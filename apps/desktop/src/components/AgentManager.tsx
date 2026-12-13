@@ -50,6 +50,7 @@ import {
 import { agentBlockedReason, agentVerdict } from '../utils/agentPolicy';
 import { useMarks, type Mark } from '../store/marks';
 import { LabelChip, LabelField, type LabelOffer } from './Labels';
+import { cleanTab, TAB_MAX } from '../store/marksFormat';
 import type { VocabWord } from '../store/labelsFormat';
 import { keepAnswer, readAnswers, type Answer } from '../store/agentAnswers';
 import { MACHINE_SWATCHES } from '../theme/swatches';
@@ -143,6 +144,8 @@ interface Props {
     conv: DiscoveredConversation,
     /** Where to reopen it. Absent means wherever the channel lands, as before 0.2.10. */
     cwd?: string,
+    /** The tab's name. Absent, the tool's. */
+    tabName?: string,
   ) => void;
   /**
    * Start a conversation: the tool, and where it works. A null machine is this computer,
@@ -351,6 +354,8 @@ export function AgentManager({
         r.adapter,
         r.conv,
         cwd,
+        // Every resume names its tab the same way, from a card, a row or the detail.
+        r.mark?.tab || r.mark?.name || undefined,
       ),
     [connections, onResume],
   );
@@ -706,7 +711,7 @@ export function AgentManager({
           vocabulary={vocabulary}
           declare={declareFor?.(renaming.on)}
           onClose={() => setRenaming(null)}
-          onSave={(name, color, labels) => {
+          onSave={(name, color, labels, tab) => {
             // Neither a name nor a label takes the mark away rather than writing an entry
             // that says nothing — the same gesture as the Clear button, from the keyboard.
             // `renaming.on`, not the machine being looked at: under `@all` a row can come
@@ -714,7 +719,9 @@ export function AgentManager({
             // conversation that machine does not hold.
             const key = { machine: renaming.on, tool: renaming.adapter.id, id: renaming.conv.id };
             void setMark(
-              name || labels.length ? { ...key, name, color, labels } : { ...key, name: null },
+              name || labels.length || tab
+                ? { ...key, name, color, labels, tab }
+                : { ...key, name: null },
             );
             setRenaming(null);
           }}
@@ -1754,10 +1761,12 @@ function RenameDialog({
   /** Where one is declared, for the machine this conversation was read on. */
   declare?: { where: string; open?: () => void };
   onClose: () => void;
-  onSave: (name: string, color: string | undefined, labels: string[]) => void;
+  onSave: (name: string, color: string | undefined, labels: string[], tab: string) => void;
 }) {
   const { t } = useTranslation();
   const [name, setName] = useState(row.mark?.name ?? '');
+  const [tab, setTab] = useState(row.mark?.tab ?? '');
+  const save = () => onSave(name.trim(), color, labels, cleanTab(tab));
   const [color, setColor] = useState(row.mark?.color);
   const [labels, setLabels] = useState(row.mark?.labels ?? []);
   const what = row.conv.title ?? row.conv.ask ?? row.conv.project ?? row.conv.id;
@@ -1782,10 +1791,27 @@ function RenameDialog({
           value={name}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') onSave(name.trim(), color, labels);
+            if (e.key === 'Enter') save();
             if (e.key === 'Escape') onClose();
           }}
           data-testid="agent-rename-input"
+        />
+        {/* The tab a resume opens. Empty, it takes the name above, then the tool's. */}
+        <label className="mt-3 block text-xs text-muted-foreground" htmlFor="agent-tab-input">
+          {t('agent.tabName')}
+        </label>
+        <input
+          id="agent-tab-input"
+          className="mt-1.5 h-8 w-full rounded-md border border-border bg-background px-2 text-sm"
+          placeholder={name.trim() || row.adapter.name}
+          maxLength={TAB_MAX}
+          value={tab}
+          onChange={(e) => setTab(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') save();
+            if (e.key === 'Escape') onClose();
+          }}
+          data-testid="agent-tab-input"
         />
         {/* The shared grid: the same thirty-two, in the same arrangement, as the machine
             form offers — a colour means the same thing on both screens. */}
@@ -1814,7 +1840,7 @@ function RenameDialog({
             // this screen rather than in a document nobody edits by hand.
             <button
               type="button"
-              onClick={() => onSave('', undefined, [])}
+              onClick={() => onSave('', undefined, [], '')}
               className="rounded-md px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted"
               data-testid="agent-rename-clear"
             >
@@ -1831,7 +1857,7 @@ function RenameDialog({
           </button>
           <button
             type="button"
-            onClick={() => onSave(name.trim(), color, labels)}
+            onClick={save}
             className="rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground"
             data-testid="agent-rename-save"
           >

@@ -992,6 +992,8 @@ export function Workspace({
      * lands in the home directory and the tool works on whatever is there.
      */
     cwd?: string,
+    /** The tab's name, from the conversation's mark. Absent, the tool's. */
+    tabName?: string,
   ) => {
     const dir = cwd?.trim() || undefined;
     try {
@@ -1023,7 +1025,11 @@ export function Workspace({
         // Absent means this computer, which needs no name on screen.
         machine: machine?.name,
       });
-      const tab: Tab = { id: crypto.randomUUID(), name: adapter.name, paneTree: pane };
+      const tab: Tab = {
+        id: crypto.randomUUID(),
+        name: tabName || adapter.name,
+        paneTree: pane,
+      };
       setTabGroups((prev) => [...prev, tab]);
       setActiveTabId(tab.id);
       // The manager covers the workspace, so the pane it just opened would be behind it.

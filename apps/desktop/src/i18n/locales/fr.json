@@ -1315,6 +1315,7 @@
     "quiet": "{count} sessions sans question",
     "quietHint": "Une exécution que l’outil s’est déléguée, ou laissée au prompt. Elles portent une date et un id.",
     "modify": "Modifier",
+    "tabName": "Nom d'onglet",
     "renamePlaceholder": "Un nom à soi",
     "renameClear": "Retirer le nom",
     "renameCancel": "Annuler",

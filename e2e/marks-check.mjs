@@ -28,6 +28,7 @@ const check = (name, fn) => {
 
 import { readFileSync } from 'node:fs';
 import {
+  TAB_MAX,
   acceptedMarks as accepted,
   formatMarks,
   withMark,
@@ -259,6 +260,22 @@ check('an edit writes the labels, and emptying both removes the row', () => {
 check('labels survive a write and a read of the document', () => {
   const marks = [{ ...KEY, name: 'the port', color: '#7c5cff', labels: ['api', 'urgent'] }];
   assert.deepEqual(accepted(JSON.parse(formatMarks(marks))), marks);
+});
+
+check('a tab name alone is a mark, and survives a write and a read', () => {
+  const marks = [{ ...KEY, name: '', tab: 'queue' }];
+  assert.deepEqual(accepted(JSON.parse(formatMarks(marks))), marks);
+  assert.deepEqual(withMark([], { ...KEY, name: '', tab: '  queue   work ' }), [
+    { ...KEY, name: '', tab: 'queue work' },
+  ]);
+});
+
+check('a tab name is one line, capped, and a blank one marks nothing', () => {
+  assert.equal(TAB_MAX, 40);
+  const long = 'x'.repeat(50);
+  assert.equal(withMark([], { ...KEY, name: '', tab: long })[0].tab, 'x'.repeat(40));
+  assert.deepEqual(withMark([], { ...KEY, name: '', tab: '   ' }), []);
+  assert.deepEqual(accepted({ marks: [{ ...KEY, name: '', tab: 7 }] }), []);
 });
 
 console.log();
