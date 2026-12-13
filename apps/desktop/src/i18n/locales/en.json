@@ -385,7 +385,8 @@
     "exported": "Exported to {path}.",
     "notSaved": "Not saved: {error}",
     "noVault": "Snippets are kept in a vault. Open or create one to keep commands here.",
-    "noSupport": "This server does not keep snippets."
+    "noSupport": "This server does not keep snippets.",
+    "readOnly": "The commands saved on this device before 0.3.2 are shown read-only: they can be run and exported."
   },
   "split": {
     "menu": "Split with…",

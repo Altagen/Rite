@@ -169,11 +169,16 @@ export function SnippetsModal({ sessionId, paneLabel, onClose }: Props) {
           </div>
         </div>
 
-        {!loaded ? null : !writable ? (
-          <p className="px-4 py-6 text-sm text-muted-foreground" data-testid="snip-unavailable">
+        {loaded && !writable && (
+          <p
+            className="border-b border-border px-4 py-3 text-sm text-muted-foreground"
+            data-testid="snip-unavailable"
+          >
             {signedIn ? t('snip.noSupport') : t('snip.noVault')}
+            {snippets.length > 0 && ` ${t('snip.readOnly')}`}
           </p>
-        ) : (
+        )}
+        {!loaded || (!writable && snippets.length === 0) ? null : (
           <>
             <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
               <input
@@ -201,26 +206,30 @@ export function SnippetsModal({ sessionId, paneLabel, onClose }: Props) {
                 ))}
                 <option value={NONE}>{t('snip.uncategorised')}</option>
               </select>
-              <button
-                type="button"
-                onClick={() => fileRef.current?.click()}
-                className={`${BUTTON} h-8 px-2.5`}
-                data-testid="snip-import"
-              >
-                {t('snip.import')}
-              </button>
-              <input
-                ref={fileRef}
-                type="file"
-                accept=".json,application/json"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (file) void onImport(file);
-                }}
-                data-testid="snip-import-file"
-              />
+              {writable && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => fileRef.current?.click()}
+                    className={`${BUTTON} h-8 px-2.5`}
+                    data-testid="snip-import"
+                  >
+                    {t('snip.import')}
+                  </button>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (file) void onImport(file);
+                    }}
+                    data-testid="snip-import-file"
+                  />
+                </>
+              )}
               <button
                 type="button"
                 onClick={() => void onExport()}
@@ -230,14 +239,16 @@ export function SnippetsModal({ sessionId, paneLabel, onClose }: Props) {
               >
                 {t('snip.export')}
               </button>
-              <button
-                type="button"
-                onClick={() => openForm(null)}
-                className="h-8 rounded bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90"
-                data-testid="snip-new"
-              >
-                {t('snip.new')}
-              </button>
+              {writable && (
+                <button
+                  type="button"
+                  onClick={() => openForm(null)}
+                  className="h-8 rounded bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90"
+                  data-testid="snip-new"
+                >
+                  {t('snip.new')}
+                </button>
+              )}
             </div>
 
             {notice && (
@@ -372,22 +383,26 @@ export function SnippetsModal({ sessionId, paneLabel, onClose }: Props) {
                             >
                               ⇉
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => openForm(s)}
-                              className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground"
-                              title={t('snip.edit')}
-                            >
-                              ✎
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void remove(s.id)}
-                              className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground"
-                              title={t('snip.remove')}
-                            >
-                              ✕
-                            </button>
+                            {writable && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openForm(s)}
+                                  className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+                                  title={t('snip.edit')}
+                                >
+                                  ✎
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void remove(s.id)}
+                                  className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+                                  title={t('snip.remove')}
+                                >
+                                  ✕
+                                </button>
+                              </>
+                            )}
                           </li>
                         );
                       })}

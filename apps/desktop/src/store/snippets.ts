@@ -68,7 +68,13 @@ export interface SnippetInput {
 interface SnippetsState {
   snippets: Snippet[];
   loaded: boolean;
-  /** Which support answered, or `null` when there is none (no vault, or an older server). */
+  /**
+   * Which support answered, or `null` when there is none (no vault, or an older server).
+   *
+   * With none, `snippets` is the device's library from before 0.3.2, READ-ONLY: it can be
+   * run and exported, never edited, and it is not moved anywhere. A 0.3.2 client on a
+   * 0.3.1 server keeps the commands it had instead of losing sight of them.
+   */
   support: 'vault' | 'account' | null;
   load: () => Promise<void>;
   add: (input: SnippetInput) => Promise<void>;
@@ -127,21 +133,21 @@ export const useSnippets = create<SnippetsState>((set, get) => {
         } catch {
           // An older server has no route, and a blob that will not open is not an empty
           // one: either way nothing is offered for writing, so nothing is overwritten.
-          set({ snippets: [], loaded: true, support: null });
+          set({ snippets: deviceLibrary(), loaded: true, support: null });
         }
         return;
       }
       try {
         const file = await Backend.Snippets.get();
         if (file.text === null || file.text === undefined) {
-          set({ snippets: [], loaded: true, support: null });
+          set({ snippets: deviceLibrary(), loaded: true, support: null });
           return;
         }
         set({ support: 'vault' });
         const held = file.text ? read(file.text) : [];
         set({ snippets: file.text ? held : await adopt(held), loaded: true });
       } catch {
-        set({ snippets: [], loaded: true, support: null });
+        set({ snippets: deviceLibrary(), loaded: true, support: null });
       }
     },
 

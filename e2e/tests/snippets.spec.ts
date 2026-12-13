@@ -170,3 +170,33 @@ test("the device's library from before 0.3.2 moves into an empty vault library, 
   // Dropped from the device, so a second vault does not take it again.
   expect(await page.evaluate(() => localStorage.getItem('rite-snippets'))).toBeNull();
 });
+
+test('with no support, the device library stays readable, read-only, and is not moved', async ({
+  page,
+}) => {
+  // What a 0.3.1 server, or a window with no vault, answers: no support here.
+  await page.route('**/api/snippets', (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({ json: { text: null, path: null } })
+      : route.fulfill({ status: 404 }),
+  );
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'rite-snippets',
+      JSON.stringify([{ id: 's-old', name: 'kept', command: 'echo kept' }]),
+    );
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('sidebar')).toBeVisible({ timeout: 15_000 });
+  const dialog = await openByChord(page);
+
+  await expect(dialog.getByTestId('snip-unavailable')).toContainText('read-only');
+  await expect(dialog.getByTestId('snip-row-kept')).toBeVisible();
+  // Run and export, never edit: nothing here could be saved.
+  await expect(dialog.getByTestId('snip-new')).toHaveCount(0);
+  await expect(dialog.getByTestId('snip-import')).toHaveCount(0);
+  await expect(dialog.getByTestId('snip-row-kept').getByTitle('Edit')).toHaveCount(0);
+  await expect(dialog.getByTestId('snip-export')).toBeEnabled();
+  // Not moved, so a later client with a vault still finds it.
+  expect(await page.evaluate(() => localStorage.getItem('rite-snippets'))).toContain('kept');
+});
