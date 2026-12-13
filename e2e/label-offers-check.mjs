@@ -28,6 +28,8 @@ import {
   acceptedUpTo,
   acceptedVocab,
   darkText,
+  labelScope,
+  withLabel,
   formatVocab,
   labelColor,
   offersFrom,
@@ -187,6 +189,23 @@ check('pale gets dark text, deep gets light, on exact colours', () => {
 check('anything but #rrggbb gets light text rather than a guess', () => {
   assert.equal(darkText('red'), false);
   assert.equal(darkText('#fff'), false);
+});
+
+check('a scope is everything before the last ::, folded', () => {
+  assert.equal(labelScope('Env::prod'), 'env');
+  assert.equal(labelScope('team::infra::db'), 'team::infra');
+  assert.equal(labelScope('pci'), null);
+  assert.equal(labelScope('::x'), null);
+});
+
+check('ONE VALUE PER SCOPE: adding replaces the same scope only', () => {
+  assert.deepEqual(withLabel(['pci', 'env::prod', 'tier::1'], 'ENV::staging'), [
+    'pci',
+    'tier::1',
+    'ENV::staging',
+  ]);
+  assert.deepEqual(withLabel(['team::infra::db'], 'team::web'), ['team::infra::db', 'team::web']);
+  assert.deepEqual(withLabel(['env::prod'], 'pci'), ['env::prod', 'pci']);
 });
 
 if (failed) {

@@ -287,6 +287,31 @@ test('a conversation is given a name, a colour and labels, without losing the as
   await expect(card).toContainText('Here is the whole diff');
 });
 
+test('a scoped label replaces the other value of its scope', async ({ page, request }) => {
+  const collection = await ensureCollection(request, 'e2e-agent-cards');
+  const declared = await request.put(`/api/local/collections/${collection}`, {
+    data: { name: 'e2e-agent-cards', labels: ['env::prod', 'env::staging', 'pci'] },
+  });
+  expect(declared.ok(), `declaring env::*: ${declared.status()}`).toBeTruthy();
+
+  await probed(page, request);
+  await page.getByTestId(`agent-rename-${LONG}`).click();
+  await page.getByTestId('agent-labels-input').click();
+  await page.getByTestId('agent-labels-row-env::prod').click();
+  await page.getByTestId('agent-labels-row-pci').click();
+  await expect(page.getByTestId('agent-labels-on-env::prod')).toBeVisible();
+
+  // ONE VALUE PER SCOPE: staging takes prod's place, and an unscoped label stays.
+  await page.getByTestId('agent-labels-row-env::staging').click();
+  await expect(page.getByTestId('agent-labels-on-env::staging')).toBeVisible();
+  await expect(page.getByTestId('agent-labels-on-env::prod')).toHaveCount(0);
+  await expect(page.getByTestId('agent-labels-on-pci')).toBeVisible();
+  await expect(page.getByTestId('agent-labels-count')).toContainText('2');
+
+  await page.getByTestId('agent-labels-input').press('Escape');
+  await page.getByTestId('agent-rename-cancel').click();
+});
+
 test('resuming opens a pane and leaves the manager standing', async ({ page, request }) => {
   await probed(page, request);
   await page.getByTestId(`agent-resume-${GONE}`).click();

@@ -329,3 +329,22 @@ export function darkText(hex: string): boolean {
   const DARK = 0.0086;
   return (luminance + 0.05) / (DARK + 0.05) >= 1.05 / (luminance + 0.05);
 }
+
+/** The scope of a `key::value` label, folded: everything before the LAST `::`. None without one. */
+export function labelScope(label: string): string | null {
+  const cut = label.lastIndexOf('::');
+  return cut > 0 ? label.slice(0, cut).toLowerCase() : null;
+}
+
+/**
+ * `labels` with `label` added, and every other label of the same scope taken off.
+ *
+ * ONE VALUE PER SCOPE: `env::staging` replaces `env::prod`. Applied only when a label is
+ * added, never to what is already stored, so a thing that carries two values from before
+ * keeps both until somebody picks one.
+ */
+export function withLabel(labels: readonly string[], label: string): string[] {
+  const scope = labelScope(label);
+  const kept = scope === null ? labels : labels.filter((l) => labelScope(l) !== scope);
+  return [...kept, label];
+}

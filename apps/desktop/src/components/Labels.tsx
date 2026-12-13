@@ -34,6 +34,7 @@ import {
   acceptedUpTo,
   darkText,
   labelColor,
+  withLabel,
   type LabelOffer,
   type LabelScope,
   type VocabWord,
@@ -229,8 +230,10 @@ export function LabelField({
   const toggle = (label: string) => {
     if (folded.includes(label.toLowerCase())) {
       put(labels.filter((l) => l.toLowerCase() !== label.toLowerCase()));
-    } else if (!full) {
-      put([...labels, label]);
+    } else {
+      // A replacement within a scope does not grow the list, so it is allowed when full.
+      const next = withLabel(labels, label);
+      if (next.length <= LABELS_MAX) put(next);
     }
   };
 
@@ -353,7 +356,7 @@ export function LabelField({
                     // A row that cannot be turned on says so by being dim, not by being
                     // absent: the word is still in the vocabulary and the reason is the
                     // count above, which is on screen.
-                    disabled={!on && full}
+                    disabled={!on && withLabel(labels, v.label).length > LABELS_MAX}
                     onClick={() => toggle(v.label)}
                     className="flex w-full items-center gap-2 px-2 py-1.5 text-left hover:bg-muted disabled:opacity-40"
                     data-testid={`${testPrefix}-row-${v.label.toLowerCase()}`}
