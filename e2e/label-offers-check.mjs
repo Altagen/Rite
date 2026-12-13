@@ -27,6 +27,7 @@ import {
   LABELS_MAX,
   acceptedUpTo,
   acceptedVocab,
+  darkText,
   formatVocab,
   labelColor,
   offersFrom,
@@ -168,6 +169,26 @@ check("THE CAP IS THE CALLER'S, because the two lists are not the same list", ()
 });
 
 console.log();
+console.log('\nthe text on a filled label:');
+
+check('pale gets dark text, deep gets light, on exact colours', () => {
+  assert.equal(darkText('#ffffff'), true);
+  assert.equal(darkText('#000000'), false);
+  // Mustard: white reaches a contrast of only 2.4 on it, dark text 7.
+  assert.equal(darkText('#c9a227'), true);
+  assert.equal(darkText('#6b7280'), false);
+  assert.equal(darkText('#3d59a1'), false);
+  assert.equal(darkText('#f7768e'), true);
+  // Either side of the crossover, luminance about 0.2.
+  assert.equal(darkText('#7f7f7f'), true);
+  assert.equal(darkText('#757575'), false);
+});
+
+check('anything but #rrggbb gets light text rather than a guess', () => {
+  assert.equal(darkText('red'), false);
+  assert.equal(darkText('#fff'), false);
+});
+
 if (failed) {
   console.log(`❌ ${failed} failed`);
   process.exit(1);

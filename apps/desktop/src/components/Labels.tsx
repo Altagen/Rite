@@ -27,11 +27,12 @@
  * one word looks the same on every machine and in every vault with nothing kept in step.
  */
 
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { useTranslation } from '../i18n/i18n';
 import {
   LABELS_MAX,
   acceptedUpTo,
+  darkText,
   labelColor,
   type LabelOffer,
   type LabelScope,
@@ -94,16 +95,31 @@ export function LabelChip({
   // expression as something on screen — the right default, and right everywhere on this
   // component but here, where it is a handle for a test.
   const id = testId ?? [scope, `label-${label.toLowerCase()}`].filter(Boolean).join('-');
+  // `key::value` is one scoped label: the key on the label's colour, the value on the
+  // surface, both inside a ring of that colour. Split at the LAST `::`, so a value may not
+  // hold one but a key may (`team::infra::db` is the key `team::infra`).
+  const cut = label.lastIndexOf('::');
+  const key = cut > 0 ? label.slice(0, cut) : label;
+  const value = cut > 0 ? label.slice(cut + 2) : null;
+  const size = small ? 'text-[10px] leading-4' : 'text-[11px] leading-[18px]';
+  // The colour reaches the classes through one variable: one style prop, whatever the shape.
+  const vars = { '--label': color } as CSSProperties;
   return (
     <span
-      className={`inline-flex max-w-full items-center gap-1 truncate rounded-full border px-1.5 ${
-        small ? 'text-[10px]' : 'text-[11px]'
-      }`}
-      style={{ borderColor: color, color }}
+      className={`inline-flex max-w-full items-stretch overflow-hidden rounded-full font-medium shadow-[inset_0_0_0_1.5px_var(--label)] ${size}`}
+      style={vars}
       title={scope ? `${label} — ${t(SCOPE_KEY[scope])}` : label}
       data-testid={id}
+      data-text={darkText(color) ? 'dark' : 'light'}
     >
-      {label}
+      <span
+        className={`truncate bg-[var(--label)] px-2 ${darkText(color) ? 'text-neutral-900' : 'text-white'}`}
+      >
+        {key}
+      </span>
+      {value !== null && (
+        <span className="truncate bg-background pl-1.5 pr-2 text-foreground">{value}</span>
+      )}
     </span>
   );
 }

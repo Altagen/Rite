@@ -88,8 +88,42 @@ test('a label is declared with a colour and a description, and survives a reload
   await page.getByTestId('settings-nav-labels').click();
   const row = page.getByTestId('label-row-pci');
   await expect(row).toContainText('PCI-DSS in scope');
-  // The colour that was chosen, not the one derived from the text.
-  await expect(row.getByTestId('label-pci')).toHaveCSS('color', 'rgb(247, 118, 142)');
+  // The colour that was chosen, not the one derived from the text, filling the label; a
+  // light colour, so the text on it is dark.
+  const chip = row.getByTestId('label-pci');
+  await expect(chip.locator('span').first()).toHaveCSS('background-color', 'rgb(247, 118, 142)');
+  await expect(chip).toHaveAttribute('data-text', 'dark');
+});
+
+test('a scoped label is two segments: the key on its colour, the value on the surface', async ({
+  page,
+  request,
+}) => {
+  await request.put('/api/admin/labels', {
+    data: { labels: [{ label: 'env::prod', color: '#3d59a1' }, { label: 'team::infra::db' }] },
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('vault-pastille')).toBeVisible({ timeout: 15_000 });
+  await openSettings(page);
+  await page.getByTestId('settings-nav-labels').click();
+
+  const env = page.getByTestId('label-row-env::prod').getByTestId('label-env::prod');
+  const [key, value] = [env.locator('span').nth(0), env.locator('span').nth(1)];
+  await expect(key).toHaveText('env');
+  await expect(value).toHaveText('prod');
+  await expect(key).toHaveCSS('background-color', 'rgb(61, 89, 161)');
+  // A deep blue, so the text on it is light.
+  await expect(env).toHaveAttribute('data-text', 'light');
+  await expect(key).toHaveCSS('color', 'rgb(255, 255, 255)');
+  // The value is not filled with the label's colour.
+  await expect(value).not.toHaveCSS('background-color', 'rgb(61, 89, 161)');
+
+  // Split at the LAST `::`.
+  const team = page.getByTestId('label-row-team::infra::db').getByTestId('label-team::infra::db');
+  await expect(team.locator('span').nth(0)).toHaveText('team::infra');
+  await expect(team.locator('span').nth(1)).toHaveText('db');
+
+  await request.put('/api/admin/labels', { data: { labels: [] } });
 });
 
 /**
