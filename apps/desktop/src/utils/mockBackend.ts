@@ -67,6 +67,7 @@ let instanceWords: { label: string; color?: string; description?: string }[] = [
 ];
 
 /** The marks document: a conversation's name, colour and labels (ADR 0022 §6). */
+let snippetsDoc = '';
 let marksDoc = JSON.stringify({
   version: 1,
   marks: [
@@ -852,6 +853,13 @@ export async function mockInvoke(
     case 'set_marks':
     case 'user_marks_set':
       marksDoc = (a.text as string) ?? (a.value as string) ?? marksDoc;
+      return null;
+    case 'get_snippets':
+    case 'user_snippets_get':
+      return { text: snippetsDoc, path: null };
+    case 'set_snippets':
+    case 'user_snippets_set':
+      snippetsDoc = (a.text as string) ?? snippetsDoc;
       return null;
 
     // ── Managing an agent conversation. Answers like a command that did nothing and

@@ -195,6 +195,7 @@ test('the dashboard card starts and stops a forward inline', async ({ page, requ
 });
 
 test('a snippet runs in the focused pane', async ({ page, request }) => {
+  await request.put('/api/snippets', { data: { value: '' } });
   // Connecting by double-click is a setting, off by default.
   await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
   await machine(request, { name: 'e2e-snippets' });
@@ -211,11 +212,12 @@ test('a snippet runs in the focused pane', async ({ page, request }) => {
   const dialog = page.getByRole('dialog', { name: 'Snippets' });
   await expect(dialog).toBeVisible();
 
+  await dialog.getByTestId('snip-new').click();
   await dialog.getByLabel('Name').fill('e2e-hello');
   await dialog.getByLabel(/Command/).fill('echo RITE_SNIPPET_OK');
   await dialog.getByRole('button', { name: 'Add', exact: true }).click();
 
-  // The library ships with a few defaults, so act on our own row, not the first.
+  // The library is the vault's and other tests write to it, so act on our own row.
   const row = dialog.locator('li').filter({ hasText: 'e2e-hello' });
   await expect(row).toHaveCount(1);
   // Running types the command into the pane and presses Enter for you.

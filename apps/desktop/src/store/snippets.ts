@@ -1,77 +1,163 @@
 /**
- * Snippets: a personal library of reusable commands.
+ * Snippets: a person's library of reusable commands.
  *
- * A snippet is a named command you run in a terminal — on one pane, or broadcast
- * to every open pane. Running just types the command (+ Enter) into the session's
- * stdin, so there's no backend: the library lives per-device in localStorage.
+ * A snippet is a named command typed into a terminal — the focused pane, every open pane,
+ * or a new one from the split menu. Running types the lines (+ Enter) into the session.
+ *
+ * THE LIBRARY FOLLOWS THE PERSON, NOT THE DEVICE (0.3.2). It lived in the device store,
+ * so a second computer started empty and a vault opened elsewhere brought none. It now
+ * has the marks' two supports (see `store/marks.ts`): the local vault's sealed document,
+ * or a blob sealed under the account's key that the server stores and cannot read. A
+ * saved command can name a host, a path or a token, so with no vault there is no library.
+ *
+ * EMPTY BY DEFAULT. Four example commands used to appear on first run; a library is the
+ * person's own, filled by hand or by importing a file.
+ *
+ * The device library from before 0.3.2 is moved once into the first support that opens
+ * with nothing in it, then dropped from the device.
  */
-import { deviceStore } from '../utils/deviceStore';
-import { create } from 'zustand';
-import { translate } from '../i18n/translate';
 
-export interface Snippet {
-  id: string;
-  name: string;
-  command: string;
+import { create } from 'zustand';
+import { Backend } from '../utils/backend';
+import { deviceStore } from '../utils/deviceStore';
+import { useServerSession } from './serverSessionStore';
+import { encryptString, decryptString } from '../utils/vaultCrypto';
+import {
+  acceptedSnippets,
+  cleanCategory,
+  cleanCommand,
+  cleanName,
+  formatSnippets,
+  importSnippets,
+  newSnippetId,
+  type ImportResult,
+  type Snippet,
+} from './snippetsFormat';
+
+export type { Snippet };
+
+/** Where the library lived before 0.3.2. Read once, to move it. */
+export const DEVICE_KEY = 'rite-snippets';
+
+function read(text: string): Snippet[] {
+  try {
+    return acceptedSnippets(JSON.parse(text));
+  } catch {
+    return [];
+  }
 }
 
-const KEY = 'rite-snippets';
+const unseal = async (key: Uint8Array, blob: string): Promise<string> =>
+  new TextDecoder().decode(await decryptString(key, blob));
+const seal = (key: Uint8Array, text: string): Promise<string> =>
+  encryptString(key, new TextEncoder().encode(text));
 
-// A few useful defaults on first run (no stored library yet). Built on first read, not at
-// module load, so the names follow the locale the user has chosen.
-const defaults = (): Snippet[] => [
-  { id: 's-syslog', name: translate('snip.defSyslog'), command: 'sudo tail -f /var/log/syslog' },
-  { id: 's-df', name: translate('snip.defDisk'), command: 'df -h' },
-  { id: 's-ps', name: translate('snip.defContainers'), command: 'docker ps' },
-  { id: 's-failed', name: translate('snip.defFailed'), command: 'systemctl --failed' },
-];
+/** The pre-0.3.2 device library, or nothing. */
+function deviceLibrary(): Snippet[] {
+  const raw = deviceStore.getItem(DEVICE_KEY);
+  return raw === null ? [] : read(raw);
+}
 
-const read = (): Snippet[] => {
-  try {
-    const raw = deviceStore.getItem(KEY);
-    if (raw === null) return defaults();
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : defaults();
-  } catch {
-    return defaults();
-  }
-};
-
-const write = (snippets: Snippet[]) => {
-  try {
-    deviceStore.setItem(KEY, JSON.stringify(snippets));
-  } catch {
-    /* storage unavailable — keep it in memory only */
-  }
-};
-
-const newId = () => `s-${Math.random().toString(36).slice(2, 9)}`;
+/** Fields as a form hands them over, cleaned here so every caller keeps the same rules. */
+export interface SnippetInput {
+  name: string;
+  command: string;
+  category?: string;
+}
 
 interface SnippetsState {
   snippets: Snippet[];
-  add: (name: string, command: string) => void;
-  remove: (id: string) => void;
-  update: (id: string, name: string, command: string) => void;
+  loaded: boolean;
+  /** Which support answered, or `null` when there is none (no vault, or an older server). */
+  support: 'vault' | 'account' | null;
+  load: () => Promise<void>;
+  add: (input: SnippetInput) => Promise<void>;
+  update: (id: string, input: SnippetInput) => Promise<void>;
+  remove: (id: string) => Promise<void>;
+  /** Merge a file's snippets in. Throws on a file that is not a snippets file. */
+  importText: (text: string) => Promise<ImportResult>;
 }
 
-export const useSnippets = create<SnippetsState>((set) => ({
-  snippets: read(),
-  add: (name, command) =>
-    set((s) => {
-      const next = [...s.snippets, { id: newId(), name, command }];
-      write(next);
-      return { snippets: next };
-    }),
-  remove: (id) =>
-    set((s) => {
-      const next = s.snippets.filter((x) => x.id !== id);
-      write(next);
-      return { snippets: next };
-    }),
-  update: (id, name, command) =>
-    set((s) => {
-      const next = s.snippets.map((x) => (x.id === id ? { ...x, name, command } : x));
-      write(next);
-      return { snippets: next };
-    }),
-}));
+const cleaned = (input: SnippetInput) => {
+  const category = cleanCategory(input.category ?? '');
+  return {
+    name: cleanName(input.name),
+    command: cleanCommand(input.command),
+    ...(category ? { category } : {}),
+  };
+};
+
+export const useSnippets = create<SnippetsState>((set, get) => {
+  /** Written first, then held: a snippet that failed to save must not be on screen. */
+  const save = async (next: Snippet[]) => {
+    const { userKey } = useServerSession.getState();
+    if (!userKey && get().support === null) {
+      throw new Error('snippets: no vault to keep this in');
+    }
+    const text = formatSnippets(next);
+    if (userKey) await Backend.UserSnippets.set(await seal(userKey, text));
+    else await Backend.Snippets.put(text);
+    set({ snippets: next, support: userKey ? 'account' : 'vault' });
+  };
+
+  /** A support that opened empty takes the device's old library, once. */
+  const adopt = async (held: Snippet[]): Promise<Snippet[]> => {
+    if (held.length) return held;
+    const old = deviceLibrary();
+    if (!old.length) return held;
+    await save(old);
+    deviceStore.removeItem(DEVICE_KEY);
+    return old;
+  };
+
+  return {
+    snippets: [],
+    loaded: false,
+    support: null,
+
+    load: async () => {
+      const { userKey } = useServerSession.getState();
+      if (userKey) {
+        try {
+          const row = await Backend.UserSnippets.get();
+          const text = row.blob ? await unseal(userKey, row.blob) : '';
+          set({ support: 'account' });
+          const held = text ? read(text) : [];
+          set({ snippets: row.blob ? held : await adopt(held), loaded: true });
+        } catch {
+          // An older server has no route, and a blob that will not open is not an empty
+          // one: either way nothing is offered for writing, so nothing is overwritten.
+          set({ snippets: [], loaded: true, support: null });
+        }
+        return;
+      }
+      try {
+        const file = await Backend.Snippets.get();
+        if (file.text === null || file.text === undefined) {
+          set({ snippets: [], loaded: true, support: null });
+          return;
+        }
+        set({ support: 'vault' });
+        const held = file.text ? read(file.text) : [];
+        set({ snippets: file.text ? held : await adopt(held), loaded: true });
+      } catch {
+        set({ snippets: [], loaded: true, support: null });
+      }
+    },
+
+    add: async (input) => {
+      await save([...get().snippets, { id: newSnippetId(), ...cleaned(input) }]);
+    },
+    update: async (id, input) => {
+      await save(get().snippets.map((s) => (s.id === id ? { id, ...cleaned(input) } : s)));
+    },
+    remove: async (id) => {
+      await save(get().snippets.filter((s) => s.id !== id));
+    },
+    importText: async (text) => {
+      const result = importSnippets(get().snippets, text);
+      if (result.added) await save(result.next);
+      return result;
+    },
+  };
+});

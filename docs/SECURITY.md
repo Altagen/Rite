@@ -470,6 +470,17 @@ do quietly, and no installation of 0.2.8 is known to be in use. If one of yours 
 **remove those two files by hand after upgrading** — Rite no longer reads them, so nothing
 is lost but the plaintext.
 
+## Upgrading to 0.3.2: snippets move into the vault
+
+0.3.1 and earlier kept the snippets library on the device, in the clear: `device.json`
+in the desktop shell, the browser's `localStorage` on the web. A saved command can name a
+host, a path or a token, so 0.3.2 keeps it where the marks are: sealed in the local vault,
+or sealed per account on a server (`user_documents`, migration 029). With no vault there
+is no library.
+
+The device's library is moved once, into the first library that opens empty, and then
+removed from the device. Nothing is left to delete by hand.
+
 ## Future Security Enhancements
 
 - [ ] Full database encryption (alternative to field-level)

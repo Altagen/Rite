@@ -1,0 +1,172 @@
+import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
+
+/**
+ * The snippets library (0.3.2): the person's, not the device's — kept in the vault,
+ * empty until filled, grouped by category, reached by a chord, and moved as a file.
+ *
+ * Every test starts from an empty document: the bench shares one vault, and the move of
+ * a pre-0.3.2 device library only happens into a library that is empty.
+ */
+
+const reset = async (request: APIRequestContext) => {
+  const r = await request.put('/api/snippets', { data: { value: '' } });
+  expect(r.ok(), `resetting the library: ${r.status()}`).toBeTruthy();
+};
+
+const stored = async (request: APIRequestContext) => {
+  const text = ((await (await request.get('/api/snippets')).json()) as { text: string }).text;
+  return text
+    ? (JSON.parse(text).snippets as { name: string; command: string; category?: string }[])
+    : [];
+};
+
+/** The library by its chord, from wherever the page is. */
+const openByChord = async (page: Page) => {
+  await page.keyboard.press('Control+Shift+S');
+  const dialog = page.getByRole('dialog', { name: 'Snippets' });
+  await expect(dialog).toBeVisible();
+  return dialog;
+};
+
+const fill = async (page: Page, name: string, command: string, category = '') => {
+  const form = page.getByTestId('snip-form');
+  await form.getByLabel('Name').fill(name);
+  await form.getByLabel('Category').fill(category);
+  await form.getByLabel(/Command/).fill(command);
+};
+
+test('empty by default, filled by hand, grouped by category, kept in the vault', async ({
+  page,
+  request,
+}) => {
+  await reset(request);
+  await page.goto('/');
+  await expect(page.getByTestId('sidebar')).toBeVisible({ timeout: 15_000 });
+
+  const dialog = await openByChord(page);
+  // No example commands: a library is the person's own.
+  await expect(dialog.getByTestId('snip-empty')).toBeVisible();
+  // No pane is focused, so there is nothing to Run on; ⇉ still is.
+  await expect(dialog).toContainText('No pane focused');
+
+  await dialog.getByTestId('snip-new').click();
+  await fill(page, 'ps', 'docker ps', 'docker');
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+  await dialog.getByTestId('snip-new').click();
+  await fill(page, 'disk', 'df -h');
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+  await dialog.getByTestId('snip-new').click();
+  await fill(page, 'images', 'docker images', 'Docker');
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+
+  // One group per category, folded, then the uncategorised last.
+  await expect(dialog.locator('h3')).toHaveText(['docker', 'No category']);
+  await expect(dialog.getByTitle('Run on this pane')).toHaveCount(0);
+
+  // Search reads the command too; the category filter narrows to one group.
+  await dialog.getByTestId('snip-search').fill('images');
+  await expect(dialog.locator('li')).toHaveCount(1);
+  await dialog.getByTestId('snip-search').fill('');
+  await dialog.getByTestId('snip-filter').selectOption('@none');
+  await expect(dialog.locator('li')).toHaveCount(1);
+  await expect(dialog.getByTestId('snip-row-disk')).toBeVisible();
+  await dialog.getByTestId('snip-filter').selectOption('@all');
+
+  // Edited in place, and deleted.
+  await dialog.getByTestId('snip-row-disk').getByTitle('Edit').click();
+  await fill(page, 'disk', 'df -h /', 'ops');
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog.locator('h3')).toHaveText(['docker', 'ops']);
+  await dialog.getByTestId('snip-row-ps').getByTitle('Delete').click();
+  await expect(dialog.getByTestId('snip-row-ps')).toHaveCount(0);
+
+  // IN THE VAULT, not on the device: the route holds what the screen shows.
+  expect(await stored(request)).toEqual([
+    { id: expect.any(String), name: 'disk', command: 'df -h /', category: 'ops' },
+    { id: expect.any(String), name: 'images', command: 'docker images', category: 'Docker' },
+  ]);
+  const device = await page.evaluate(() => localStorage.getItem('rite-snippets'));
+  expect(device).toBeNull();
+
+  await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(dialog).toBeHidden();
+});
+
+test('a library is exported to a file and imported back, without duplicates', async ({
+  page,
+  request,
+}) => {
+  await reset(request);
+  await request.put('/api/snippets', {
+    data: {
+      value: JSON.stringify({
+        version: 1,
+        snippets: [{ id: 's-a', name: 'logs', command: 'journalctl -f', category: 'ops' }],
+      }),
+    },
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('sidebar')).toBeVisible({ timeout: 15_000 });
+  const dialog = await openByChord(page);
+  await expect(dialog.getByTestId('snip-row-logs')).toBeVisible();
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    dialog.getByTestId('snip-export').click(),
+  ]);
+  expect(download.suggestedFilename()).toBe('rite-snippets.json');
+  const exported = JSON.parse(
+    await (await download.createReadStream()).toArray().then((c) => Buffer.concat(c).toString()),
+  );
+  expect(exported).toEqual({
+    kind: 'rite-snippets',
+    version: 1,
+    snippets: [{ name: 'logs', command: 'journalctl -f', category: 'ops' }],
+  });
+
+  // Importing the same file adds nothing; a file with one more adds that one.
+  const file = (snippets: unknown[]) => ({
+    name: 'in.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ kind: 'rite-snippets', version: 1, snippets })),
+  });
+  await dialog.getByTestId('snip-import-file').setInputFiles(file(exported.snippets));
+  await expect(dialog.getByTestId('snip-notice')).toHaveText('0 imported, 1 already there.');
+  await dialog
+    .getByTestId('snip-import-file')
+    .setInputFiles(file([...exported.snippets, { name: 'up', command: 'uptime' }]));
+  await expect(dialog.getByTestId('snip-notice')).toHaveText('1 imported, 1 already there.');
+  await expect(dialog.getByTestId('snip-row-up')).toBeVisible();
+
+  // A file that is not a snippets file says so and changes nothing.
+  await dialog.getByTestId('snip-import-file').setInputFiles({
+    name: 'x.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from('{"marks":[]}'),
+  });
+  await expect(dialog.getByTestId('snip-notice')).toHaveText('Not a snippets file.');
+  expect((await stored(request)).map((s) => s.name)).toEqual(['logs', 'up']);
+});
+
+test("the device's library from before 0.3.2 moves into an empty vault library, once", async ({
+  page,
+  request,
+}) => {
+  await reset(request);
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('seeded')) {
+      sessionStorage.setItem('seeded', '1');
+      localStorage.setItem(
+        'rite-snippets',
+        JSON.stringify([{ id: 's-old', name: 'old one', command: 'echo old' }]),
+      );
+    }
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('sidebar')).toBeVisible({ timeout: 15_000 });
+  const dialog = await openByChord(page);
+  await expect(dialog.getByTestId('snip-row-old one')).toBeVisible();
+  expect(await stored(request)).toEqual([{ id: 's-old', name: 'old one', command: 'echo old' }]);
+  // Dropped from the device, so a second vault does not take it again.
+  expect(await page.evaluate(() => localStorage.getItem('rite-snippets'))).toBeNull();
+});

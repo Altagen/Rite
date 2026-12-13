@@ -352,24 +352,40 @@
   "snip": {
     "title": "Snippets",
     "subtitle": "Run a saved command on {pane}, or ⇉ broadcast to every open pane.",
+    "subtitleNoPane": "No pane focused: ⇉ broadcasts to every open pane.",
     "thisPane": "this pane",
-    "empty": "No snippets yet — add one below.",
+    "empty": "No snippets yet. Add one, or import a file.",
+    "noMatch": "Nothing matches.",
+    "search": "Search snippets",
+    "allCategories": "All categories",
+    "uncategorised": "No category",
     "run": "Run",
     "runHere": "Run on this pane",
     "broadcast": "Broadcast to every open pane",
+    "edit": "Edit",
     "remove": "Delete",
     "name": "Name",
+    "category": "Category",
+    "phCategory": "docker, deploy…",
     "command": "Command",
     "onePerLine": "one per line",
     "nCmds": "{n} cmds",
+    "new": "New snippet",
+    "editing": "Edit snippet",
     "add": "Add",
+    "save": "Save",
+    "cancel": "Cancel",
     "done": "Done",
     "fillAll": "A name and at least one command are required.",
     "phName": "Deploy check",
-    "defSyslog": "Tail syslog",
-    "defDisk": "Disk usage",
-    "defContainers": "Running containers",
-    "defFailed": "Failed units"
+    "import": "Import",
+    "export": "Export",
+    "imported": "{added} imported, {skipped} already there.",
+    "importBad": "Not a snippets file.",
+    "exported": "Exported to {path}.",
+    "notSaved": "Not saved: {error}",
+    "noVault": "Snippets are kept in a vault. Open or create one to keep commands here.",
+    "noSupport": "This server does not keep snippets."
   },
   "split": {
     "menu": "Split with…",
@@ -654,6 +670,12 @@
         "open": {
           "label": "Open the files view",
           "description": "This computer and machines, side by side."
+        }
+      },
+      "snippets": {
+        "open": {
+          "label": "Snippets",
+          "description": "The snippets library, aimed at the focused pane."
         }
       }
     },

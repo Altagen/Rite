@@ -352,24 +352,40 @@
   "snip": {
     "title": "Snippets",
     "subtitle": "Exécuter une commande enregistrée sur {pane}, ou ⇉ diffuser à tous les panneaux ouverts.",
+    "subtitleNoPane": "Aucun panneau actif : ⇉ diffuse à tous les panneaux ouverts.",
     "thisPane": "ce panneau",
-    "empty": "Aucun snippet — en ajouter un ci-dessous.",
+    "empty": "Aucun snippet. En ajouter un, ou importer un fichier.",
+    "noMatch": "Aucun résultat.",
+    "search": "Rechercher un snippet",
+    "allCategories": "Toutes les catégories",
+    "uncategorised": "Sans catégorie",
     "run": "Exécuter",
     "runHere": "Exécuter sur ce panneau",
     "broadcast": "Diffuser à tous les panneaux ouverts",
+    "edit": "Modifier",
     "remove": "Supprimer",
     "name": "Nom",
+    "category": "Catégorie",
+    "phCategory": "docker, déploiement…",
     "command": "Commande",
     "onePerLine": "une par ligne",
     "nCmds": "{n} cmd",
+    "new": "Nouveau snippet",
+    "editing": "Modifier le snippet",
     "add": "Ajouter",
+    "save": "Enregistrer",
+    "cancel": "Annuler",
     "done": "Terminé",
     "fillAll": "Un nom et au moins une commande sont requis.",
     "phName": "Vérif. de déploiement",
-    "defSyslog": "Suivre syslog",
-    "defDisk": "Espace disque",
-    "defContainers": "Conteneurs actifs",
-    "defFailed": "Unités en échec"
+    "import": "Importer",
+    "export": "Exporter",
+    "imported": "{added} importé(s), {skipped} déjà présent(s).",
+    "importBad": "Ce fichier n’est pas un fichier de snippets.",
+    "exported": "Exporté dans {path}.",
+    "notSaved": "Non enregistré : {error}",
+    "noVault": "Les snippets sont gardés dans un coffre. Ouvrir ou créer un coffre pour en enregistrer.",
+    "noSupport": "Ce serveur ne garde pas de snippets."
   },
   "split": {
     "menu": "Diviser avec…",
@@ -654,6 +670,12 @@
         "open": {
           "label": "Ouvrir la vue Fichiers",
           "description": "Cet ordinateur et les machines, côte à côte."
+        }
+      },
+      "snippets": {
+        "open": {
+          "label": "Snippets",
+          "description": "La bibliothèque de snippets, pour le panneau actif."
         }
       }
     },

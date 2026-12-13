@@ -31,6 +31,9 @@ pub const MARKS: &str = "marks";
 /// they all hold would buy a rotation path and no secrecy).
 pub const LABELS: &str = "labels";
 
+/// The snippets library's name in this table: a person's commands, sealed like their marks.
+pub const SNIPPETS: &str = "snippets";
+
 /// Read one document, or `None` when nothing has been written under that name.
 ///
 /// A blob that will not open is an ERROR and not an empty document: answering "nothing

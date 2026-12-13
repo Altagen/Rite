@@ -119,6 +119,7 @@ import {
 import { AgentManager } from './AgentManager';
 import { offersFrom } from '../store/labelsFormat';
 import { LabelManager, type LabelTarget } from './LabelManager';
+import { SnippetsModal } from './SnippetsModal';
 import { acceptedVocab, formatVocab, type VocabWord } from '../store/labelsFormat';
 import { useInstanceLabels } from '../store/instanceLabels';
 import { useMarks } from '../store/marks';
@@ -951,6 +952,23 @@ export function Workspace({
 
   // The palette's way to the files view (ADR 0034); no chord unless one is set.
   useShortcut('files.open', () => handleOpenFiles(), true);
+
+  // The snippets library, from anywhere: aimed at the active tab's focused pane when it
+  // holds a session, and with no Run target otherwise.
+  const [snippetsFor, setSnippetsFor] = useState<{
+    sessionId: string | null;
+    label?: string;
+  } | null>(null);
+  useShortcut(
+    'snippets.open',
+    () => {
+      const tree = tabGroups.find((tab) => tab.id === activeTabId)?.paneTree;
+      const leaf = tree ? getFocusedPane(tree) : null;
+      const session = leaf && 'session' in leaf ? leaf.session : null;
+      setSnippetsFor({ sessionId: session?.id ?? null, label: session?.connectionName });
+    },
+    true,
+  );
 
   // Helper function to create a new tab group with a terminal session
   const addTerminalToTree = (session: TerminalSession) => {
@@ -3368,6 +3386,14 @@ export function Workspace({
         />
       )}
       {cheatsheetOpen && <ShortcutsCheatsheet onClose={() => setCheatsheetOpen(false)} />}
+
+      {snippetsFor && (
+        <SnippetsModal
+          sessionId={snippetsFor.sessionId}
+          paneLabel={snippetsFor.label}
+          onClose={() => setSnippetsFor(null)}
+        />
+      )}
 
       {showSettings && !identity && (
         <Settings

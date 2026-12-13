@@ -304,6 +304,22 @@ export const BackendUserMarks = {
   set: (blob: string) => invokeWithValidation('user_marks_set', z.null(), { blob }),
 } as const;
 
+/** A person's snippets library, in the local vault. The same supports as the marks. */
+export const BackendSnippets = {
+  get: () => invokeWithValidation('get_snippets', LayoutsFileSchema),
+  put: (text: string) => invokeWithValidation('set_snippets', z.null(), { text }),
+} as const;
+
+/** The account's copy of the snippets library, sealed client-side. */
+export const BackendUserSnippets = {
+  get: () =>
+    invokeWithValidation(
+      'user_snippets_get',
+      z.object({ blob: z.string().nullable(), updatedAt: z.number().nullable() }),
+    ),
+  set: (blob: string) => invokeWithValidation('user_snippets_set', z.null(), { blob }),
+} as const;
+
 // Settings Commands
 export const BackendSettings = {
   /**
@@ -1583,6 +1599,8 @@ export const Backend = {
   Layouts: BackendLayouts,
   Marks: BackendMarks,
   UserMarks: BackendUserMarks,
+  Snippets: BackendSnippets,
+  UserSnippets: BackendUserSnippets,
   Labels: BackendLabels,
   Connections: BackendConnections,
   Terminal: BackendTerminal,

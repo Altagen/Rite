@@ -45,7 +45,11 @@ export function SplitMenu({ onSplitWith, direction, onConfigure, onClose }: Prop
   // No workspace to read, no preset library to configure: the plain split and the
   // snippets are all this menu has to offer then (ADR 0023, 0027).
   const hasWorkspaceFile = useLayouts((s) => s.available);
-  const { snippets } = useSnippets();
+  const { snippets, load: loadSnippets } = useSnippets();
+  // Read on open, like the library: it can have changed in another window.
+  useEffect(() => {
+    void loadSnippets();
+  }, [loadSnippets]);
   const ref = useRef<HTMLDivElement>(null);
 
   // Click anywhere else, or press Escape, and the menu is gone — a popover that

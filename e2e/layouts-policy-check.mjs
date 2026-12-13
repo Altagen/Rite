@@ -206,6 +206,23 @@ try {
   assert.equal((await getJson('/api/user/marks', admin)).blob, null, "not the admin's either");
   ok('the marks blob round-trips, on a table that is actually there');
 
+  step = 'snippets-blob';
+  // The first name in `user_documents` (migration 029): the same contract as the marks,
+  // on a table keyed by user AND name, so it is asserted on a real accounts server too.
+  assert.deepEqual(
+    await getJson('/api/user/snippets', bob),
+    { blob: null, updatedAt: null },
+    'no library yet',
+  );
+  const library = 'v1.c25pcHBldHMtaXY.c25pcHBldHMtc2VhbGVk';
+  assert.equal((await put('/api/user/snippets', { blob: library }, bob)).status, 204, 'stored');
+  const snippets = await getJson('/api/user/snippets', bob);
+  assert.equal(snippets.blob, library, 'returned verbatim');
+  assert.equal(typeof snippets.updatedAt, 'number', 'and says when it was written');
+  assert.equal((await getJson('/api/user/snippets', admin)).blob, null, "not the admin's");
+  assert.equal((await getJson('/api/user/marks', bob)).blob, names, 'and the marks are untouched');
+  ok('the snippets blob round-trips, per user, beside the marks');
+
   step = 'per-account';
   // One row per user. Two accounts on one instance must not see each other's workspace,
   // and the admin is not an exception: they hold no key for it either.
