@@ -1962,7 +1962,7 @@
     "archiveSent": "{size} envoyés, compressés"
   },
   "compat": {
-    "clientOld": "Ce Rite ({version}) est plus ancien que ce que ce serveur accepte (≥ {min}). Mettre à jour Rite.",
+    "clientOld": "Ce Rite ({version}) est plus ancien que ce que ce serveur accepte (≥ {min}). Mettre à jour le client Rite.",
     "serverApiOld": "Ce serveur utilise une API plus ancienne (v{server}, ce client v{client}) : certaines fonctions ne marcheront pas. Mettre à jour le serveur.",
     "dismiss": "Masquer",
     "adminRaised": "Rite {version} n'accepte que les clients de bureau {min} ou plus récents. Les clients plus anciens voient un bandeau qui demande la mise à jour. Voir docs/API-COMPATIBILITY.md.",
