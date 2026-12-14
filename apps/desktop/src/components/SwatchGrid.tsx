@@ -5,7 +5,7 @@
  * ANY COLOUR, AND A FEW SUGGESTED. The grid of thirty-two pastel circles this replaces
  * offered a palette and nothing else, so a colour outside it could be stored (an import,
  * another client) but not chosen, and it showed as nothing selected. The field takes any
- * `#rrggbb` — typed, pasted, or from the system's own colour picker behind the preview —
+ * `#rrggbb` — typed, pasted, or from Rite's own picker behind the preview (`ColourPicker`) —
  * and the suggestions are a shortcut to eighteen sober ones (`SUGGESTED_SWATCHES`).
  *
  * THE STORED SHAPE DOES NOT MOVE. A colour is `#rrggbb`, lower-case, as before, and the
@@ -16,9 +16,11 @@
  * and the caller keeps the last good colour; `#` is optional and case is folded.
  */
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '../i18n/i18n';
 import { darkText, normalizeHex } from '../store/labelsFormat';
+import { ColourPicker } from './ColourPicker';
+import { useHexDraft } from './useHexDraft';
 
 /** The tick's ink on a suggestion: the same two inks, and the same rule, as a label's text. */
 const INK = { dark: '#171717', light: '#ffffff' } as const;
@@ -49,7 +51,8 @@ export function SwatchGrid({
   onPick: (hex: string) => void;
   /** Where "no colour" is allowed: shown as a button while a colour is set. */
   onClear?: () => void;
-  /** Prefixes every `data-testid`: `<prefix>-hex`, `-picker`, `-preview`, `-clear`,
+  /** Prefixes every `data-testid`: `<prefix>-hex`, `-preview`, `-picker` (the popover,
+   *  and its `-picker-area`, `-picker-hue`, `-picker-hex`, `-picker-done`), `-clear`,
    *  `-grid`, and each suggestion as `<prefix>-<hex without #>`. */
   testPrefix: string;
   size?: keyof typeof SIZE;
@@ -57,20 +60,27 @@ export function SwatchGrid({
   const { t } = useTranslation();
   const dims = SIZE[size];
   const current = value ? normalizeHex(value) : null;
-  const [draft, setDraft] = useState(current ?? '');
-  // Follow a value set from outside (a suggestion, the picker, a clear), but leave the
-  // text alone while it already says that colour — `ABC123` typed stays as typed.
-  // Adjusted during render rather than in an effect, so the field never paints stale.
-  const [seen, setSeen] = useState(current);
-  if (seen !== current) {
-    setSeen(current);
-    if (normalizeHex(draft) !== current) setDraft(current ?? '');
-  }
-  const invalid = draft.trim() !== '' && normalizeHex(draft) === null;
+  const { draft, invalid, onChange } = useHexDraft(current, onPick);
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLSpanElement>(null);
+  const previewRef = useRef<HTMLButtonElement>(null);
+  const close = (refocus: boolean) => {
+    setOpen(false);
+    if (refocus) previewRef.current?.focus();
+  };
+  // A press outside the preview and its popover closes it, and leaves focus where it went.
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [open]);
   // No colour yet: hatched, so the empty preview does not read as a black or white one.
   const previewClass = [
     dims.preview,
-    'relative shrink-0 overflow-hidden rounded border border-border',
+    'block shrink-0 cursor-pointer rounded border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
     current
       ? ''
       : 'bg-[repeating-linear-gradient(45deg,transparent_0_3px,hsl(var(--muted))_3px_6px)]',
@@ -84,25 +94,23 @@ export function SwatchGrid({
   return (
     <div className="flex w-full flex-col gap-2" data-testid={`${testPrefix}-field`}>
       <div className="flex flex-wrap items-center gap-2">
-        {/* The preview IS the native picker: the input covers it, transparent, so a click
-            anywhere on the square opens the system's colour dialog. */}
-        <span
-          className={previewClass}
-          style={current ? { background: current } : undefined}
-          data-testid={`${testPrefix}-preview`}
-        >
-          <input
-            type="color"
-            value={current ?? INK.dark}
-            onChange={(e) => {
-              const hex = normalizeHex(e.target.value);
-              if (hex) onPick(hex);
-            }}
+        {/* The preview opens Rite's own picker, anchored under it (`ColourPicker`). */}
+        <span ref={wrapRef} className="relative shrink-0">
+          <button
+            ref={previewRef}
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            aria-haspopup="dialog"
+            aria-expanded={open}
             aria-label={t('dlg.colourPicker')}
             title={t('dlg.colourPicker')}
-            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-            data-testid={`${testPrefix}-picker`}
+            className={previewClass}
+            style={current ? { background: current } : undefined}
+            data-testid={`${testPrefix}-preview`}
           />
+          {open && (
+            <ColourPicker value={current} onPick={onPick} onClose={close} testPrefix={testPrefix} />
+          )}
         </span>
         <input
           type="text"
@@ -111,11 +119,7 @@ export function SwatchGrid({
           autoComplete="off"
           maxLength={7}
           placeholder="#rrggbb"
-          onChange={(e) => {
-            setDraft(e.target.value);
-            const hex = normalizeHex(e.target.value);
-            if (hex) onPick(hex);
-          }}
+          onChange={(e) => onChange(e.target.value)}
           aria-label={t('dlg.colourHex')}
           aria-invalid={invalid || undefined}
           title={invalid ? t('dlg.colourInvalid') : undefined}

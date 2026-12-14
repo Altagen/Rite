@@ -1738,6 +1738,11 @@
     "colourInvalid": "Expected format: #rrggbb",
     "colourClear": "No colour",
     "colourSuggested": "Suggested colours",
+    "colourArea": "Saturation and brightness",
+    "colourAreaValue": "Saturation {s}%, brightness {v}%",
+    "colourHue": "Hue",
+    "colourBefore": "Previous colour",
+    "colourDone": "Done",
     "delete": "Delete",
     "remove": "Remove",
     "confirm": "Confirm"

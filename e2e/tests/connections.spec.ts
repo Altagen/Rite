@@ -520,6 +520,15 @@ test("a machine's stored colour shows in the field, and a typed one is saved", a
     page.getByTestId('machine-colour-grid').locator('[aria-pressed="true"]'),
   ).toHaveCount(0);
 
+  // The in-app picker opens on the stored colour, and Escape closes IT — the form listens
+  // for Escape on the document too, and must not close with everything typed into it.
+  await page.getByTestId('machine-colour-preview').click();
+  await expect(page.getByTestId('machine-colour-picker-hex')).toHaveValue('#f7768e');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('machine-colour-picker')).toHaveCount(0);
+  await expect(page.getByTestId('machine-colour-preview')).toBeFocused();
+  await expect(page.getByTestId('machine-colour-hex')).toBeVisible();
+
   await page.getByTestId('machine-colour-hex').fill('0F5E8A');
   await page.getByRole('button', { name: /save connection/i }).click();
   await expect(page.getByTestId('machine-colour-hex')).toHaveCount(0, { timeout: 15_000 });

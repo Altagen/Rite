@@ -26,6 +26,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { acceptedVocab, darkText, normalizeHex } from '../apps/desktop/src/store/labelsFormat.ts';
+import { hexToHsv, hsvToHex } from '../apps/desktop/src/store/colourMath.ts';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
 const read = (rel) => readFileSync(resolve(ROOT, rel), 'utf8');
@@ -193,6 +194,54 @@ check('a colour outside every palette is accepted and kept', () => {
   const body = rust.slice(rust.indexOf('fn accepted_color'), rust.indexOf('fn accepted_vocabulary'));
   assert.match(body, /hex\.len\(\) == 6/);
   assert.doesNotMatch(body, /#[0-9a-fA-F]{6}/, 'accepted_color now checks a palette');
+});
+
+check('the in-app picker round-trips every suggestion through HSV', () => {
+  // The picker holds HSV and emits hex: a suggestion opened in it and left alone must
+  // come back out byte for byte, or opening the picker would change a stored colour.
+  for (const c of [...SUGGESTED, ...MACHINE, ...COLLECTION, ...AVATAR, '#123abc', '#ab12cd']) {
+    const hsv = hexToHsv(c);
+    assert.ok(hsv, `${c} did not parse`);
+    assert.equal(hsvToHex(hsv), c, `${c} came back as ${hsvToHex(hsv)}`);
+  }
+  // Exact values on known colours, so a round trip that is wrong both ways cannot pass.
+  assert.deepEqual(hexToHsv('#ff0000'), { h: 0, s: 1, v: 1 });
+  assert.deepEqual(hexToHsv('#00ff00'), { h: 120, s: 1, v: 1 });
+  assert.deepEqual(hexToHsv('#0000ff'), { h: 240, s: 1, v: 1 });
+  assert.deepEqual(hexToHsv('#ff00ff'), { h: 300, s: 1, v: 1 });
+  assert.equal(hsvToHex({ h: 60, s: 1, v: 1 }), '#ffff00');
+  assert.equal(hsvToHex({ h: 180, s: 0.5, v: 0.5 }), '#408080');
+  assert.equal(hsvToHex({ h: 360, s: 1, v: 1 }), '#ff0000', 'a full turn is red again');
+});
+
+check('a grey, black or white keeps the hue it was given', () => {
+  // A grey has no hue of its own. Dragging the square to black and back must not snap the
+  // strip to red, so the picker passes its hue in and gets it back.
+  for (const c of ['#000000', '#ffffff', '#808080', '#868686']) {
+    const hsv = hexToHsv(c, 217);
+    assert.equal(hsv.h, 217, `${c} lost its hue`);
+    assert.equal(hsv.s, 0, `${c} is not a grey`);
+    assert.equal(hsvToHex(hsv), c);
+  }
+  assert.deepEqual(hexToHsv('#000000'), { h: 0, s: 0, v: 0 }, 'black divides by nothing');
+  assert.deepEqual(hexToHsv('#ffffff'), { h: 0, s: 0, v: 1 });
+  // Out-of-range input is clamped, never emitted as a fourth byte or a negative.
+  assert.equal(hsvToHex({ h: -30, s: 2, v: 1.5 }), hsvToHex({ h: 330, s: 1, v: 1 }));
+  for (const bad of ['', '#abc', 'ff0000', '#gg0000']) assert.equal(hexToHsv(bad), null, bad);
+});
+
+check('no native colour input is left in the application', () => {
+  // The platform's picker ignores the theme: in the WebKitGTK shell it is the GTK dialog.
+  const hits = [];
+  const walk = (dir) => {
+    for (const e of readdirSync(resolve(ROOT, dir), { withFileTypes: true })) {
+      const rel = `${dir}/${e.name}`;
+      if (e.isDirectory()) walk(rel);
+      else if (/\.tsx?$/.test(e.name) && /type=["']color["']/.test(read(rel))) hits.push(rel);
+    }
+  };
+  walk('apps/desktop/src');
+  assert.deepEqual(hits, [], 'these draw the system colour dialog again');
 });
 
 check('the terminal theme stays in the other layer', () => {
