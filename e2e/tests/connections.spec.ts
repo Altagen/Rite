@@ -493,3 +493,67 @@ test('the key path offers no picker in a browser, and takes one from the shell',
   // matches on the name, so a leftover from an earlier run answers instead of this one's.
   await request.delete(`/api/local/collections/${collectionId}`);
 });
+
+/**
+ * A MACHINE'S COLOUR SURVIVES THE PICKER THAT REPLACED ITS PALETTE. One stored by 0.3.1
+ * from the pastel swatches is not among the suggestions any more: it shows in the hex
+ * field with no square selected, and a typed colour is saved in the stored shape.
+ */
+test("a machine's stored colour shows in the field, and a typed one is saved", async ({
+  page,
+  request,
+}) => {
+  const collectionId = await createCollection(request, 'e2e-machine-colour');
+  await createMachine(request, collectionId, {
+    name: 'e2e-machine-colour-host',
+    keyPath: '/home/someone/.ssh/id_colour',
+    color: '#f7768e',
+  });
+
+  await page.goto('/');
+  const row = page.locator('.m-tnode.leaf', { hasText: 'e2e-machine-colour-host' });
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  await row.getByRole('button', { name: 'Edit' }).click();
+
+  await expect(page.getByTestId('machine-colour-hex')).toHaveValue('#f7768e');
+  await expect(
+    page.getByTestId('machine-colour-grid').locator('[aria-pressed="true"]'),
+  ).toHaveCount(0);
+
+  await page.getByTestId('machine-colour-hex').fill('0F5E8A');
+  await page.getByRole('button', { name: /save connection/i }).click();
+  await expect(page.getByTestId('machine-colour-hex')).toHaveCount(0, { timeout: 15_000 });
+
+  const saved = (await listMachines(request, collectionId)).find(
+    (m) => m.name === 'e2e-machine-colour-host',
+  );
+  expect(saved!.color, 'the typed colour, folded to the stored shape').toBe('#0f5e8a');
+});
+
+/**
+ * A NEW FOLDER STARTS ON THE FIRST SUGGESTION, and takes any colour typed instead. The
+ * dialog is the same picker as the machine form's, under its own test ids.
+ */
+test('a new folder starts on a suggestion, and keeps a typed colour', async ({ page, request }) => {
+  const collectionId = await createCollection(request, 'e2e-folder-colour');
+
+  await page.goto('/');
+  const node = page.locator('.m-tnode', { hasText: 'e2e-folder-colour' }).first();
+  await expect(node).toBeVisible({ timeout: 15_000 });
+  await node.getByRole('button', { name: 'Add to collection' }).click();
+  await page.getByRole('button', { name: 'New folder', exact: true }).click();
+
+  await expect(page.getByTestId('collection-folder-colour-1f4e8c')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.getByTestId('collection-folder-colour-hex')).toHaveValue('#1f4e8c');
+  await page.getByTestId('collection-folder-colour-hex').fill('#7A3E9D');
+  await page.getByPlaceholder('e.g. Web servers').fill('Typed');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(page.getByTestId('collection-folder-colour-hex')).toHaveCount(0);
+
+  const cols = await (await request.get('/api/local/collections')).json();
+  const mine = cols.find((c: { id: string }) => c.id === collectionId);
+  expect(mine.folders).toEqual([{ name: 'Typed', color: '#7a3e9d' }]);
+});

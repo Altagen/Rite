@@ -13,7 +13,7 @@ import { useState } from 'react';
 import { useServerSession } from '../store/serverSessionStore';
 import { addCollectionFolder, renameCollectionFolder } from '../utils/collectionHeader';
 import { useTranslation } from '../i18n/i18n';
-import { MACHINE_SWATCHES } from '../theme/swatches';
+import { SUGGESTED_SWATCHES } from '../theme/swatches';
 import { SwatchGrid } from './SwatchGrid';
 
 /** The parent path of a folder path, or null at the top level. */
@@ -57,7 +57,7 @@ export function CollectionFolderDialog({
   const { t } = useTranslation();
   const editing = !!renamePath;
   const [name, setName] = useState(initialName ?? '');
-  const [color, setColor] = useState(initialColor ?? MACHINE_SWATCHES[0]);
+  const [color, setColor] = useState(initialColor ?? SUGGESTED_SWATCHES[0]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -143,7 +143,7 @@ export function CollectionFolderDialog({
         <label className="mb-1 block text-sm font-medium">{t('dlg.colour')}</label>
         <div className="mb-5">
           <SwatchGrid
-            palette={MACHINE_SWATCHES}
+            palette={SUGGESTED_SWATCHES}
             value={color}
             onPick={setColor}
             testPrefix="collection-folder-colour"

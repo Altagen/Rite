@@ -1727,6 +1727,11 @@
     "save": "Enregistrer",
     "create": "Créer",
     "colourAria": "couleur {hex}",
+    "colourPicker": "Sélecteur de couleur",
+    "colourHex": "Couleur hexadécimale",
+    "colourInvalid": "Format attendu : #rrggbb",
+    "colourClear": "Aucune couleur",
+    "colourSuggested": "Couleurs suggérées",
     "delete": "Supprimer",
     "remove": "Retirer",
     "confirm": "Confirmer"

@@ -17,7 +17,7 @@ import type { QuickSSHConnectionInfo } from './QuickSSHModal';
 import { AuthSection } from './AuthSection';
 import { useServerSession } from '../store/serverSessionStore';
 import { LabelField, type LabelOffer } from './Labels';
-import { MACHINE_SWATCHES } from '../theme/swatches';
+import { SUGGESTED_SWATCHES } from '../theme/swatches';
 import { SwatchGrid } from './SwatchGrid';
 import {
   makeAuthState,
@@ -672,7 +672,7 @@ export function ConnectionForm({
           <div>
             <label className="mb-1 block text-sm font-medium">{t('connections.color')}</label>
             <SwatchGrid
-              palette={MACHINE_SWATCHES}
+              palette={SUGGESTED_SWATCHES}
               value={color}
               onPick={setColor}
               testPrefix="machine-colour"

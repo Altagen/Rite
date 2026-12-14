@@ -53,7 +53,7 @@ import { LabelChip, LabelField, type LabelOffer } from './Labels';
 import { cleanTab, TAB_MAX } from '../store/marksFormat';
 import type { VocabWord } from '../store/labelsFormat';
 import { keepAnswer, readAnswers, type Answer } from '../store/agentAnswers';
-import { MACHINE_SWATCHES } from '../theme/swatches';
+import { SUGGESTED_SWATCHES } from '../theme/swatches';
 import { SwatchGrid } from './SwatchGrid';
 import { askConfirm } from '../utils/confirmPrompt';
 import {
@@ -109,15 +109,11 @@ interface Row {
 }
 
 /**
- * The colours a mark can wear: the machine palette, not one of this screen's own.
- *
- * Eight components grew their own hex array for the same job once and nothing made them
- * agree (#396); `e2e/swatch-palette-check.mjs` is what stops the ninth. A mark sits
- * beside a machine's own swatch in the same window, so it is that palette — a list
- * rather than a picker, because a mark is a way of finding a conversation again at a
- * glance and nine colours told apart across a grid beat sixteen million that are not.
+ * The colours a mark is offered: the same suggestions as a machine's, not this screen's
+ * own (#396; `e2e/swatch-palette-check.mjs` stops a ninth array). Any `#rrggbb` is still
+ * accepted in the field — the suggestions are the short way to a colour that reads.
  */
-const MARK_COLORS = MACHINE_SWATCHES;
+const MARK_COLORS = SUGGESTED_SWATCHES;
 
 interface Props {
   /** Every machine this context can reach. */
@@ -1813,13 +1809,14 @@ function RenameDialog({
           }}
           data-testid="agent-tab-input"
         />
-        {/* The shared grid: the same thirty-two, in the same arrangement, as the machine
-            form offers — a colour means the same thing on both screens. */}
+        {/* The shared picker: the same field and suggestions as the machine form — a
+            colour means the same thing on both screens. */}
         <div className="mt-3">
           <SwatchGrid
             palette={MARK_COLORS}
             value={color}
-            onPick={(hex) => setColor(color === hex ? undefined : hex)}
+            onPick={setColor}
+            onClear={() => setColor(undefined)}
             testPrefix="agent-color"
           />
         </div>

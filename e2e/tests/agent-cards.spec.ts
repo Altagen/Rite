@@ -246,7 +246,13 @@ test('a conversation is given a name, a colour and labels, without losing the as
   await expect(page.getByTestId('agent-rename-dialog')).toBeVisible();
 
   await page.getByTestId('agent-rename-input').fill('The queue work');
-  await page.getByTestId('agent-color-f7768e').click();
+  // A suggestion, then a typed colour that is not one: the field wins, as typed last.
+  await page.getByTestId('agent-color-b83a2e').click();
+  await expect(page.getByTestId('agent-color-b83a2e')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('agent-color-hex').fill('#0F5E8A');
+  await expect(page.getByTestId('agent-color-grid').locator('[aria-pressed="true"]')).toHaveCount(
+    0,
+  );
   // THE SAME VOCABULARY AS A MACHINE'S, which is the point: `cardspec` was declared on a
   // collection and is offered on a conversation, because the scope says who may READ a
   // word and never what it may be put on.
@@ -272,11 +278,12 @@ test('a conversation is given a name, a colour and labels, without losing the as
   // nothing about which host it is about — which is most of what sealing it is worth.
   // A name would also move the mark when the machine is renamed.
   const doc = JSON.parse((await (await request.get('/api/marks')).json()).text ?? '{}') as {
-    marks?: { machine: string; tool: string; id: string; name?: string }[];
+    marks?: { machine: string; tool: string; id: string; name?: string; color?: string }[];
   };
   const row = (doc.marks ?? []).find((m) => m.id === LONG);
   expect(row, 'the name was not written to the marks document').toBeTruthy();
   expect(row!.name).toBe('The queue work');
+  expect(row!.color, 'the typed colour, folded to the stored shape').toBe('#0f5e8a');
   expect(row!.machine, 'the mark was keyed on the name a reader typed').not.toBe('e2e-cards-host');
   expect(row!.machine).toBe(await machineId(request));
 

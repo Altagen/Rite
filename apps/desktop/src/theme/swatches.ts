@@ -136,3 +136,42 @@ export const MACHINE_SWATCHES = [
   '#8b93a7',
   '#6b7280',
 ] as const;
+
+/**
+ * The colours a picker SUGGESTS for a machine, a folder, a label or a conversation.
+ *
+ * A SUGGESTION, NOT A LIMIT. `SwatchGrid` takes any `#rrggbb` in its hex field, and the
+ * client and the server validate the shape and never the palette, so this list can change
+ * without orphaning anything stored: a colour that is not offered still shows, in the
+ * field, with no square selected.
+ *
+ * SEPARATE FROM `MACHINE_SWATCHES` because that one is also DERIVED — `labelColor` hashes
+ * into it, so replacing it would repaint every label nobody coloured. It stays as it is
+ * for that; this one is only offered.
+ *
+ * EIGHTEEN, MID TO DEEP, ONE PER HUE. The pastels read as decoration; these read as
+ * categories. Each is far enough from its neighbours to be told apart at a chip's size,
+ * and each takes white or near-black text at 4.5:1 or better under `darkText`
+ * (`e2e/swatch-palette-check.mjs` measures it). Ordered around the wheel, then the
+ * neutrals, so the eye finds a family by where it sits.
+ */
+export const SUGGESTED_SWATCHES = [
+  '#1f4e8c', // navy
+  '#3a76c4', // blue
+  '#2b8bad', // steel cyan
+  '#1d7a72', // teal
+  '#2f7d4a', // green
+  '#6a7d2b', // olive
+  '#c4931b', // ochre
+  '#cc6a24', // orange
+  '#b83a2e', // red
+  '#8c1f3d', // crimson
+  '#c04a7f', // pink
+  '#8a4fb0', // purple
+  '#5b3f99', // violet
+  '#7b5434', // brown
+  '#4d5f6e', // slate
+  '#868c95', // grey
+  '#a9afb8', // light grey
+  '#2a2e35', // near-black
+] as const;

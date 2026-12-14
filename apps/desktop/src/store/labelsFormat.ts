@@ -330,6 +330,16 @@ export function darkText(hex: string): boolean {
   return (luminance + 0.05) / (DARK + 0.05) >= 1.05 / (luminance + 0.05);
 }
 
+/**
+ * `#rrggbb`, lower-case, from what was typed into a colour field — or null when it is not
+ * one. `#` is optional and case is folded; the shorthand `#abc` is refused, because the
+ * stored shape (here and in the server's `accepted_color`) is six digits.
+ */
+export function normalizeHex(raw: string): string | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec(raw.trim());
+  return m ? `#${m[1].toLowerCase()}` : null;
+}
+
 /** The scope of a `key::value` label, folded: everything before the LAST `::`. None without one. */
 export function labelScope(label: string): string | null {
   const cut = label.lastIndexOf('::');
