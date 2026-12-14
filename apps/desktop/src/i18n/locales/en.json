@@ -388,6 +388,12 @@
     "noSupport": "This server does not keep snippets.",
     "readOnly": "The commands saved on this device before 0.3.2 are shown read-only: they can be run and exported."
   },
+  "what": {
+    "tip": "{name} — {what}",
+    "layouts": "Panes and their sessions, opened together",
+    "presets": "Starting command of a new pane",
+    "snippets": "Command to send into an open pane"
+  },
   "split": {
     "menu": "Split with…",
     "more": "Split with… — a preset or a snippet",

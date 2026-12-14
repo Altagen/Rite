@@ -162,6 +162,9 @@ export function SnippetsModal({ sessionId, paneLabel, onClose }: Props) {
       >
         <div className="border-b border-border px-4 py-3">
           <div className="text-sm font-medium">{t('snip.title')}</div>
+          <div className="text-xs text-foreground/80" data-testid="what-snippets">
+            {t('what.snippets')}
+          </div>
           <div className="text-xs text-muted-foreground">
             {sessionId
               ? t('snip.subtitle', { pane: paneLabel ?? t('snip.thisPane') })

@@ -95,7 +95,11 @@ export function LayoutsMenu({ onApplyLayout, connections, libraryReadable }: Pro
         className={`flex flex-shrink-0 items-center gap-1 rounded px-2 py-1.5 text-sm transition-colors hover:bg-muted hover:text-foreground ${
           error ? 'text-amber-500' : 'text-muted-foreground'
         }`}
-        title={error ? t('layouts.fileHasError') : t('split.layoutsTitle')}
+        title={
+          error
+            ? t('layouts.fileHasError')
+            : t('what.tip', { name: t('layouts.title'), what: t('what.layouts') })
+        }
         aria-haspopup="menu"
         aria-expanded={open}
         data-testid="layouts-button"

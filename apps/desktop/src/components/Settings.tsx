@@ -909,7 +909,11 @@ export function Settings({ onClose, connections, libraryReadable }: SettingsProp
             {/* Split presets: one command, one pane. Layouts are next door, in their
               own section, because they are not a bigger preset — see LayoutsModal. */}
             <section hidden={shown !== 'splits'} className="pb-2">
-              <SettingsHead title={t('split.presets')} hint={t('settings.splitsHint')} />
+              <SettingsHead
+                title={t('split.presets')}
+                what={t('what.presets')}
+                hint={t('settings.splitsHint')}
+              />
               <button
                 type="button"
                 onClick={() => setPresetsOpen(true)}
@@ -925,7 +929,11 @@ export function Settings({ onClose, connections, libraryReadable }: SettingsProp
               sent you somewhere else, while what you wanted to know — what do I have
               — was behind that button and below a textarea. */}
             <section hidden={shown !== 'layouts'} className="pb-2">
-              <SettingsHead title={t('layouts.title')} hint={t('layouts.lede')} />
+              <SettingsHead
+                title={t('layouts.title')}
+                what={t('what.layouts')}
+                hint={t('layouts.lede')}
+              />
 
               {/* The reader's switch, then — on a server, in the desktop — this computer's
                 choice of support. Both are this device's, so neither travels (ADR 0027). */}

@@ -388,6 +388,12 @@
     "noSupport": "Ce serveur ne garde pas de snippets.",
     "readOnly": "Les commandes enregistrées sur cet appareil avant la 0.3.2 sont affichées en lecture seule : exécutables et exportables."
   },
+  "what": {
+    "tip": "{name} — {what}",
+    "layouts": "Panneaux et leurs sessions, ouverts ensemble",
+    "presets": "Commande de départ d'un nouveau panneau",
+    "snippets": "Commande à envoyer dans un panneau ouvert"
+  },
   "split": {
     "menu": "Diviser avec…",
     "more": "Diviser avec… — un préréglage ou un snippet",

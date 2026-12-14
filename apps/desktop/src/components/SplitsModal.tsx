@@ -97,6 +97,9 @@ export function SplitsModal({ onClose }: Props) {
 
         <div className="border-b border-border px-4 py-3 pr-12">
           <div className="text-sm font-medium">{t('split.presets')}</div>
+          <div className="text-xs text-foreground/80" data-testid="what-presets">
+            {t('what.presets')}
+          </div>
           <div className="text-xs text-muted-foreground">{t('split.subtitle')}</div>
         </div>
 
