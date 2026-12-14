@@ -139,12 +139,13 @@ check('every picker reads the shared module', () => {
     'TeamsDashboard.tsx': ['AVATAR_SWATCHES'],
     'CollectionsPanel.tsx': ['SUGGESTED_SWATCHES'],
     'CollectionEditDialog.tsx': ['SUGGESTED_SWATCHES'],
-    // The pickers suggest one list; the label screens also DERIVE from the machine one.
+    // The pickers suggest one list; the label chips (Labels.tsx) DERIVE from the machine one.
     'CollectionFolderDialog.tsx': ['SUGGESTED_SWATCHES'],
     'LibraryFolderDialog.tsx': ['SUGGESTED_SWATCHES'],
     'ConnectionForm.tsx': ['SUGGESTED_SWATCHES'],
     'AgentManager.tsx': ['SUGGESTED_SWATCHES'],
-    'LabelManager.tsx': ['SUGGESTED_SWATCHES', 'MACHINE_SWATCHES'],
+    // The row editor shows a word nobody coloured as "no colour"; its chip derives.
+    'LabelManager.tsx': ['SUGGESTED_SWATCHES'],
     'Labels.tsx': ['MACHINE_SWATCHES'],
   };
   for (const [file, names] of Object.entries(sites)) {

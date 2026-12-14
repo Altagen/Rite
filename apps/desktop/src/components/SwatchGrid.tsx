@@ -26,6 +26,11 @@ import { useHexDraft } from './useHexDraft';
 const INK = { dark: '#171717', light: '#ffffff' } as const;
 const inkOn = (hex: string) => (darkText(hex) ? INK.dark : INK.light);
 
+/** The ring of the chosen square, and the hint on the others. */
+const SELECTED = 'ring-2 ring-foreground ring-offset-2 ring-offset-background';
+const HOVER =
+  'hover:ring-1 hover:ring-foreground/50 hover:ring-offset-1 hover:ring-offset-background';
+
 /** One size per surface, and no third: a dialog's and a form's. */
 const SIZE = {
   /** The dialogs — the label row, the mark dialog. */
@@ -49,7 +54,8 @@ export function SwatchGrid({
   value?: string;
   /** Called with a valid `#rrggbb`, lower-case, and nothing else. */
   onPick: (hex: string) => void;
-  /** Where "no colour" is allowed: shown as a button while a colour is set. */
+  /** Where "no colour" is allowed: the first square, struck through, marked while none is
+   *  set. Absent, the grid offers colours only. */
   onClear?: () => void;
   /** Prefixes every `data-testid`: `<prefix>-hex`, `-preview`, `-picker` (the popover,
    *  and its `-picker-area`, `-picker-hue`, `-picker-hex`, `-picker-done`), `-clear`,
@@ -126,16 +132,6 @@ export function SwatchGrid({
           className={hexClass}
           data-testid={`${testPrefix}-hex`}
         />
-        {onClear && current && (
-          <button
-            type="button"
-            onClick={onClear}
-            className={`${dims.field} rounded-md border border-border px-2 text-xs text-muted-foreground hover:bg-muted`}
-            data-testid={`${testPrefix}-clear`}
-          >
-            {t('dlg.colourClear')}
-          </button>
-        )}
         {invalid && (
           <span className="text-xs text-destructive" data-testid={`${testPrefix}-invalid`}>
             {t('dlg.colourInvalid')}
@@ -143,13 +139,29 @@ export function SwatchGrid({
         )}
       </div>
       {/* Two rows of nine: the palette is written around the wheel, so a family is found
-          by where it sits rather than by reading every square. */}
+          by where it sits rather than by reading every square. Where a colour is optional,
+          "no colour" is the first square, so the grid is ten wide. */}
       <div
-        className="grid w-max grid-cols-9 gap-1.5"
+        className={`grid w-max gap-1.5 ${onClear ? 'grid-cols-10' : 'grid-cols-9'}`}
         role="group"
         aria-label={t('dlg.colourSuggested')}
         data-testid={`${testPrefix}-grid`}
       >
+        {onClear && (
+          // An empty square struck through: the same size, ring and tick as a colour, so
+          // "none" reads as one of the choices rather than as an action beside them.
+          <button
+            type="button"
+            onClick={onClear}
+            aria-label={t('dlg.colourClear')}
+            aria-pressed={!current}
+            title={t('dlg.colourClear')}
+            data-testid={`${testPrefix}-clear`}
+            className={`${dims.square} rounded-[3px] border border-border bg-background bg-[linear-gradient(to_top_right,transparent_calc(50%-1px),hsl(var(--destructive))_calc(50%-1px)_calc(50%+1px),transparent_calc(50%+1px))] ${
+              !current ? SELECTED : HOVER
+            }`}
+          />
+        )}
         {palette.map((hex) => {
           const on = current === hex;
           return (
@@ -162,9 +174,7 @@ export function SwatchGrid({
               title={hex}
               data-testid={`${testPrefix}-${hex.slice(1)}`}
               className={`${dims.square} grid place-items-center rounded-[3px] border border-foreground/15 text-[11px] font-black leading-none ${
-                on
-                  ? 'ring-2 ring-foreground ring-offset-2 ring-offset-background'
-                  : 'hover:ring-1 hover:ring-foreground/50 hover:ring-offset-1 hover:ring-offset-background'
+                on ? SELECTED : HOVER
               }`}
               style={{ background: hex, color: inkOn(hex) }}
             >

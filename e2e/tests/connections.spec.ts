@@ -540,6 +540,61 @@ test("a machine's stored colour shows in the field, and a typed one is saved", a
 });
 
 /**
+ * A MACHINE'S COLOUR CAN BE TAKEN OFF AGAIN. It is optional, but once picked the form had
+ * no way back: "no colour" is now the first square, and it stores what a machine created
+ * without one stores — null — so the machine looks exactly as it did before.
+ */
+test('a machine picks a colour, and "no colour" takes it off', async ({ page, request }) => {
+  const collectionId = await createCollection(request, 'e2e-machine-nocolour');
+  await createMachine(request, collectionId, {
+    name: 'e2e-nocolour-host',
+    keyPath: '/home/someone/.ssh/id_nocolour',
+  });
+  const stored = async () =>
+    (await listMachines(request, collectionId)).find((m) => m.name === 'e2e-nocolour-host')!
+      .color ?? null;
+  expect(await stored()).toBeNull();
+
+  await page.goto('/');
+  const row = page.locator('.m-tnode.leaf', { hasText: 'e2e-nocolour-host' });
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  const icon = row.locator('svg').first();
+  const plain = await icon.evaluate((el) => getComputedStyle(el).color);
+
+  const edit = async () => {
+    await row.getByRole('button', { name: 'Edit' }).click();
+    await expect(page.getByTestId('machine-colour-hex')).toBeVisible();
+  };
+  const save = async () => {
+    await page.getByRole('button', { name: /save connection/i }).click();
+    await expect(page.getByTestId('machine-colour-hex')).toHaveCount(0, { timeout: 15_000 });
+  };
+
+  await edit();
+  await expect(page.getByTestId('machine-colour-clear')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('machine-colour-2f7d4a').click();
+  await expect(page.getByTestId('machine-colour-clear')).toHaveAttribute('aria-pressed', 'false');
+  await save();
+  await expect.poll(stored).toBe('#2f7d4a');
+  await expect(icon).toHaveCSS('color', 'rgb(47, 125, 74)');
+
+  await edit();
+  await expect(page.getByTestId('machine-colour-hex')).toHaveValue('#2f7d4a');
+  await expect(page.getByTestId('machine-colour-2f7d4a')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('machine-colour-clear').click();
+  await expect(page.getByTestId('machine-colour-clear')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('machine-colour-hex')).toHaveValue('');
+  await save();
+  await expect.poll(stored).toBeNull();
+  await expect(icon).toHaveCSS('color', plain);
+
+  await edit();
+  await expect(page.getByTestId('machine-colour-clear')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('machine-colour-hex')).toHaveValue('');
+  await request.delete(`/api/local/collections/${collectionId}`);
+});
+
+/**
  * A COLLECTION'S COLOUR IS THE SAME PICKER AS A MACHINE'S. The rename dialog drew its own
  * nine circles; a collection stored from them (`#6366f1`, the old first) shows in the hex
  * field with no square marked, and a typed colour is saved in the stored shape.

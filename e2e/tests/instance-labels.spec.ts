@@ -45,10 +45,20 @@ test('a label is declared with a colour and a description, and survives a reload
   await page.getByTestId('label-row-word').fill('pci');
   await page.getByTestId('label-row-description').fill('PCI-DSS in scope');
   // A HEX FIELD AND A FEW SUGGESTIONS, not a pile of pastel circles. Eighteen squares
-  // with a slight radius, and the field next to a preview that opens Rite's own picker.
+  // with a slight radius, after a nineteenth that is "no colour" — the same square,
+  // struck through, and marked while nothing is chosen — and the field next to a preview
+  // that opens Rite's own picker.
   const grid = page.getByTestId('label-row-colour-grid');
-  await expect(grid.locator('button')).toHaveCount(18);
-  await expect(grid.locator('button').first()).toHaveCSS('border-radius', '3px');
+  await expect(grid.locator('button')).toHaveCount(19);
+  const none = grid.locator('button').first();
+  await expect(none).toHaveAttribute('data-testid', 'label-row-colour-clear');
+  await expect(none).toHaveAttribute('aria-label', 'No colour');
+  await expect(none).toHaveAttribute('aria-pressed', 'true');
+  await expect(none).toHaveCSS('border-radius', '3px');
+  await expect(grid.locator('button').nth(1)).toHaveCSS('border-radius', '3px');
+  await expect(page.getByTestId('label-row-colour-preview')).toHaveCSS('width', '28px');
+  await expect(none).toHaveCSS('width', '20px');
+  await expect(grid.locator('button').nth(1)).toHaveCSS('width', '20px');
   await expect(page.getByTestId('label-row-colour-hex')).toBeVisible();
   await expect(page.getByTestId('label-row-colour-preview')).toHaveAttribute(
     'aria-haspopup',
@@ -57,6 +67,7 @@ test('a label is declared with a colour and a description, and survives a reload
 
   await page.getByTestId('label-row-colour-c4931b').click();
   await expect(page.getByTestId('label-row-colour-c4931b')).toHaveAttribute('aria-pressed', 'true');
+  await expect(none).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByTestId('label-row-colour-hex')).toHaveValue('#c4931b');
   await page.getByTestId('label-row-done').click();
 
@@ -264,9 +275,14 @@ test('a stored colour outside the suggestions shows in the field, and can be cle
     page.getByTestId('label-row-colour-grid').locator('[aria-pressed="true"]'),
   ).toHaveCount(0);
 
+  // "No colour" is a square among the others, and it is the one marked once chosen.
+  await expect(page.getByTestId('label-row-colour-clear')).toHaveAttribute('aria-pressed', 'false');
   await page.getByTestId('label-row-colour-clear').click();
-  await expect(page.getByTestId('label-row-colour-clear')).toHaveCount(0);
-  await expect(page.getByTestId('label-row-colour-hex')).not.toHaveValue('#f7768e');
+  await expect(page.getByTestId('label-row-colour-clear')).toHaveAttribute('aria-pressed', 'true');
+  await expect(
+    page.getByTestId('label-row-colour-grid').locator('[aria-pressed="true"]'),
+  ).toHaveCount(1);
+  await expect(page.getByTestId('label-row-colour-hex')).toHaveValue('');
   await page.getByTestId('label-row-done').click();
   await page.getByTestId('label-manager-save').click();
   await expect.poll(() => stored(request)).toEqual(['odd']);

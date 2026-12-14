@@ -334,7 +334,7 @@ export function ConnectionForm({
           port,
           username,
           ...(folder && { folder }),
-          ...(color && { color }),
+          color: color || null, // always send so "no colour" takes a chosen one off
           ...(icon && { icon }),
           ...(notes && { notes }),
           // Always sent, because a list replaces rather than merges — so an edit that
@@ -675,6 +675,9 @@ export function ConnectionForm({
               palette={SUGGESTED_SWATCHES}
               value={color}
               onPick={setColor}
+              // Optional, so it can be taken off again: stored as null, as a machine
+              // created without one is.
+              onClear={() => setColor('')}
               testPrefix="machine-colour"
               size="large"
             />
