@@ -32,7 +32,7 @@ chacha20poly1305 = "0.11"
 zeroize = { version = "1.8", features = ["derive", "serde"] }
 
 # SSH
-russh = "0.65"
+russh = "0.66"
 russh-sftp = "4"
 
 # FTP (for future use)
