@@ -553,6 +553,21 @@ export function AgentManager({
   }, [answer, answers, onAll, machineId, marks]);
 
   /**
+   * The open detail's row AS IT IS NOW, not as it was when it was opened: a name or a tab
+   * name saved from the detail must reach its Resume, which read the snapshot before.
+   */
+  const openRow = useMemo(
+    () =>
+      open1 &&
+      (rows.find(
+        (r) =>
+          r.on === open1.on && r.adapter.id === open1.adapter.id && r.conv.id === open1.conv.id,
+      ) ??
+        open1),
+    [open1, rows],
+  );
+
+  /**
    * THREE FILTERS AND NO SECOND GROUPING, which is a decision rather than a shortcut.
    *
    * The band per CLI is the structure of the page. Claude Code Desktop offers "group by
@@ -987,27 +1002,29 @@ export function AgentManager({
             </div>
           )}
         </div>
-        {open1 && (
+        {openRow && (
           <Detail
             // Keyed by the conversation, so opening a second one starts its panel over
             // rather than carrying the first one's unfolded prompt into it.
-            key={`${open1.on}:${open1.adapter.id}:${open1.conv.id}`}
-            row={open1}
-            on={nameOf(open1.on)}
+            key={`${openRow.on}:${openRow.adapter.id}:${openRow.conv.id}`}
+            row={openRow}
+            on={nameOf(openRow.on)}
             onClose={() => setOpen1(null)}
-            onResume={(cwd) => resume(open1, cwd)}
-            onRename={canEnrich ? () => setRenaming(open1) : undefined}
-            onDelete={canEnrich && canRemove(open1) ? () => void remove(open1) : undefined}
-            readFacts={() => readFacts(open1)}
-            readContext={(cwd) => readContext(open1, cwd)}
+            onResume={(cwd) => resume(openRow, cwd)}
+            onRename={canEnrich ? () => setRenaming(openRow) : undefined}
+            onDelete={canEnrich && canRemove(openRow) ? () => void remove(openRow) : undefined}
+            readFacts={() => readFacts(openRow)}
+            readContext={(cwd) => readContext(openRow, cwd)}
             openFile={(path) =>
               onOpenFile(
-                open1.on === LOCAL ? null : (connections.find((c) => c.id === open1.on) ?? null),
+                openRow.on === LOCAL
+                  ? null
+                  : (connections.find((c) => c.id === openRow.on) ?? null),
                 path,
               )
             }
             declared={declared}
-            deleting={removing === `${open1.on}:${open1.adapter.id}:${open1.conv.id}`}
+            deleting={removing === `${openRow.on}:${openRow.adapter.id}:${openRow.conv.id}`}
           />
         )}
       </div>
