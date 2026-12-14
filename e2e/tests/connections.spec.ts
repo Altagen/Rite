@@ -540,6 +540,49 @@ test("a machine's stored colour shows in the field, and a typed one is saved", a
 });
 
 /**
+ * A COLLECTION'S COLOUR IS THE SAME PICKER AS A MACHINE'S. The rename dialog drew its own
+ * nine circles; a collection stored from them (`#6366f1`, the old first) shows in the hex
+ * field with no square marked, and a typed colour is saved in the stored shape.
+ */
+test("a collection's stored colour shows in the field, and a typed one is saved", async ({
+  page,
+  request,
+}) => {
+  const res = await request.post('/api/local/collections', {
+    data: { name: 'e2e-coll-colour', color: '#6366f1' },
+  });
+  expect(res.ok()).toBeTruthy();
+  const collectionId = (await res.json()).id as string;
+
+  await page.goto('/');
+  const node = page.locator('.m-tnode', { hasText: 'e2e-coll-colour' }).first();
+  await expect(node).toBeVisible({ timeout: 15_000 });
+  await node.hover();
+  await node.getByRole('button', { name: 'Collection menu' }).click();
+  await page.getByRole('button', { name: 'Rename…' }).click();
+
+  await expect(page.getByTestId('collection-colour-hex')).toHaveValue('#6366f1');
+  await expect(page.getByTestId('collection-colour-preview')).toHaveCSS(
+    'background-color',
+    'rgb(99, 102, 241)',
+  );
+  await expect(page.getByTestId('collection-colour-grid').locator('button')).toHaveCount(18);
+  await expect(
+    page.getByTestId('collection-colour-grid').locator('[aria-pressed="true"]'),
+  ).toHaveCount(0);
+  await expect(page.locator('input[type=color]')).toHaveCount(0);
+
+  await page.getByTestId('collection-colour-hex').fill('0F5E8A');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByTestId('collection-colour-hex')).toHaveCount(0, { timeout: 15_000 });
+
+  const cols = await (await request.get('/api/local/collections')).json();
+  const mine = cols.find((c: { id: string }) => c.id === collectionId);
+  expect(mine.color, 'the typed colour, folded to the stored shape').toBe('#0f5e8a');
+  await request.delete(`/api/local/collections/${collectionId}`);
+});
+
+/**
  * A NEW FOLDER STARTS ON THE FIRST SUGGESTION, and takes any colour typed instead. The
  * dialog is the same picker as the machine form's, under its own test ids.
  */

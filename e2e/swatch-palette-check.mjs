@@ -78,6 +78,30 @@ check('the chosen palettes cover what their copies offered', () => {
   }
 });
 
+check('every colour picker is the shared one', () => {
+  // The collection screens drew their own row of circles over COLLECTION_SWATCHES, so a
+  // collection could take nine colours while a machine took any. One picker now.
+  for (const f of [
+    'CollectionsPanel.tsx',
+    'CollectionEditDialog.tsx',
+    'MemberPicker.tsx',
+    'ConnectionForm.tsx',
+    'CollectionFolderDialog.tsx',
+    'LibraryFolderDialog.tsx',
+    'LabelManager.tsx',
+    'AgentManager.tsx',
+  ]) {
+    const text = read(`apps/desktop/src/components/${f}`);
+    assert.match(text, /<SwatchGrid\b/, `${f} no longer uses SwatchGrid`);
+    assert.doesNotMatch(text, /COLLECTION_SWATCHES\.map/, `${f} draws its own swatches again`);
+  }
+  // Offered nowhere now: kept as the record of what collections could store before 0.3.2.
+  const users = readdirSync(resolve(ROOT, 'apps/desktop/src/components')).filter((f) =>
+    read(`apps/desktop/src/components/${f}`).includes('COLLECTION_SWATCHES'),
+  );
+  assert.deepEqual(users, [], 'a component offers the old collection palette again');
+});
+
 check('a palette offers each colour once', () => {
   for (const [name, p] of [
     ['AVATAR', AVATAR],
@@ -110,10 +134,11 @@ check('no component declares a palette of its own', () => {
 
 check('every picker reads the shared module', () => {
   const sites = {
-    'MemberPicker.tsx': ['AVATAR_SWATCHES', 'COLLECTION_SWATCHES'],
+    // Since the collection pickers moved to `SwatchGrid`, they suggest the shared list too.
+    'MemberPicker.tsx': ['AVATAR_SWATCHES', 'SUGGESTED_SWATCHES'],
     'TeamsDashboard.tsx': ['AVATAR_SWATCHES'],
-    'CollectionsPanel.tsx': ['COLLECTION_SWATCHES'],
-    'CollectionEditDialog.tsx': ['COLLECTION_SWATCHES'],
+    'CollectionsPanel.tsx': ['SUGGESTED_SWATCHES'],
+    'CollectionEditDialog.tsx': ['SUGGESTED_SWATCHES'],
     // The pickers suggest one list; the label screens also DERIVE from the machine one.
     'CollectionFolderDialog.tsx': ['SUGGESTED_SWATCHES'],
     'LibraryFolderDialog.tsx': ['SUGGESTED_SWATCHES'],

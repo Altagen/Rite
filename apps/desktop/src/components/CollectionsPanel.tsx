@@ -7,7 +7,7 @@
  * decrypted client-side; machines themselves are managed in the workspace.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from '../i18n/i18n';
 import { Backend, type UserCollection } from '../utils/backend';
 import { useServerSession } from '../store/serverSessionStore';
@@ -19,7 +19,8 @@ import {
 } from '../utils/collectionHeader';
 import { MemberPicker } from './MemberPicker';
 import { IconCollection } from './icons';
-import { COLLECTION_SWATCHES } from '../theme/swatches';
+import { SUGGESTED_SWATCHES } from '../theme/swatches';
+import { SwatchGrid } from './SwatchGrid';
 
 /** The badge beside a shared collection's name reads the role, translated. */
 const ROLE_KEY: Record<'owner' | 'editor' | 'viewer', string> = {
@@ -142,6 +143,16 @@ export function CollectionsPanel() {
       await writeCollectionHeader(id, metaKey, { ...h, ...patch });
       await refresh();
     });
+
+  // The colour is written when the picker comes to rest, not on every step of a drag:
+  // each write re-seals the header. The field shows the draft meanwhile.
+  const [colourDraft, setColourDraft] = useState<{ id: string; color: string } | null>(null);
+  const colourTimer = useRef<number | undefined>(undefined);
+  const pickColour = (id: string, color: string) => {
+    setColourDraft({ id, color });
+    window.clearTimeout(colourTimer.current);
+    colourTimer.current = window.setTimeout(() => patchHeader(id, { color }), 400);
+  };
 
   const saveOffer = () =>
     run(async () => {
@@ -268,22 +279,16 @@ export function CollectionsPanel() {
               {canWrite && (
                 <div className="mb-4 rounded-2xl border border-border bg-card p-4">
                   <div className="mb-3 text-sm font-semibold">{t('dlg.colour')}</div>
-                  <div className="flex flex-wrap gap-2">
-                    {COLLECTION_SWATCHES.map((c) => (
-                      <button
-                        key={c}
-                        onClick={() => patchHeader(selected.id, { color: c })}
-                        disabled={busy}
-                        aria-label={t('dlg.colourAria', { hex: c })}
-                        className={`h-7 w-7 rounded-full disabled:opacity-50 ${
-                          header.color === c
-                            ? 'ring-2 ring-foreground ring-offset-2 ring-offset-card'
-                            : ''
-                        }`}
-                        style={{ backgroundColor: c }}
-                      />
-                    ))}
-                  </div>
+                  <SwatchGrid
+                    palette={SUGGESTED_SWATCHES}
+                    value={
+                      colourDraft?.id === selected.id
+                        ? colourDraft.color
+                        : (header.color ?? undefined)
+                    }
+                    onPick={(c) => pickColour(selected.id, c)}
+                    testPrefix="collection-panel-colour"
+                  />
                 </div>
               )}
 

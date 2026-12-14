@@ -39,10 +39,10 @@
  * while the feature is one release old, and the reason to do any further growing in one
  * go rather than a colour at a time.
  *
- * Collapsing COLLECTION and MACHINE into one application palette is the next step and a
- * visual decision, not this one. The two overlap in exactly one colour — `#94a3b8`, the
- * grey both drifted to as their 8th — so the other sixteen would each need a mapping for
- * the values already stored. A migration, not an edit.
+ * SINCE 0.3.2 NEITHER IS OFFERED. Every picker is `SwatchGrid`, which takes any `#rrggbb`
+ * and suggests `SUGGESTED_SWATCHES`, so the two lists no longer need collapsing: a stored
+ * value from either shows in the hex field, and no migration maps it. The two overlap in
+ * exactly one colour — `#94a3b8`, the grey both drifted to as their 8th.
  */
 
 /** Derived from a hash. Length and order are load-bearing — see the note above. */
@@ -57,7 +57,13 @@ export const AVATAR_SWATCHES = [
   '#e0af68',
 ] as const;
 
-/** Chosen for a collection. The union of the panel's and the workspace dialog's. */
+/**
+ * What a collection could be given before 0.3.2: the union of the panel's and the workspace
+ * dialog's. OFFERED NOWHERE SINCE — the collection screens use `SwatchGrid` and suggest
+ * `SUGGESTED_SWATCHES`, and a colour stored from this list shows in the hex field with no
+ * square marked. Kept as that record (`e2e/swatch-palette-check.mjs` pins its coverage),
+ * not derived from: nothing hashes into it.
+ */
 export const COLLECTION_SWATCHES = [
   '#6366f1',
   '#0ea5e9',

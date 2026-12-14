@@ -932,6 +932,36 @@ test('a collection Board round-trips its cards, and the server only sees ciphert
 });
 
 /**
+ * The collections page picks a colour with the same picker as everywhere else. A typed
+ * colour outside the suggestions is written to the sealed header once the field comes to
+ * rest, and after a reload it shows in the field with no square marked.
+ */
+test("a collection's colour is typed on the collections page, and shows after a reload", async ({
+  page,
+}) => {
+  await signInCarol(page);
+  await page.goto('/collections');
+  const hex = page.getByTestId('collection-panel-colour-hex');
+  await expect(hex).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('collection-panel-colour-grid').locator('button')).toHaveCount(18);
+  await expect(page.locator('input[type=color]')).toHaveCount(0);
+  await hex.fill('7A3E9D');
+  await expect(page.getByTestId('collection-panel-colour-preview')).toHaveCSS(
+    'background-color',
+    'rgb(122, 62, 157)',
+  );
+  // Written after the field rests, then re-read from the sealed header.
+  await page.waitForTimeout(1_500);
+  await page.reload();
+  await expect(page.getByTestId('collection-panel-colour-hex')).toHaveValue('#7a3e9d', {
+    timeout: 15_000,
+  });
+  await expect(
+    page.getByTestId('collection-panel-colour-grid').locator('[aria-pressed="true"]'),
+  ).toHaveCount(0);
+});
+
+/**
  * A note card is the one place the app writes HTML out of text somebody else typed.
  *
  * On a server a board belongs to a collection, so a note is written by whoever can edit
