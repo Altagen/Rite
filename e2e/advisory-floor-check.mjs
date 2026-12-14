@@ -84,13 +84,13 @@ const FLOORS = [
     '0.7.9',
     'RUSTSEC-2026-0387 — subtraction, zero counting, division and Montgomery ' +
       'multiplication could branch on secret values, and `UintRef` equality could stop ' +
-      'at the first unequal limb. It sits under russh\'s key handling, so it is reached ' +
+      "at the first unequal limb. It sits under russh's key handling, so it is reached " +
       'by every SSH key operation. The advisory is answered from 0.7.6, and this floor ' +
       'is higher: 0.7.6 through 0.7.8 were all yanked within days',
   ],
   [
     'russh',
-    '0.65.1',
+    '0.66.1',
     'Six advisories across two bumps. 0.64.1 answered GHSA-4wc5-f2rc-q74m (unbounded ' +
       'allocation in the agent-protocol server) and GHSA-j7h2-66j4-ghjf (a server ' +
       'accepting a public-key auth whose signature does not hold) (#313). 0.65 answered ' +
@@ -104,7 +104,8 @@ const FLOORS = [
       'the advisories name because that is the version in the lock. ' +
       'THE BREAK IS THE FIX MADE INTO A TYPE: `Handler::auth_publickey` takes a ' +
       '`VerifiedPublicKey` where it took a `&PublicKey`, so a handler can no longer ' +
-      'accept an unverified key by forgetting to ask',
+      'accept an unverified key by forgetting to ask. The floor moved to 0.66.1 with the ' +
+      'Dependabot bump (#479): a later line that still carries every fix above',
   ],
   [
     'pageant',
@@ -113,7 +114,7 @@ const FLOORS = [
       'length prefix. TRANSITIVE, under russh, and it DID NOT ARRIVE WITH IT: russh ' +
       '0.65.1 still accepts 0.2.4, so the parent was bumped and the advisory stayed ' +
       'until the lock was moved for this crate on purpose. That is the whole reason it ' +
-      'has a line of its own here rather than being covered by russh\'s',
+      "has a line of its own here rather than being covered by russh's",
   ],
 ];
 
@@ -168,8 +169,8 @@ const ACCEPTED = [
       'system patch reaches. Rite runs in WAL mode (`db.rs`), so the sibling file exists. ' +
       'WHAT DOES NOT REACH IT is an untrusted file: the path is fixed and Rite chose it ' +
       '— `dirs::data_dir()/rite/vault.db` — there is no file picker anywhere that opens a ' +
-      'database somebody else wrote, and every statement is Rite\'s own and parameterised. ' +
-      'Planting the pair means already being able to write the user\'s data directory, ' +
+      "database somebody else wrote, and every statement is Rite's own and parameterised. " +
+      "Planting the pair means already being able to write the user's data directory, " +
       'where the vault itself is.',
     why:
       'There is nothing to bump to. The fix is `libsqlite3-sys` 0.39.0 and `sqlx-sqlite` ' +
@@ -180,7 +181,7 @@ const ACCEPTED = [
       'Accepted, on the vector rather than on the inconvenience of the bump. Rite never ' +
       'opens a database a less trusted party could have written, which is the one ' +
       'condition the advisory names. An OPERATOR could create the exposure by mounting a ' +
-      'volume somebody else can write at `deploy/compose.yml`\'s data path — that is a ' +
+      "volume somebody else can write at `deploy/compose.yml`'s data path — that is a " +
       'deployment decision and it is already the vault, not a bug to fix here.',
     reopen:
       'sqlx allows libsqlite3-sys >= 0.39 (then bump, do not argue), or Rite grows any ' +
@@ -232,7 +233,11 @@ for (const [crate, floor, why] of FLOORS) {
     // A crate that left the tree entirely is not "fine by default": the floor was
     // written for a dependency we have, and its absence means this list is now wrong.
     assert.notEqual(versions.length, 0, `${crate} is not in Cargo.lock — is this floor stale?`);
-    const line = (v) => v.split('.').slice(0, v.startsWith('0.') ? 2 : 1).join('.');
+    const line = (v) =>
+      v
+        .split('.')
+        .slice(0, v.startsWith('0.') ? 2 : 1)
+        .join('.');
     const onThisLine = versions.filter((v) => line(v) === line(floor));
     assert.notEqual(
       onThisLine.length,
