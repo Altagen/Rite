@@ -116,6 +116,7 @@ import {
   extractPane,
   reorganizePane,
   findPaneById,
+  swapPanes,
 } from '../utils/paneTree';
 import { AgentManager } from './AgentManager';
 import { offersFrom } from '../store/labelsFormat';
@@ -2180,6 +2181,20 @@ export function Workspace({
     );
   };
 
+  /**
+   * Exchange two panes of one tab. Nothing is reopened: the nodes move with their
+   * sessions, and the terminal pool hands each its screen back where it lands. A zoom
+   * ends, because a swap nobody can see is a swap nobody asked for.
+   */
+  const handleSwapPanes = (sourcePaneId: string, targetPaneId: string) => {
+    setTabGroups((prev) =>
+      prev.map((tab) => {
+        const paneTree = swapPanes(tab.paneTree, sourcePaneId, targetPaneId);
+        return paneTree === tab.paneTree ? tab : { ...tab, paneTree, zoomedPaneId: undefined };
+      }),
+    );
+  };
+
   // Handle save Quick SSH connection
   const handleSaveQuickSSH = (sessionId: string) => {
     // Get connection info for this session
@@ -3082,6 +3097,7 @@ export function Workspace({
                 onToggleBroadcast={(id) => toggleBroadcast(id, activeSessions(id))}
                 onReorganizePane={handleReorganizePane}
                 onToggleZoom={handleToggleZoom}
+                onSwapPanes={handleSwapPanes}
                 onNewLocalTerminal={handleNewLocalTerminal}
                 shellMenu={toolbarPrefs.newTerminalMenu ? newTerminalShells : undefined}
                 probeShells={!theirShell}

@@ -687,3 +687,24 @@ export function zoomedLeaf(tree: LayoutTree, zoomedPaneId?: string | null): Leaf
   const node = findPaneById(tree, zoomedPaneId);
   return node && isLeaf(node) ? node : null;
 }
+
+/**
+ * Exchange the places of two leaves, each keeping its own node.
+ *
+ * Nothing is recreated: the nodes move, sessions and all, and every split keeps its id,
+ * direction and ratio. Focus travels with the node that had it. The same tree when either
+ * id is not a leaf of it, or when they are the same pane.
+ */
+export function swapPanes(tree: LayoutTree, aId: string, bId: string): LayoutTree {
+  if (!tree || aId === bId) return tree;
+  const a = findPaneById(tree, aId);
+  const b = findPaneById(tree, bId);
+  if (!a || !b || !isLeaf(a) || !isLeaf(b)) return tree;
+  const walk = (node: AnyPaneNode): AnyPaneNode => {
+    if (node.id === aId) return b;
+    if (node.id === bId) return a;
+    if (isLeaf(node)) return node;
+    return { ...node, children: [walk(node.children[0]), walk(node.children[1])] };
+  };
+  return walk(tree);
+}

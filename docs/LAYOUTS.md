@@ -416,11 +416,16 @@ On a Mac, `Ctrl` reads `Cmd`.
 | Zoom | `Ctrl+Shift+Enter` | The focused pane fills its tab; again, the layout comes back. |
 | Detach | header button | Moves the pane to a tab of its own. |
 | Move | drag the grip to an edge | Cuts the target pane in two and lands there. |
+| Swap | drag the grip to a pane's centre | The two panes trade places. |
+| Swap with a neighbour | palette, no default chord | The focused pane trades places with the one on that side. |
 
 **Zoom** hides the other panes without closing them: their sessions keep running and
 come back unchanged. The tab shows **Zoomed** while it lasts; a click on it restores the
 layout. Moving the focus to another pane, splitting, or closing the zoomed pane also
 restores it.
+
+**Swap** and **move** keep every session as it is: the panes change places, nothing
+reconnects, and the keyboard stays with the pane it was in.
 
 ## Related
 

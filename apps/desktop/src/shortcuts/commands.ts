@@ -73,6 +73,14 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   // key already sends. Enter is also far from K, U and P, the keys some keyboards drop
   // Shift on.
   { id: 'pane.zoom', defaultBinding: 'Mod+Shift+Enter' },
+  // The focused pane trades places with its neighbour on that side. No default: the
+  // natural chord, Ctrl+Alt+Shift+arrow, moves a window to another workspace on GNOME.
+  // The palette has them, a chord can be set in Settings, and a drag onto a pane's
+  // centre does the same with the mouse.
+  { id: 'pane.swapLeft' },
+  { id: 'pane.swapRight' },
+  { id: 'pane.swapUp' },
+  { id: 'pane.swapDown' },
   // Locking is a safety reflex — the thing you do when you stand up — and it had no chord
   // at all while four pane commands did. It needs one now that the button moved into the
   // pastille's menu: a keystroke is better than the single click it replaced, and much

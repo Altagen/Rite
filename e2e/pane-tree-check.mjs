@@ -39,7 +39,9 @@ import {
   reorganizePane,
   paneInDirection,
   zoomedLeaf,
+  swapPanes,
 } from '../apps/desktop/src/utils/paneTree.ts';
+import { calculateDropZone } from '../apps/desktop/src/utils/dropZone.ts';
 
 const session = (name) => ({ id: `s-${name}`, connectionId: `c-${name}`, connectionName: name });
 const leafIds = (tree) => getAllPanes(tree).map((p) => p.id);
@@ -592,6 +594,70 @@ check('no zoom, a stale id, a split id and a lone pane all read as the whole lay
   // Its last neighbour closed: a lone pane is the layout, so the zoom is simply over.
   assert.equal(zoomedLeaf(closePane(tree, getAllPanes(tree)[1].id), a.id), null);
   assert.equal(zoomedLeaf(null, a.id), null);
+});
+
+console.log('\nswap (two panes trade places):');
+
+check('two leaves trade places; the splits, ratios and sessions stay as they were', () => {
+  // a | (b over c), at 0.3 and 0.7.
+  const tree = createSplitPane(
+    'horizontal',
+    leaf('a'),
+    createSplitPane('vertical', leaf('b'), leaf('c'), 0.7),
+    0.3,
+  );
+  const [a, b, c] = getAllPanes(tree);
+  const swapped = swapPanes(tree, a.id, c.id);
+  assert.deepEqual(names(swapped), ['c', 'b', 'a']);
+  // The same nodes, not copies: a node is its session, and nothing reopens.
+  assert.equal(swapped.children[0], c);
+  assert.equal(swapped.children[1].children[1], a);
+  assert.equal(swapped.id, tree.id);
+  assert.equal(swapped.ratio, 0.3);
+  assert.equal(swapped.children[1].id, tree.children[1].id);
+  assert.equal(swapped.children[1].ratio, 0.7);
+  // Twice is nothing.
+  assert.deepEqual(names(swapPanes(swapped, a.id, c.id)), ['a', 'b', 'c']);
+  // Siblings swap too.
+  assert.deepEqual(names(swapPanes(tree, b.id, c.id)), ['a', 'c', 'b']);
+});
+
+check('focus travels with the pane that had it', () => {
+  const a = createTerminalPane(session('a'), true);
+  const tree = splitPane(a, a.id, 'horizontal', session('b'));
+  const [left, right] = getAllPanes(tree);
+  const swapped = swapPanes(tree, left.id, right.id);
+  assert.equal(getFocusedPane(swapped).session.connectionName, 'b');
+  assert.equal(swapped.children[0], getFocusedPane(swapped));
+});
+
+check('a pane with itself, an unknown id or a split id leaves the tree as it was', () => {
+  const tree = createSplitPane(
+    'horizontal',
+    leaf('a'),
+    createSplitPane('vertical', leaf('b'), leaf('c')),
+  );
+  const [a] = getAllPanes(tree);
+  assert.equal(swapPanes(tree, a.id, a.id), tree);
+  assert.equal(swapPanes(tree, a.id, 'nope'), tree);
+  assert.equal(swapPanes(tree, a.id, tree.children[1].id), tree);
+  assert.equal(swapPanes(null, a.id, 'x'), null);
+});
+
+console.log('\ndrop zones (where a dragged pane lands):');
+
+check('the middle of a pane swaps; near an edge cuts it on that side', () => {
+  assert.equal(calculateDropZone(50, 50, 100, 100), 'center');
+  assert.equal(calculateDropZone(30, 70, 100, 100), 'center');
+  assert.equal(calculateDropZone(50, 10, 100, 100), 'top');
+  assert.equal(calculateDropZone(50, 90, 100, 100), 'bottom');
+  assert.equal(calculateDropZone(10, 50, 100, 100), 'left');
+  assert.equal(calculateDropZone(90, 50, 100, 100), 'right');
+  // The edge band is a quarter of each dimension, so a wide pane keeps wide edges.
+  assert.equal(calculateDropZone(240, 500, 1000, 1000), 'left');
+  assert.equal(calculateDropZone(260, 500, 1000, 1000), 'center');
+  // Exactly on the band's border is still an edge: the centre is strictly inside.
+  assert.equal(calculateDropZone(25, 50, 100, 100), 'left');
 });
 
 console.log(failures === 0 ? '\npane tree: all checks passed' : `\npane tree: ${failures} FAILED`);

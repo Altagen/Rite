@@ -421,7 +421,8 @@
     "dropLeft": "Drop left",
     "dropRight": "Drop right",
     "dropTop": "Drop above",
-    "dropBottom": "Drop below"
+    "dropBottom": "Drop below",
+    "dropSwap": "Swap panes"
   },
   "pf": {
     "title": "Port forwarding",
@@ -637,6 +638,22 @@
         "zoom": {
           "label": "Zoom pane",
           "description": "The focused pane fills its tab; again, the layout comes back as it was."
+        },
+        "swapLeft": {
+          "label": "Swap with the pane on the left",
+          "description": "Trades places with the neighbour on the left, sessions and all."
+        },
+        "swapRight": {
+          "label": "Swap with the pane on the right",
+          "description": "Trades places with the neighbour on the right, sessions and all."
+        },
+        "swapUp": {
+          "label": "Swap with the pane above",
+          "description": "Trades places with the neighbour above, sessions and all."
+        },
+        "swapDown": {
+          "label": "Swap with the pane below",
+          "description": "Trades places with the neighbour below, sessions and all."
         }
       },
       "vault": {

@@ -65,6 +65,8 @@ interface TerminalManagerProps {
    * it because the tree does, and a split or a focus move there has to end the zoom.
    */
   onToggleZoom?: (paneId: string) => void;
+  /** Exchange two panes of the active tab, sessions and all. */
+  onSwapPanes?: (sourcePaneId: string, targetPaneId: string) => void;
   onReorganizePane?: (
     sourcePaneId: string,
     targetPaneId: string,
@@ -137,6 +139,7 @@ export function TerminalManager({
   onCloseOtherTabs,
   onToggleBroadcast,
   onToggleZoom,
+  onSwapPanes,
   onReorganizePane,
   onNewLocalTerminal,
   shellMenu,
@@ -264,6 +267,19 @@ export function TerminalManager({
   useShortcut('pane.focusRight', () => focusToward('right'), canMoveFocus);
   useShortcut('pane.focusUp', () => focusToward('up'), canMoveFocus);
   useShortcut('pane.focusDown', () => focusToward('down'), canMoveFocus);
+  // Swapping with the neighbour on a side: the same geometry as moving the focus, and the
+  // focus travels with the pane, so the keyboard stays where the eyes went. No default
+  // chord: Ctrl+Alt+Shift+arrow moves windows between workspaces on GNOME.
+  const swapToward = (direction: FocusDirection) => {
+    if (!focusedPane) return;
+    const next = paneInDirection(paneTree, focusedPane.id, direction);
+    if (next) onSwapPanes?.(focusedPane.id, next.id);
+  };
+  const canSwap = canMoveFocus && !!onSwapPanes;
+  useShortcut('pane.swapLeft', () => swapToward('left'), canSwap);
+  useShortcut('pane.swapRight', () => swapToward('right'), canSwap);
+  useShortcut('pane.swapUp', () => swapToward('up'), canSwap);
+  useShortcut('pane.swapDown', () => swapToward('down'), canSwap);
   // Offered only where there is something to hide: a tab of one pane is already "zoomed".
   useShortcut(
     'pane.zoom',
@@ -888,6 +904,7 @@ export function TerminalManager({
                 // new tab and close this one, and lose the tab's name on the way.
                 onDetachPane={paneTree.type === 'split' ? onDetachPane : undefined}
                 onReorganizePane={onReorganizePane}
+                onSwapPanes={onSwapPanes}
                 onToggleZoom={paneTree.type === 'split' ? onToggleZoom : undefined}
                 zoomedPaneId={zoomed?.id ?? null}
               />

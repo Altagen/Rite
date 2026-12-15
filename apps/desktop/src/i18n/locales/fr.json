@@ -421,7 +421,8 @@
     "dropLeft": "Déposer à gauche",
     "dropRight": "Déposer à droite",
     "dropTop": "Déposer au-dessus",
-    "dropBottom": "Déposer en dessous"
+    "dropBottom": "Déposer en dessous",
+    "dropSwap": "Échanger les panneaux"
   },
   "pf": {
     "title": "Redirection de ports",
@@ -637,6 +638,22 @@
         "zoom": {
           "label": "Agrandir le panneau",
           "description": "Le panneau actif occupe tout l’onglet ; une seconde fois, la disposition revient telle quelle."
+        },
+        "swapLeft": {
+          "label": "Échanger avec le panneau de gauche",
+          "description": "Échange sa place avec le voisin de gauche, sessions comprises."
+        },
+        "swapRight": {
+          "label": "Échanger avec le panneau de droite",
+          "description": "Échange sa place avec le voisin de droite, sessions comprises."
+        },
+        "swapUp": {
+          "label": "Échanger avec le panneau du dessus",
+          "description": "Échange sa place avec le voisin du dessus, sessions comprises."
+        },
+        "swapDown": {
+          "label": "Échanger avec le panneau du dessous",
+          "description": "Échange sa place avec le voisin du dessous, sessions comprises."
         }
       },
       "vault": {
