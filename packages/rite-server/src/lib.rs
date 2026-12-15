@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
 mod assets;
+mod client_addr;
 pub mod config;
 mod probe;
 mod sftp_api;
@@ -198,9 +199,10 @@ impl VaultKeyHolder {
 /// died, one failed login at a time, and nothing would ever remove what they added.
 ///
 /// What it does NOT do is throttle by address: one password tried against a thousand
-/// usernames meets a fresh counter each time. Fixing that needs a client address, and
-/// behind a reverse proxy that means trusting a header — a per-instance decision, so
-/// it is a roadmap item and not a silent default here.
+/// usernames meets a fresh counter each time. The address it would need exists now
+/// (`client_addr`, `trusted_proxies`), but keyed on it with nothing declared, every client
+/// behind an undeclared proxy shares the proxy's address, and one sprayer would lock the
+/// whole instance out. That default is a decision of its own, so this stays a roadmap item.
 #[derive(Default)]
 struct LoginLimiter {
     inner: std::sync::Mutex<HashMap<String, Attempt>>,
@@ -224,9 +226,9 @@ impl LoginLimiter {
     /// holds a handful of entries; this is only ever reached by someone trying names
     /// rather than passwords — which is password spraying, and which this limiter does
     /// NOT stop: it keys on the name, so a thousand names collect one failure each and
-    /// nothing reaches MAX_FAILURES. Counting by address is the missing half and waits
-    /// for a trusted-proxy setting (ADR 0026) — reading `X-Forwarded-For` without one is
-    /// worse than not counting, since the header is the attacker's to write.
+    /// nothing reaches MAX_FAILURES. Counting by address is the missing half (ADR 0026);
+    /// the trusted-proxy setting it needed exists, and what it does on an instance that
+    /// declares no proxy is still open — see the comment on the struct.
     const MAX_TRACKED: usize = 10_000;
 
     /// Whether this string could name an account, which is the only reason to remember
@@ -307,9 +309,11 @@ impl LoginLimiter {
 }
 
 /// In-memory fixed-window rate limit for self-service signup (`/api/server/register`): at most
-/// `MAX` attempts per `WINDOW` per client key. Keyed on the `X-Forwarded-For` client IP behind a
-/// reverse proxy, else a single `global` bucket (a directly-exposed server can't trust the peer,
-/// and open registration is opt-in + off by default anyway). Caps ALL attempts (incl. failed/dup),
+/// `MAX` attempts per `WINDOW` per client address. The address is the socket peer, or — only
+/// when that peer is a declared `trusted_proxies` entry — the client hop it forwarded
+/// (`client_addr`, ADR 0026). It used to be the first `X-Forwarded-For` hop, unconditionally,
+/// which a request writes itself: a fresh forged address per attempt never reached the cap.
+/// Caps ALL attempts (incl. failed/dup, and invitation redemption, which is the same route),
 /// so it also blunts account-enumeration probing. Resets on restart, like the login limiter.
 #[derive(Default)]
 struct RegisterLimiter {
@@ -341,17 +345,12 @@ impl RegisterLimiter {
     }
 }
 
-/// Best-effort client key for rate limiting: the first `X-Forwarded-For` hop (set by a trusted
-/// reverse proxy), else a single shared `global` bucket.
-fn client_key(headers: &HeaderMap) -> String {
-    headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.split(',').next())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| "global".to_string())
+/// The socket peer of a request, when it arrived over one. Present for every connection the
+/// listeners accept (`serve*` attach it); absent for an in-process call such as a unit test.
+fn peer_ip(extensions: &axum::http::Extensions) -> Option<std::net::IpAddr> {
+    extensions
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|c| c.0.ip())
 }
 
 /// A boolean env flag: returns `default` when unset, else off for `0/false/off/no`
@@ -1044,9 +1043,13 @@ pub async fn serve_with_shutdown(
 ) -> Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
     on_bound(listener.local_addr()?.port());
-    axum::serve(listener, build_router(state))
-        .with_graceful_shutdown(shutdown)
-        .await?;
+    // The peer address rides along for the one place that keys on it (`client_addr`).
+    axum::serve(
+        listener,
+        build_router(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await?;
     Ok(())
 }
 
@@ -1066,7 +1069,7 @@ pub async fn serve_tls(
         state = state.with_host_key(fp);
     }
     axum_server::bind_rustls(socket, config)
-        .serve(build_router(state).into_make_service())
+        .serve(build_router(state).into_make_service_with_connect_info::<std::net::SocketAddr>())
         .await?;
     Ok(())
 }
@@ -2470,17 +2473,18 @@ struct RegisterReq {
 async fn server_register(
     State(state): State<ServerState>,
     headers: HeaderMap,
+    extensions: axum::http::Extensions,
     Json(req): Json<RegisterReq>,
 ) -> Result<Response, AppError> {
     if !state.accounts {
         return Ok((StatusCode::BAD_REQUEST, "not a server").into_response());
     }
-    // Anti-abuse: cap self-service signups per client (X-Forwarded-For behind a proxy, else a global
-    // bucket). Counts every attempt (incl. failed/duplicate) so it also blunts enumeration probing.
-    if let Some(retry) = state
-        .register_limiter
-        .check_and_record(&client_key(&headers))
-    {
+    // Anti-abuse: cap self-service signups per client address — the peer, or the hop a declared
+    // proxy forwarded (ADR 0026). Counts every attempt (incl. failed/duplicate) so it also blunts
+    // enumeration probing.
+    let client = client_addr::TrustedProxies::from_config(state.config.get("trusted_proxies"))
+        .client_key(peer_ip(&extensions), &headers);
+    if let Some(retry) = state.register_limiter.check_and_record(&client) {
         return Ok((
             StatusCode::TOO_MANY_REQUESTS,
             [(header::RETRY_AFTER, retry.to_string())],
@@ -6970,12 +6974,82 @@ mod tests {
         assert!(rl.check_and_record("5.6.7.8").is_none());
     }
 
-    #[test]
-    fn client_key_prefers_first_forwarded_hop_else_global() {
-        let mut h = HeaderMap::new();
-        assert_eq!(client_key(&h), "global");
-        h.insert("x-forwarded-for", "203.0.113.7, 10.0.0.1".parse().unwrap());
-        assert_eq!(client_key(&h), "203.0.113.7");
+    /// One signup attempt from `peer`, carrying `xff` when given. Returns the status.
+    async fn register_from(app: &axum::Router, peer: &str, xff: Option<&str>) -> StatusCode {
+        let mut req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/server/register")
+            .header("host", "127.0.0.1")
+            .header("content-type", "application/json");
+        if let Some(xff) = xff {
+            req = req.header("x-forwarded-for", xff);
+        }
+        let mut req = req
+            // An empty username: refused after the limiter counts it, which is all this needs.
+            .body(Body::from(
+                r#"{"username":"","salt":"","params":{"mem":1,"iter":1,"par":1},"authHash":"","masterSalt":"","protectedUserKey":"","publicKey":"","protectedPrivateKey":""}"#,
+            ))
+            .unwrap();
+        req.extensions_mut()
+            .insert(axum::extract::ConnectInfo::<std::net::SocketAddr>(
+                format!("{peer}:40000").parse().unwrap(),
+            ));
+        app.clone().oneshot(req).await.unwrap().status()
+    }
+
+    /// The signup cap holds against a forged `X-Forwarded-For` (ADR 0026). It used to key on
+    /// the first hop of that header, unconditionally, so a fresh made-up address per request
+    /// never reached the cap.
+    #[tokio::test]
+    async fn a_forged_forwarded_for_does_not_escape_the_signup_cap() {
+        let app = build_router(test_state().await.with_accounts());
+        for n in 0..RegisterLimiter::MAX {
+            let forged = format!("1.1.1.{n}");
+            assert_ne!(
+                register_from(&app, "198.51.100.4", Some(&forged)).await,
+                StatusCode::TOO_MANY_REQUESTS,
+                "attempt {n} is under the cap"
+            );
+        }
+        assert_eq!(
+            register_from(&app, "198.51.100.4", Some("1.1.1.250")).await,
+            StatusCode::TOO_MANY_REQUESTS,
+            "a new forged address is still the same peer"
+        );
+        // Another peer has a budget of its own.
+        assert_ne!(
+            register_from(&app, "198.51.100.5", None).await,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+    }
+
+    /// Behind a declared proxy, the client hop it forwarded is the key — so two clients
+    /// behind one proxy do not share a budget, and the one at the cap is refused.
+    #[tokio::test]
+    async fn behind_a_trusted_proxy_the_forwarded_client_is_the_key() {
+        let cfg = config::InstanceConfig::load_from(
+            None,
+            &[(
+                "RITE__trusted_proxies".to_string(),
+                "10.0.0.0/8".to_string(),
+            )],
+        )
+        .unwrap();
+        let app = build_router(test_state().await.with_accounts().with_config(cfg));
+        for _ in 0..RegisterLimiter::MAX {
+            // What the client wrote on the left is ignored; the proxy's entry is the key.
+            register_from(&app, "10.0.0.2", Some("1.1.1.1, 203.0.113.7")).await;
+        }
+        assert_eq!(
+            register_from(&app, "10.0.0.2", Some("9.9.9.9, 203.0.113.7")).await,
+            StatusCode::TOO_MANY_REQUESTS,
+            "203.0.113.7 is at the cap whatever it writes before itself"
+        );
+        assert_ne!(
+            register_from(&app, "10.0.0.2", Some("203.0.113.8")).await,
+            StatusCode::TOO_MANY_REQUESTS,
+            "another client behind the same proxy has its own budget"
+        );
     }
 
     #[test]

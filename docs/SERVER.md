@@ -234,6 +234,7 @@ location / {
     proxy_set_header Upgrade $http_upgrade;   # WebSocket (/ws)
     proxy_set_header Connection "upgrade";
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;   # client address
 }
 ```
 
@@ -242,9 +243,37 @@ One consequence of terminating TLS upstream: `hostKey` in `server_mode` is
 fingerprint for out-of-band pinning; desktop clients pin the proxy's certificate
 by TOFU instead.
 
+### The client's address behind a proxy
+
+The sign-up cap (ten attempts per ten minutes, invitations included) counts per client
+address. Behind a proxy the connection comes from the proxy, and the client's address
+arrives in `X-Forwarded-For` — a header any client can also write. So rite-server reads
+it only from a peer it was told to trust:
+
+```toml
+trusted_proxies = ["172.16.0.0/12"]   # addresses or CIDR ranges
+```
+
+```bash
+RITE__trusted_proxies=172.16.0.0/12,127.0.0.1
+```
+
+With a trusted peer, the client is the right-most `X-Forwarded-For` entry that is not
+itself a trusted proxy; whatever the client wrote further left is ignored. With nothing
+declared — the default — the key is the connection's own address, and every client behind
+an undeclared proxy shares the proxy's single budget.
+
+Declare the address the proxy connects FROM, and nothing wider than the network only the
+proxy can reach. In `deploy/compose.caddy.yml` that is the compose network: Docker
+allocates it from `172.16.0.0/12` (or `192.168.0.0/16` once that is used up), and
+`docker network inspect <project>_default` names the exact subnet. A proxy on the same
+host is `127.0.0.1`. Caddy, and nginx with the line above, both put the address they saw
+at the right end of the header, which is what this reads. The setting takes effect at
+start-up.
+
 ## Configuring the instance as code
 
-Seventeen settings govern how an instance behaves. Declare any of them in a TOML file,
+Eighteen settings govern how an instance behaves. Declare any of them in a TOML file,
 point `RITE_CONFIG` at it, and they stop being something an administrator has to click:
 
 ```toml
@@ -267,6 +296,11 @@ host_key_verification_mode = "strict"
 # a hop behind a satellite link or a jump host that authenticates against a slow
 # directory, lower it on a bastion that should fail fast. 1 to 300.
 ssh_connect_timeout = 20
+
+# Which peers may name the client in X-Forwarded-For — see "The client's address
+# behind a proxy" above. Empty by default: nothing is trusted. Read at start-up.
+# Only behind a proxy, and only the network the proxy connects from.
+# trusted_proxies = ["172.16.0.0/12"]
 
 # What may rest in a member's own vault (ADR 0024). One switch over every secret a
 # record can keep — an SSH password, a key passphrase, a carried key — because
@@ -298,7 +332,7 @@ The full list: `instance_name`, `session_persistence`, `default_shell`,
 `allow_shell_choice`, `host_key_verification_mode`, `allow_quick_ssh`,
 `allow_secret_storage`, `allow_secret_reveal`, `open_registration`,
 `allow_invitations`, `confirm_role_change`, `healthcheck_policy`, `collection_policy`,
-`dashboard_policy`, `agent_policy`, `layouts_policy`, `ssh_connect_timeout`. A key outside that list stops the server, named — a typo should be
+`dashboard_policy`, `agent_policy`, `layouts_policy`, `ssh_connect_timeout`, `trusted_proxies`. A key outside that list stops the server, named — a typo should be
 heard at start-up, not discovered months later as a setting that never applied. So does a
 value outside what a key accepts: `host_key_verification_mode = "trust-me"` is refused at
 start-up rather than falling back to strict while the console shows the typo.

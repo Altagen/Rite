@@ -48,6 +48,8 @@ pub enum Shape {
     Seconds,
     /// A JSON object whose unspecified leaves fall back to the shipped defaults.
     Policy,
+    /// A list of strings: a TOML array, or comma-separated in the environment.
+    List,
 }
 
 /// The settings an instance may declare. Anything outside this list is a typo.
@@ -73,6 +75,7 @@ pub const SETTINGS: &[(&str, Shape)] = &[
     ("agent_policy", Shape::Policy),
     ("layouts_policy", Shape::Policy),
     ("ssh_connect_timeout", Shape::Seconds),
+    ("trusted_proxies", Shape::List),
 ];
 
 fn shape_of(key: &str) -> Option<Shape> {
@@ -336,6 +339,13 @@ fn typed_from_text(shape: Shape, text: &str, name: &str) -> Result<Value> {
             Ok(n) => Ok(json!(n)),
             Err(_) => bail!("{name}: `{}` is not a whole number of seconds", text.trim()),
         },
+        Shape::List => Ok(Value::Array(
+            text.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| Value::String(s.to_string()))
+                .collect(),
+        )),
         Shape::Policy => unreachable!("policies are handled leaf by leaf"),
     }
 }
@@ -371,6 +381,23 @@ pub fn validate(key: &str, value: &Value) -> Result<()> {
                 Some(n) if (1..=300).contains(&n) => {}
                 _ => bail!("expected a whole number of seconds, 1 to 300"),
             }
+        }
+        "trusted_proxies" => {
+            // Which peers may name the client in `X-Forwarded-For` (ADR 0026). Refused
+            // entry by entry: a typo that trusted nothing would leave every client in one
+            // bucket, and one that trusted everything would hand the key to the header.
+            let Some(entries) = value.as_array() else {
+                bail!("expected a list of addresses or ranges");
+            };
+            let entries = entries
+                .iter()
+                .map(|e| {
+                    e.as_str()
+                        .map(str::to_string)
+                        .ok_or_else(|| anyhow!("expected addresses or ranges as strings"))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            crate::client_addr::TrustedProxies::parse(&entries)?;
         }
         "session_persistence"
         | "allow_quick_ssh"
@@ -479,6 +506,49 @@ mod tests {
         assert_eq!(
             cfg.origin("ssh_connect_timeout").unwrap().0,
             "RITE__ssh_connect_timeout"
+        );
+    }
+
+    #[test]
+    fn trusted_proxies_arrive_as_a_list_from_the_file_and_from_the_environment() {
+        let path = write(
+            "proxies",
+            "trusted_proxies = [\"10.0.0.0/8\", \"127.0.0.1\"]\n",
+        );
+        let cfg = InstanceConfig::load_from(path.to_str(), &[]).unwrap();
+        assert_eq!(
+            cfg.get("trusted_proxies").unwrap(),
+            &json!(["10.0.0.0/8", "127.0.0.1"])
+        );
+        // Comma-separated in a variable, blanks dropped.
+        let cfg = InstanceConfig::load_from(
+            None,
+            &env(&[("RITE__trusted_proxies", " 172.16.0.0/12 , ::1,")]),
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.get("trusted_proxies").unwrap(),
+            &json!(["172.16.0.0/12", "::1"])
+        );
+    }
+
+    #[test]
+    fn a_trusted_proxy_that_is_not_an_address_stops_the_server() {
+        for body in [
+            "trusted_proxies = [\"10.0.0.0/33\"]\n",
+            "trusted_proxies = [\"proxy.local\"]\n",
+            "trusted_proxies = [8]\n",
+            "trusted_proxies = \"10.0.0.0/8\"\n",
+        ] {
+            let path = write("proxies-bad", body);
+            assert!(
+                InstanceConfig::load_from(path.to_str(), &[]).is_err(),
+                "accepted {body:?}"
+            );
+        }
+        assert!(
+            InstanceConfig::load_from(None, &env(&[("RITE__trusted_proxies", "10.0.0.1/40")]))
+                .is_err()
         );
     }
 
