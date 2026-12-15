@@ -246,7 +246,13 @@ test('a conversation is given a name, a colour and labels, without losing the as
   await expect(page.getByTestId('agent-rename-dialog')).toBeVisible();
 
   await page.getByTestId('agent-rename-input').fill('The queue work');
-  await page.getByTestId('agent-color-f7768e').click();
+  // A suggestion, then a typed colour that is not one: the field wins, as typed last.
+  await page.getByTestId('agent-color-b83a2e').click();
+  await expect(page.getByTestId('agent-color-b83a2e')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('agent-color-hex').fill('#0F5E8A');
+  await expect(page.getByTestId('agent-color-grid').locator('[aria-pressed="true"]')).toHaveCount(
+    0,
+  );
   // THE SAME VOCABULARY AS A MACHINE'S, which is the point: `cardspec` was declared on a
   // collection and is offered on a conversation, because the scope says who may READ a
   // word and never what it may be put on.
@@ -272,11 +278,12 @@ test('a conversation is given a name, a colour and labels, without losing the as
   // nothing about which host it is about — which is most of what sealing it is worth.
   // A name would also move the mark when the machine is renamed.
   const doc = JSON.parse((await (await request.get('/api/marks')).json()).text ?? '{}') as {
-    marks?: { machine: string; tool: string; id: string; name?: string }[];
+    marks?: { machine: string; tool: string; id: string; name?: string; color?: string }[];
   };
   const row = (doc.marks ?? []).find((m) => m.id === LONG);
   expect(row, 'the name was not written to the marks document').toBeTruthy();
   expect(row!.name).toBe('The queue work');
+  expect(row!.color, 'the typed colour, folded to the stored shape').toBe('#0f5e8a');
   expect(row!.machine, 'the mark was keyed on the name a reader typed').not.toBe('e2e-cards-host');
   expect(row!.machine).toBe(await machineId(request));
 
@@ -285,6 +292,101 @@ test('a conversation is given a name, a colour and labels, without losing the as
   await page.getByTestId('agent-rename-clear').click();
   await expect(card).not.toContainText('The queue work');
   await expect(card).toContainText('Here is the whole diff');
+});
+
+test('a scoped label replaces the other value of its scope', async ({ page, request }) => {
+  const collection = await ensureCollection(request, 'e2e-agent-cards');
+  const declared = await request.put(`/api/local/collections/${collection}`, {
+    data: { name: 'e2e-agent-cards', labels: ['env::prod', 'env::staging', 'pci'] },
+  });
+  expect(declared.ok(), `declaring env::*: ${declared.status()}`).toBeTruthy();
+
+  await probed(page, request);
+  await page.getByTestId(`agent-rename-${LONG}`).click();
+  await page.getByTestId('agent-labels-input').click();
+  await page.getByTestId('agent-labels-row-env::prod').click();
+  await page.getByTestId('agent-labels-row-pci').click();
+  await expect(page.getByTestId('agent-labels-on-env::prod')).toBeVisible();
+
+  // ONE VALUE PER SCOPE: staging takes prod's place, and an unscoped label stays.
+  await page.getByTestId('agent-labels-row-env::staging').click();
+  await expect(page.getByTestId('agent-labels-on-env::staging')).toBeVisible();
+  await expect(page.getByTestId('agent-labels-on-env::prod')).toHaveCount(0);
+  await expect(page.getByTestId('agent-labels-on-pci')).toBeVisible();
+  await expect(page.getByTestId('agent-labels-count')).toContainText('2');
+
+  await page.getByTestId('agent-labels-input').press('Escape');
+  await page.getByTestId('agent-rename-cancel').click();
+});
+
+test('a tab name given to a conversation names the tab its resume opens', async ({
+  page,
+  request,
+}) => {
+  await probed(page, request);
+  await page.getByTestId(`agent-rename-${GONE}`).click();
+  // Empty, the field shows what the tab would be called: the name above, then the tool.
+  await page.getByTestId('agent-rename-input').fill('The long investigation');
+  await expect(page.getByTestId('agent-tab-input')).toHaveAttribute(
+    'placeholder',
+    'The long investigation',
+  );
+  await page.getByTestId('agent-tab-input').fill('  invest   ');
+  await page.getByTestId('agent-rename-save').click();
+
+  const tabs = page.getByTestId('tab-select');
+  const before = await tabs.count();
+  await page.getByTestId(`agent-resume-${GONE}`).click();
+  await expect(tabs).toHaveCount(before + 1, { timeout: 30_000 });
+  await expect(tabs.last()).toHaveText(/^\s*invest\s*$/);
+
+  // Cleared, so the other tests see the conversation unmarked.
+  await page.getByTestId('nav-agents').click();
+  await page.getByTestId(`agent-rename-${GONE}`).click();
+  await page.getByTestId('agent-rename-clear').click();
+});
+
+test('a tab name alone, with no name, names the tab its resume opens', async ({
+  page,
+  request,
+}) => {
+  await probed(page, request);
+  await page.getByTestId(`agent-rename-${GONE}`).click();
+  await page.getByTestId('agent-rename-input').fill('');
+  await page.getByTestId('agent-tab-input').fill('queue only');
+  await page.getByTestId('agent-rename-save').click();
+
+  const tabs = page.getByTestId('tab-select');
+  const before = await tabs.count();
+  await page.getByTestId(`agent-resume-${GONE}`).click();
+  await expect(tabs).toHaveCount(before + 1, { timeout: 30_000 });
+  await expect(tabs.last()).toHaveText(/^\s*queue only\s*$/);
+
+  await page.getByTestId('nav-agents').click();
+  await page.getByTestId(`agent-rename-${GONE}`).click();
+  await page.getByTestId('agent-rename-clear').click();
+});
+
+test('a tab name saved from the detail reaches the Resume of that same detail', async ({
+  page,
+  request,
+}) => {
+  await probed(page, request);
+  await page.getByTestId(`agent-card-${GONE}`).click();
+  await expect(page.getByTestId('agent-detail')).toBeVisible();
+  await page.getByTestId('agent-detail-rename').click();
+  await page.getByTestId('agent-tab-input').fill('from detail');
+  await page.getByTestId('agent-rename-save').click();
+
+  const tabs = page.getByTestId('tab-select');
+  const before = await tabs.count();
+  await page.getByTestId('agent-detail-resume').click();
+  await expect(tabs).toHaveCount(before + 1, { timeout: 30_000 });
+  await expect(tabs.last()).toHaveText(/^\s*from detail\s*$/);
+
+  await page.getByTestId('nav-agents').click();
+  await page.getByTestId(`agent-rename-${GONE}`).click();
+  await page.getByTestId('agent-rename-clear').click();
 });
 
 test('resuming opens a pane and leaves the manager standing', async ({ page, request }) => {

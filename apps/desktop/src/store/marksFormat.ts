@@ -34,8 +34,17 @@ export interface Mark {
    * this in" and there can be several. Collapsing the two would make the headline a list.
    */
   name: string;
-  /** A colour from the shared machine palette, on the NAME. Labels colour themselves. */
+  /**
+   * A colour on the NAME: one of the suggested swatches or any `#rrggbb` typed in the
+   * picker. Labels colour themselves.
+   */
   color?: string;
+  /**
+   * The name of the tab a resume opens. Absent, the tab takes the conversation's name,
+   * then the tool's. Its own field because a headline can be a sentence and a tab is a
+   * word or two.
+   */
+  tab?: string;
   /**
    * The groups this conversation is in. Order is the person's; duplicates are dropped.
    *
@@ -46,6 +55,12 @@ export interface Mark {
    */
   labels?: string[];
 }
+
+/** How long a tab name may be. */
+export const TAB_MAX = 40;
+
+/** A tab name as it is kept: one line, trimmed, capped. */
+export const cleanTab = (raw: string): string => raw.replace(/\s+/g, ' ').trim().slice(0, TAB_MAX);
 
 /**
  * What survives a read: only what we wrote, and only the shape we wrote.
@@ -67,11 +82,12 @@ export function acceptedMarks(parsed: unknown): Mark[] {
     const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
     if (!str(m.machine) || !str(m.tool) || !str(m.id)) continue;
     const labels = acceptedLabels(m.labels);
-    // A row with neither a name nor a label marks nothing, so it is not a mark. Either
-    // one alone IS: a conversation can be labelled without being renamed, and renamed
+    // A row with no name, no label and no tab name marks nothing, so it is not a mark.
+    // Any one alone IS: a conversation can be labelled without being renamed, and renamed
     // without being filed.
     const name = str(m.name) ? m.name : '';
-    if (!name && labels.length === 0) continue;
+    const tab = str(m.tab) ? cleanTab(m.tab) : '';
+    if (!name && labels.length === 0 && !tab) continue;
     out.push({
       machine: m.machine,
       tool: m.tool,
@@ -79,6 +95,7 @@ export function acceptedMarks(parsed: unknown): Mark[] {
       name,
       ...(str(m.color) ? { color: m.color } : {}),
       ...(labels.length ? { labels } : {}),
+      ...(tab ? { tab } : {}),
     });
   }
   return out;
@@ -98,7 +115,7 @@ export const formatMarks = (marks: Mark[]): string =>
  */
 export function withMark(
   marks: Mark[],
-  mark: Mark | (Omit<Mark, 'name' | 'color' | 'labels'> & { name: null }),
+  mark: Mark | (Omit<Mark, 'name' | 'color' | 'labels' | 'tab'> & { name: null }),
 ): Mark[] {
   const kept = marks.filter(
     (m) => !(m.machine === mark.machine && m.tool === mark.tool && m.id === mark.id),
@@ -106,7 +123,8 @@ export function withMark(
   if (mark.name === null) return kept;
   const full = mark as Mark;
   const labels = acceptedLabels(full.labels);
-  if (!full.name && labels.length === 0) return kept;
+  const tab = cleanTab(full.tab ?? '');
+  if (!full.name && labels.length === 0 && !tab) return kept;
   return [
     ...kept,
     {
@@ -116,6 +134,7 @@ export function withMark(
       name: full.name,
       ...(full.color ? { color: full.color } : {}),
       ...(labels.length ? { labels } : {}),
+      ...(tab ? { tab } : {}),
     },
   ];
 }

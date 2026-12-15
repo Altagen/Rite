@@ -32,10 +32,24 @@ const rowAttr = (title: ReactNode) =>
   typeof title === 'string' ? { 'data-settings-row': title } : {};
 
 /** A section's heading and, when it needs one, the sentence under it. */
-export function SettingsHead({ title, hint }: { title: string; hint?: ReactNode }) {
+export function SettingsHead({
+  title,
+  what,
+  hint,
+}: {
+  title: string;
+  /** What the thing IS, in one line, for features easily taken for one another. */
+  what?: string;
+  hint?: ReactNode;
+}) {
   return (
     <>
       <h3 className="text-lg font-semibold">{title}</h3>
+      {what && (
+        <p className="mt-0.5 text-sm text-foreground/80" data-testid="settings-what">
+          {what}
+        </p>
+      )}
       {hint ? (
         <p className="mb-2 mt-1 text-xs leading-relaxed text-muted-foreground">{hint}</p>
       ) : (

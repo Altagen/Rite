@@ -11,9 +11,9 @@ export const CLIENT_API_VERSION = 1;
 
 export type Compat =
   | { kind: 'ok' }
-  /** This client is older than the server accepts, or speaks an older API than it. */
+  /** This client is older than the server accepts, or uses an older API than it. */
   | { kind: 'clientOld'; minClient: string; serverApi: number }
-  /** The server speaks an older API than this client: features will be missing. */
+  /** The server uses an older API than this client: features will be missing. */
   | { kind: 'serverApiOld'; serverApi: number; clientApi: number };
 
 /** `-1`, `0` or `1`, on `x.y.z`; a pre-release or build suffix is ignored. */

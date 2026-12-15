@@ -22,7 +22,8 @@ import {
   encryptCollectionField,
 } from '../utils/collectionCrypto';
 import { escrowForCreate } from '../utils/adminGroup';
-import { AVATAR_SWATCHES, COLLECTION_SWATCHES } from '../theme/swatches';
+import { AVATAR_SWATCHES, SUGGESTED_SWATCHES } from '../theme/swatches';
+import { SwatchGrid } from './SwatchGrid';
 
 const ROLES: CollectionRole[] = ['owner', 'editor', 'viewer'];
 
@@ -68,7 +69,7 @@ export function MemberPicker({
   const isCreate = mode === 'create';
 
   const [name, setName] = useState(initialName ?? '');
-  const [color, setColor] = useState(initialColor ?? COLLECTION_SWATCHES[0]);
+  const [color, setColor] = useState(initialColor ?? SUGGESTED_SWATCHES[0]);
   const [directory, setDirectory] = useState<DirectoryEntry[]>([]);
   const [teams, setTeams] = useState<UserTeam[]>([]);
   const [chosen, setChosen] = useState<Map<string, CollectionRole>>(new Map());
@@ -340,18 +341,12 @@ export function MemberPicker({
               </div>
               <div>
                 <label className="mb-1 block text-sm font-medium">{t('dlg.colour')}</label>
-                <div className="flex flex-wrap gap-2">
-                  {COLLECTION_SWATCHES.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => setColor(c)}
-                      className={`h-7 w-7 rounded-full ${color === c ? 'ring-2 ring-foreground ring-offset-2 ring-offset-card' : ''}`}
-                      style={{ backgroundColor: c }}
-                      aria-label={t('dlg.colourAria', { hex: c })}
-                    />
-                  ))}
-                </div>
+                <SwatchGrid
+                  palette={SUGGESTED_SWATCHES}
+                  value={color}
+                  onPick={setColor}
+                  testPrefix="member-collection-colour"
+                />
               </div>
             </>
           )}

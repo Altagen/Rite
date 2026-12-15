@@ -23,7 +23,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from '../i18n/i18n';
 import { LabelChip } from './Labels';
-import { MACHINE_SWATCHES } from '../theme/swatches';
+import { SUGGESTED_SWATCHES } from '../theme/swatches';
 import { SwatchGrid } from './SwatchGrid';
 import {
   DESCRIPTION_MAX,
@@ -31,7 +31,6 @@ import {
   LABEL_MAX,
   cleanDescription,
   cleanLabel,
-  labelColor,
   type VocabWord,
 } from '../store/labelsFormat';
 import { IconPlus, IconSearch, IconTrash } from './icons';
@@ -380,13 +379,14 @@ function Row({
           className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-sm"
           data-testid="label-row-description"
         />
-        {/* The shared grid (`components/SwatchGrid.tsx`), so this row cannot drift from
-            the machine form's. The value shown as chosen is the DERIVED colour when
-            nobody has chosen one — a word already has a colour before anybody picks. */}
+        {/* The shared picker (`components/SwatchGrid.tsx`), so this row cannot drift from
+            the machine form's. A word nobody coloured is "no colour" here, marked as such:
+            it takes its DERIVED colour (`labelColor`), which its chip shows. */}
         <SwatchGrid
-          palette={MACHINE_SWATCHES}
-          value={color ?? labelColor(clean || word.label, MACHINE_SWATCHES)}
-          onPick={(hex) => setColor(color === hex ? undefined : hex)}
+          palette={SUGGESTED_SWATCHES}
+          value={color}
+          onPick={setColor}
+          onClear={() => setColor(undefined)}
           testPrefix="label-row-colour"
         />
         <button

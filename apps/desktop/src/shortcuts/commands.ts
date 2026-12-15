@@ -105,6 +105,11 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   // The files view: this computer and machines side by side. The toolbar has the button;
   // the palette finds it by name, and a chord can be set in Settings.
   { id: 'files.open' },
+  // The snippets library, aimed at the focused pane (0.3.2: a place to manage them, and a
+  // chord to reach it). `Mod+Shift+S` and not `Mod+S`, for the reason `isReservedText`
+  // gives: a bare Ctrl+letter belongs to the shell, and Ctrl+S is XOFF. Not bound by
+  // gnome-terminal or xfce4-terminal, and reassignable in Settings like every other.
+  { id: 'snippets.open', defaultBinding: 'Mod+Shift+S' },
   // A browser's chord for the next and the previous tab. Ctrl+Tab reaches a shell as a
   // plain Tab, which the Tab key already sends, so the terminal loses nothing. On a Mac,
   // Cmd+Tab is the system's application switcher and never arrives: a chord can be

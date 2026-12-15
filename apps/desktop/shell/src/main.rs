@@ -224,6 +224,21 @@ enum UserEvent {
         token: String,
         path: Option<PathBuf>,
     },
+    /// The page asked to save a file it made (an export). Always through the native
+    /// chooser: the page proposes a name, the person picks where it goes.
+    SaveFile {
+        window: WindowId,
+        token: String,
+        name: String,
+        content: String,
+    },
+    /// A save the page asked for has finished: `path` is where it was written, `None` when
+    /// it was cancelled or failed. The page is waiting on a promise, so it is told either way.
+    FileSaved {
+        window: WindowId,
+        token: String,
+        path: Option<PathBuf>,
+    },
     /// Files dropped onto the window from the desktop (a file manager): their paths and
     /// where the pointer let go, in the page's coordinates (ADR 0034 §6).
     FilesDropped {
@@ -253,6 +268,13 @@ enum DialogKind {
         window: WindowId,
         token: String,
         title: Option<String>,
+    },
+    /// "Save as" for a file the page made, proposing `name`. The page waits on `token`.
+    SaveForPage {
+        window: WindowId,
+        token: String,
+        name: String,
+        content: String,
     },
 }
 
@@ -552,6 +574,40 @@ fn main() -> Result<()> {
                     },
                 ),
             },
+            // A save for the page: through a chooser off the event loop, like every other
+            // dialog here. Never straight to a path the page names.
+            Event::UserEvent(UserEvent::SaveFile {
+                window,
+                token,
+                name,
+                content,
+            }) => spawn_file_dialog(
+                    proxy.clone(),
+                    DialogKind::SaveForPage {
+                        window,
+                        token,
+                        name,
+                        content,
+                    },
+                ),
+            Event::UserEvent(UserEvent::FileSaved {
+                window,
+                token,
+                path,
+            }) => {
+                if let Some(w) = windows.get(&window) {
+                    let detail = serde_json::json!({
+                        "token": token,
+                        "path": path.as_ref().map(|p| p.to_string_lossy()),
+                    });
+                    let js = format!(
+                        "window.dispatchEvent(new CustomEvent('rite-file-saved', {{ detail: {detail} }}));"
+                    );
+                    if let Err(e) = w.webview.evaluate_script(&js) {
+                        tracing::warn!("[rite-desktop] couldn't report the saved file: {e}");
+                    }
+                }
+            }
             // Hand the answer to the window that asked, and only that one. A cancelled
             // chooser sends `null`, because the page is awaiting this token.
             Event::UserEvent(UserEvent::FilePicked {
@@ -882,6 +938,16 @@ fn handle_ipc(proxy: &EventLoopProxy<UserEvent>, window: WindowId, body: String)
                 });
             }
         }
+        Some("save-file") => {
+            if let Some(req) = plan_save_file(&msg) {
+                send(UserEvent::SaveFile {
+                    window,
+                    token: req.token,
+                    name: req.name,
+                    content: req.content,
+                });
+            }
+        }
         Some("set-fullscreen") => {
             let on = msg.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
             send(UserEvent::SetFullscreen { window, on });
@@ -928,6 +994,53 @@ fn plan_pick_file(msg: &serde_json::Value) -> Option<PickFileRequest> {
             .filter(|t| !t.trim().is_empty())
             .map(|t| t.to_string()),
     })
+}
+
+/// What the page asked for when it wants a file saved.
+#[derive(Debug, PartialEq)]
+struct SaveFileRequest {
+    token: String,
+    /// The name the chooser proposes. Never a path: the page does not pick the directory.
+    name: String,
+    content: String,
+}
+
+/// Decode a `save-file` message. Pure, like [`plan_pick_file`]. No token means no answer;
+/// a proposed name is reduced to its last component, so a page cannot aim the chooser at
+/// another directory by naming `../../x`. A `path` in the message is ignored: unlike a
+/// pick, a save writes, so the place is only ever the one chosen in the native dialog.
+fn plan_save_file(msg: &serde_json::Value) -> Option<SaveFileRequest> {
+    if msg.get("type").and_then(|t| t.as_str()) != Some("save-file") {
+        return None;
+    }
+    let token = msg.get("token")?.as_str()?.trim();
+    if token.is_empty() {
+        return None;
+    }
+    let content = msg.get("content")?.as_str()?.to_string();
+    let name = msg
+        .get("name")
+        .and_then(|n| n.as_str())
+        .and_then(|n| Path::new(n).file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| "export.json".to_string());
+    Some(SaveFileRequest {
+        token: token.to_string(),
+        name,
+        content,
+    })
+}
+
+/// Write a saved file, answering where it went or `None` when it could not be written.
+fn write_saved(path: &Path, content: &str) -> Option<PathBuf> {
+    match std::fs::write(path, content) {
+        Ok(()) => Some(path.to_path_buf()),
+        Err(e) => {
+            tracing::warn!("[rite-desktop] couldn't write {}: {e}", path.display());
+            None
+        }
+    }
 }
 
 /// A multi-vault management command (ADR 0014), decoded from an IPC message. Pure decision layer,
@@ -1185,6 +1298,24 @@ fn spawn_file_dialog(proxy: EventLoopProxy<UserEvent>, kind: DialogKind) {
                         path: picked.map(|f| f.path().to_path_buf()),
                     });
                     // Its own event, already sent: there is no vault pick to hand back.
+                    None
+                }
+                DialogKind::SaveForPage {
+                    window,
+                    token,
+                    name,
+                    content,
+                } => {
+                    let chosen = rfd::AsyncFileDialog::new()
+                        .set_file_name(&name)
+                        .save_file()
+                        .await;
+                    let path = chosen.and_then(|f| write_saved(f.path(), &content));
+                    let _ = proxy.send_event(UserEvent::FileSaved {
+                        window,
+                        token,
+                        path,
+                    });
                     None
                 }
                 DialogKind::Image(vault) => rfd::AsyncFileDialog::new()
@@ -1812,6 +1943,60 @@ mod tests {
                 title: Some("Choose a private key".to_string()),
             })
         );
+    }
+
+    #[test]
+    fn a_save_is_asked_for_with_a_token_and_a_bare_name() {
+        assert_eq!(
+            plan_save_file(&json!({
+                "type": "save-file", "token": "s1", "name": "rite-snippets.json", "content": "{}",
+            })),
+            Some(SaveFileRequest {
+                token: "s1".to_string(),
+                name: "rite-snippets.json".to_string(),
+                content: "{}".to_string(),
+            })
+        );
+        // A path in the message is not a way past the chooser: it is not even read.
+        assert_eq!(
+            plan_save_file(&json!({
+                "type": "save-file", "token": "s4", "name": "x.json", "content": "a",
+                "path": "/home/someone/.bashrc",
+            })),
+            Some(SaveFileRequest {
+                token: "s4".to_string(),
+                name: "x.json".to_string(),
+                content: "a".to_string(),
+            })
+        );
+        // A name is a name: the directory part is dropped, so the page cannot aim the chooser.
+        assert_eq!(
+            plan_save_file(&json!({
+                "type": "save-file", "token": "s2", "name": "../../etc/x.json", "content": "",
+            }))
+            .map(|r| r.name),
+            Some("x.json".to_string())
+        );
+        assert_eq!(
+            plan_save_file(&json!({ "type": "save-file", "token": "s3", "content": "a" }))
+                .map(|r| r.name),
+            Some("export.json".to_string())
+        );
+        // No token, or no content, is not answerable.
+        assert!(plan_save_file(&json!({ "type": "save-file", "content": "a" })).is_none());
+        assert!(plan_save_file(&json!({ "type": "save-file", "token": "t" })).is_none());
+        assert!(plan_save_file(&json!({ "type": "pick-file", "token": "t" })).is_none());
+    }
+
+    #[test]
+    fn a_saved_file_is_written_and_a_failed_one_says_none() {
+        let dir = std::env::temp_dir().join(format!("rite-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("out.json");
+        assert_eq!(write_saved(&path, "hello"), Some(path.clone()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "hello");
+        assert_eq!(write_saved(&dir.join("no/such/dir/x"), "x"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

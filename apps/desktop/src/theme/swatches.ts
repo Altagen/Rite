@@ -39,10 +39,10 @@
  * while the feature is one release old, and the reason to do any further growing in one
  * go rather than a colour at a time.
  *
- * Collapsing COLLECTION and MACHINE into one application palette is the next step and a
- * visual decision, not this one. The two overlap in exactly one colour — `#94a3b8`, the
- * grey both drifted to as their 8th — so the other sixteen would each need a mapping for
- * the values already stored. A migration, not an edit.
+ * SINCE 0.3.2 NEITHER IS OFFERED. Every picker is `SwatchGrid`, which takes any `#rrggbb`
+ * and suggests `SUGGESTED_SWATCHES`, so the two lists no longer need collapsing: a stored
+ * value from either shows in the hex field, and no migration maps it. The two overlap in
+ * exactly one colour — `#94a3b8`, the grey both drifted to as their 8th.
  */
 
 /** Derived from a hash. Length and order are load-bearing — see the note above. */
@@ -57,7 +57,13 @@ export const AVATAR_SWATCHES = [
   '#e0af68',
 ] as const;
 
-/** Chosen for a collection. The union of the panel's and the workspace dialog's. */
+/**
+ * What a collection could be given before 0.3.2: the union of the panel's and the workspace
+ * dialog's. OFFERED NOWHERE SINCE — the collection screens use `SwatchGrid` and suggest
+ * `SUGGESTED_SWATCHES`, and a colour stored from this list shows in the hex field with no
+ * square marked. Kept as that record (`e2e/swatch-palette-check.mjs` pins its coverage),
+ * not derived from: nothing hashes into it.
+ */
 export const COLLECTION_SWATCHES = [
   '#6366f1',
   '#0ea5e9',
@@ -135,4 +141,43 @@ export const MACHINE_SWATCHES = [
   '#94a3b8',
   '#8b93a7',
   '#6b7280',
+] as const;
+
+/**
+ * The colours a picker SUGGESTS for a machine, a folder, a label or a conversation.
+ *
+ * A SUGGESTION, NOT A LIMIT. `SwatchGrid` takes any `#rrggbb` in its hex field, and the
+ * client and the server validate the shape and never the palette, so this list can change
+ * without orphaning anything stored: a colour that is not offered still shows, in the
+ * field, with no square selected.
+ *
+ * SEPARATE FROM `MACHINE_SWATCHES` because that one is also DERIVED — `labelColor` hashes
+ * into it, so replacing it would repaint every label nobody coloured. It stays as it is
+ * for that; this one is only offered.
+ *
+ * EIGHTEEN, MID TO DEEP, ONE PER HUE. The pastels read as decoration; these read as
+ * categories. Each is far enough from its neighbours to be told apart at a chip's size,
+ * and each takes white or near-black text at 4.5:1 or better under `darkText`
+ * (`e2e/swatch-palette-check.mjs` measures it). Ordered around the wheel, then the
+ * neutrals, so the eye finds a family by where it sits.
+ */
+export const SUGGESTED_SWATCHES = [
+  '#1f4e8c', // navy
+  '#3a76c4', // blue
+  '#2b8bad', // steel cyan
+  '#1d7a72', // teal
+  '#2f7d4a', // green
+  '#6a7d2b', // olive
+  '#c4931b', // ochre
+  '#cc6a24', // orange
+  '#b83a2e', // red
+  '#8c1f3d', // crimson
+  '#c04a7f', // pink
+  '#8a4fb0', // purple
+  '#5b3f99', // violet
+  '#7b5434', // brown
+  '#4d5f6e', // slate
+  '#868c95', // grey
+  '#a9afb8', // light grey
+  '#2a2e35', // near-black
 ] as const;
