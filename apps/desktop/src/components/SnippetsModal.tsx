@@ -12,9 +12,13 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '../i18n/i18n';
-import { useSnippets, type Snippet } from '../store/snippets';
+import { FULL, useSnippets, type Snippet } from '../store/snippets';
 import { useServerSession } from '../store/serverSessionStore';
 import {
+  CATEGORY_MAX,
+  COMMAND_MAX,
+  NAME_MAX,
+  SNIPPETS_MAX,
   categoriesOf,
   exportSnippets,
   groupedSnippets,
@@ -120,7 +124,18 @@ export function SnippetsModal({ sessionId, paneLabel, onClose }: Props) {
       setEditing(null);
       setError(null);
     } catch (e) {
-      setError(t('snip.notSaved', { error: e instanceof Error ? e.message : String(e) }));
+      const msg = e instanceof Error ? e.message : String(e);
+      setError(
+        msg === FULL ? t('snip.full', { max: SNIPPETS_MAX }) : t('snip.notSaved', { error: msg }),
+      );
+    }
+  };
+
+  const onRemove = async (id: string) => {
+    try {
+      await remove(id);
+    } catch (e) {
+      setNotice(t('snip.notSaved', { error: e instanceof Error ? e.message : String(e) }));
     }
   };
 
@@ -280,6 +295,7 @@ export function SnippetsModal({ sessionId, paneLabel, onClose }: Props) {
                         autoFocus
                         value={name}
                         onChange={(e) => setName(e.target.value)}
+                        maxLength={NAME_MAX}
                         placeholder={t('snip.phName')}
                         className={INPUT}
                       />
@@ -289,6 +305,7 @@ export function SnippetsModal({ sessionId, paneLabel, onClose }: Props) {
                       <input
                         value={category}
                         onChange={(e) => setCategory(e.target.value)}
+                        maxLength={CATEGORY_MAX}
                         placeholder={t('snip.phCategory')}
                         list="snip-categories"
                         className={INPUT}
@@ -308,6 +325,7 @@ export function SnippetsModal({ sessionId, paneLabel, onClose }: Props) {
                     <textarea
                       value={command}
                       onChange={(e) => setCommand(e.target.value)}
+                      maxLength={COMMAND_MAX}
                       rows={3}
                       spellCheck={false}
                       placeholder={'git pull\nnpm ci\nnpm run build'}
@@ -399,7 +417,7 @@ export function SnippetsModal({ sessionId, paneLabel, onClose }: Props) {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => void remove(s.id)}
+                                  onClick={() => void onRemove(s.id)}
                                   className="rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground"
                                   title={t('snip.remove')}
                                 >

@@ -254,6 +254,47 @@ test('a kept library this build does not read is left as it is, and not editable
   await reset(request);
 });
 
+test('a full library refuses one more, and a failed delete says so', async ({ page, request }) => {
+  await reset(request);
+  await request.put('/api/snippets', {
+    data: {
+      value: JSON.stringify({
+        version: 1,
+        snippets: Array.from({ length: 500 }, (_, i) => ({
+          id: `s-${i}`,
+          name: `n${i}`,
+          command: `echo ${i}`,
+        })),
+      }),
+    },
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('sidebar')).toBeVisible({ timeout: 15_000 });
+  const dialog = await openByChord(page);
+  await dialog.getByTestId('snip-search').fill('n7');
+  await expect(dialog.getByTestId('snip-row-n7')).toBeVisible();
+
+  await dialog.getByTestId('snip-new').click();
+  const form = page.getByTestId('snip-form');
+  await expect(form.getByLabel('Name')).toHaveAttribute('maxlength', '60');
+  await expect(form.getByLabel('Category')).toHaveAttribute('maxlength', '32');
+  await expect(form.getByLabel(/Command/)).toHaveAttribute('maxlength', '4000');
+  await fill(page, 'one more', 'echo more');
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(form).toContainText('Library full: 500 snippets.');
+  expect(await stored(request)).toHaveLength(500);
+
+  // A write that fails is said, like any other failure, and the row stays.
+  await page.route('**/api/snippets', (route) =>
+    route.request().method() === 'GET' ? route.fallback() : route.fulfill({ status: 500 }),
+  );
+  await dialog.getByTestId('snip-row-n7').getByTitle('Delete').click();
+  await expect(dialog.getByTestId('snip-notice')).toContainText('Not saved');
+  await expect(dialog.getByTestId('snip-row-n7')).toBeVisible();
+  await page.unroute('**/api/snippets');
+  await reset(request);
+});
+
 test('with no support, the device library stays readable, read-only, and is not moved', async ({
   page,
 }) => {

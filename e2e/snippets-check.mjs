@@ -241,6 +241,11 @@ check('a kept text that does not read is never written or merged into', () => {
   assert.match(save, /if \(get\(\)\.support === null\) \{\s*throw/);
 });
 
+check('a full library refuses one more', () => {
+  const add = src.slice(src.indexOf('add: async'), src.indexOf('update: async'));
+  assert.match(add, /length >= SNIPPETS_MAX\) throw new Error\(FULL\)/);
+});
+
 console.log();
 if (failed) {
   console.log(`❌ ${failed} failed`);

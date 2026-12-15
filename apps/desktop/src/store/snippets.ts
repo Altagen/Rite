@@ -38,6 +38,7 @@ import {
   mergeSnippets,
   newSnippetId,
   readKept,
+  SNIPPETS_MAX,
   type ImportResult,
   type Snippet,
 } from './snippetsFormat';
@@ -54,6 +55,9 @@ function read(text: string): Snippet[] {
     return [];
   }
 }
+
+/** Thrown by `add` on a full library, so the screen can say so. */
+export const FULL = 'snippets-full';
 
 const unseal = async (key: Uint8Array, blob: string): Promise<string> =>
   new TextDecoder().decode(await decryptString(key, blob));
@@ -181,6 +185,7 @@ export const useSnippets = create<SnippetsState>((set, get) => {
     },
 
     add: async (input) => {
+      if (get().snippets.length >= SNIPPETS_MAX) throw new Error(FULL);
       await save([...get().snippets, { id: newSnippetId(), ...cleaned(input) }]);
     },
     update: async (id, input) => {

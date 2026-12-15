@@ -387,6 +387,7 @@
     "noVault": "Les snippets sont gardés dans un coffre. Ouvrir ou créer un coffre pour en enregistrer.",
     "noSupport": "Ce serveur ne garde pas de snippets.",
     "readOnly": "Les commandes enregistrées sur cet appareil avant la 0.3.2 sont affichées en lecture seule : exécutables et exportables.",
+    "full": "Bibliothèque pleine : {max} snippets.",
     "unreadable": "Bibliothèque enregistrée dans un format inconnu : laissée telle quelle, non modifiable ici."
   },
   "what": {
