@@ -74,6 +74,18 @@ let marksDoc = JSON.stringify({
   ],
 });
 
+/** The snippets document: a person's command library, empty until filled (0.3.2). */
+let snippetsDoc = '';
+
+/**
+ * The account's sealed copies, answered in the routes' shape (`{ blob, updatedAt }` back,
+ * `blob` in), not the vault's `{ text, path }`: the client seals and opens them itself.
+ */
+const userDocs: Record<'marks' | 'snippets', { blob: string | null; updatedAt: number | null }> = {
+  marks: { blob: null, updatedAt: null },
+  snippets: { blob: null, updatedAt: null },
+};
+
 // Dev harness (see utils/devHarness): when a `?harness` surface is requested, the mock
 // behaves as a shared server so the accounts/admin screens render standalone. The flag is
 // mirrored to sessionStorage because our navigate() drops the query on the first hop.
@@ -847,11 +859,25 @@ export async function mockInvoke(
       instanceWords = (a.labels as typeof instanceWords) ?? [];
       return null;
     case 'get_marks':
-    case 'user_marks_get':
       return { text: marksDoc, path: null };
     case 'set_marks':
-    case 'user_marks_set':
       marksDoc = (a.text as string) ?? (a.value as string) ?? marksDoc;
+      return null;
+    case 'get_snippets':
+      return { text: snippetsDoc, path: null };
+    case 'set_snippets':
+      snippetsDoc = (a.text as string) ?? snippetsDoc;
+      return null;
+    case 'user_marks_get':
+      return { ...userDocs.marks };
+    case 'user_snippets_get':
+      return { ...userDocs.snippets };
+    case 'user_marks_set':
+    case 'user_snippets_set':
+      userDocs[command === 'user_marks_set' ? 'marks' : 'snippets'] = {
+        blob: (a.blob as string) ?? null,
+        updatedAt: now(),
+      };
       return null;
 
     // ── Managing an agent conversation. Answers like a command that did nothing and

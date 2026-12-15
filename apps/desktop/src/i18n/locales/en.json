@@ -352,24 +352,49 @@
   "snip": {
     "title": "Snippets",
     "subtitle": "Run a saved command on {pane}, or ⇉ broadcast to every open pane.",
+    "subtitleNoPane": "No pane focused: ⇉ broadcasts to every open pane.",
     "thisPane": "this pane",
-    "empty": "No snippets yet — add one below.",
+    "empty": "No snippets yet. Add one, or import a file.",
+    "noMatch": "Nothing matches.",
+    "search": "Search snippets",
+    "allCategories": "All categories",
+    "uncategorised": "No category",
     "run": "Run",
     "runHere": "Run on this pane",
     "broadcast": "Broadcast to every open pane",
+    "edit": "Edit",
     "remove": "Delete",
     "name": "Name",
+    "category": "Category",
+    "phCategory": "docker, deploy…",
     "command": "Command",
     "onePerLine": "one per line",
     "nCmds": "{n} cmds",
+    "new": "New snippet",
+    "editing": "Edit snippet",
     "add": "Add",
+    "save": "Save",
+    "cancel": "Cancel",
     "done": "Done",
     "fillAll": "A name and at least one command are required.",
     "phName": "Deploy check",
-    "defSyslog": "Tail syslog",
-    "defDisk": "Disk usage",
-    "defContainers": "Running containers",
-    "defFailed": "Failed units"
+    "import": "Import",
+    "export": "Export",
+    "imported": "{added} imported, {skipped} already there.",
+    "importBad": "Not a snippets file.",
+    "exported": "Exported to {path}.",
+    "notSaved": "Not saved: {error}",
+    "noVault": "Snippets are kept in a vault. Open or create one to keep commands here.",
+    "noSupport": "This server does not keep snippets.",
+    "readOnly": "The commands saved on this device before 0.3.2 are shown read-only: they can be run and exported.",
+    "full": "Library full: {max} snippets.",
+    "unreadable": "Saved library in an unknown format: left as it is, not editable here."
+  },
+  "what": {
+    "tip": "{name} — {what}",
+    "layouts": "Panes and their sessions, opened together",
+    "presets": "Starting command of a new pane",
+    "snippets": "Command to send into an open pane"
   },
   "split": {
     "menu": "Split with…",
@@ -654,6 +679,12 @@
         "open": {
           "label": "Open the files view",
           "description": "This computer and machines, side by side."
+        }
+      },
+      "snippets": {
+        "open": {
+          "label": "Snippets",
+          "description": "The snippets library, aimed at the focused pane."
         }
       }
     },
@@ -1315,6 +1346,7 @@
     "quiet": "{count} sessions with no question",
     "quietHint": "A run delegated by the tool itself, or one left at the prompt. They carry a date and an id.",
     "modify": "Modify",
+    "tabName": "Tab name",
     "renamePlaceholder": "A name of its own",
     "renameClear": "Remove the name",
     "renameCancel": "Cancel",
@@ -1703,6 +1735,16 @@
     "save": "Save",
     "create": "Create",
     "colourAria": "colour {hex}",
+    "colourPicker": "Colour picker",
+    "colourHex": "Hex colour",
+    "colourInvalid": "Expected format: #rrggbb",
+    "colourClear": "No colour",
+    "colourSuggested": "Suggested colours",
+    "colourArea": "Saturation and brightness",
+    "colourAreaValue": "Saturation {s}%, brightness {v}%",
+    "colourHue": "Hue",
+    "colourBefore": "Previous colour",
+    "colourDone": "Done",
     "delete": "Delete",
     "remove": "Remove",
     "confirm": "Confirm"
@@ -1933,8 +1975,8 @@
     "archiveSent": "{size} sent, compressed"
   },
   "compat": {
-    "clientOld": "This Rite ({version}) is older than this server accepts (≥ {min}). Update Rite.",
-    "serverApiOld": "This server speaks an older API (v{server}, this client v{client}): some features will not work. Update the server.",
+    "clientOld": "This Rite ({version}) is older than this server accepts (≥ {min}). Update Rite client.",
+    "serverApiOld": "This server uses an older API (v{server}, this client v{client}): some features will not work. Update the server.",
     "dismiss": "Dismiss",
     "adminRaised": "Rite {version} accepts only desktop clients {min} or later. Older clients get a banner asking to update. See docs/API-COMPATIBILITY.md.",
     "adminLine": "Desktop clients accepted: {min} or later · API v{api}"

@@ -164,7 +164,7 @@ export interface UpdateConnectionInput {
   port?: number;
   username?: string;
   authMethod?: AuthMethodInput;
-  color?: string;
+  color?: string | null; // null clears it (a machine with no colour)
   icon?: string;
   folder?: string;
   notes?: string;

@@ -282,6 +282,7 @@ const ALLOWED = new Map([
   ['shortcuts/commands.ts: [ternary-else] Mod+Shift+D', 'a default chord'],
   ['shortcuts/commands.ts: [ternary-else] Mod+Shift+F', 'a default chord'],
   ['shortcuts/commands.ts: [ternary-else] Mod+Shift+L', 'a default chord'],
+  ['shortcuts/commands.ts: [ternary-else] Mod+Shift+S', 'a default chord'],
   ['shortcuts/commands.ts: [ternary-else] Mod+Shift+Space', 'a default chord'],
   ['shortcuts/commands.ts: [ternary-else] Mod+Alt+ArrowLeft', 'a default chord'],
   ['shortcuts/commands.ts: [ternary-else] Mod+Alt+ArrowRight', 'a default chord'],

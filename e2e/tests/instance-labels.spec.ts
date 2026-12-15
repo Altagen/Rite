@@ -44,23 +44,31 @@ test('a label is declared with a colour and a description, and survives a reload
   await page.getByTestId('label-manager-new').click();
   await page.getByTestId('label-row-word').fill('pci');
   await page.getByTestId('label-row-description').fill('PCI-DSS in scope');
-  // THE PALETTE IS A GRID, AND ITS COLUMNS ARE THE FAMILIES. Thirty-two circles on one
-  // line is a pile, and a pile is scanned by reading every element. `MACHINE_SWATCHES` is
-  // written family by family, four shades each, and the grid runs its columns — so the
-  // four blues share a column and the first cyan starts the next one. Measured rather
-  // than screenshotted, because what is being held is an arrangement.
-  const at = async (hex: string) =>
-    (await page.getByTestId(`label-row-colour-${hex}`).boundingBox())!;
-  const blues = [await at('7dcfff'), await at('7c9cf5'), await at('5e81ac'), await at('3d59a1')];
-  expect(new Set(blues.map((b) => Math.round(b.x))).size, 'the four blues must be one column').toBe(
-    1,
+  // A HEX FIELD AND A FEW SUGGESTIONS, not a pile of pastel circles. Eighteen squares
+  // with a slight radius, after a nineteenth that is "no colour" — the same square,
+  // struck through, and marked while nothing is chosen — and the field next to a preview
+  // that opens Rite's own picker.
+  const grid = page.getByTestId('label-row-colour-grid');
+  await expect(grid.locator('button')).toHaveCount(19);
+  const none = grid.locator('button').first();
+  await expect(none).toHaveAttribute('data-testid', 'label-row-colour-clear');
+  await expect(none).toHaveAttribute('aria-label', 'No colour');
+  await expect(none).toHaveAttribute('aria-pressed', 'true');
+  await expect(none).toHaveCSS('border-radius', '3px');
+  await expect(grid.locator('button').nth(1)).toHaveCSS('border-radius', '3px');
+  await expect(page.getByTestId('label-row-colour-preview')).toHaveCSS('width', '28px');
+  await expect(none).toHaveCSS('width', '20px');
+  await expect(grid.locator('button').nth(1)).toHaveCSS('width', '20px');
+  await expect(page.getByTestId('label-row-colour-hex')).toBeVisible();
+  await expect(page.getByTestId('label-row-colour-preview')).toHaveAttribute(
+    'aria-haspopup',
+    'dialog',
   );
-  expect(blues[1].y, 'and four rows deep').toBeGreaterThan(blues[0].y);
-  const cyan = await at('73daca');
-  expect(cyan.x, 'the next family starts the next column').toBeGreaterThan(blues[0].x);
-  expect(Math.round(cyan.y), 'at the top of it').toBe(Math.round(blues[0].y));
 
-  await page.getByTestId('label-row-colour-f7768e').click();
+  await page.getByTestId('label-row-colour-c4931b').click();
+  await expect(page.getByTestId('label-row-colour-c4931b')).toHaveAttribute('aria-pressed', 'true');
+  await expect(none).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByTestId('label-row-colour-hex')).toHaveValue('#c4931b');
   await page.getByTestId('label-row-done').click();
 
   // The row is in the list and the draft makes Save mean something.
@@ -88,8 +96,228 @@ test('a label is declared with a colour and a description, and survives a reload
   await page.getByTestId('settings-nav-labels').click();
   const row = page.getByTestId('label-row-pci');
   await expect(row).toContainText('PCI-DSS in scope');
-  // The colour that was chosen, not the one derived from the text.
-  await expect(row.getByTestId('label-pci')).toHaveCSS('color', 'rgb(247, 118, 142)');
+  // The colour that was chosen, not the one derived from the text, filling the label; a
+  // light colour, so the text on it is dark.
+  const chip = row.getByTestId('label-pci');
+  await expect(chip.locator('span').first()).toHaveCSS('background-color', 'rgb(196, 147, 27)');
+  await expect(chip).toHaveAttribute('data-text', 'dark');
+});
+
+/** The instance's list as the server returns it. */
+async function stored(request: import('@playwright/test').APIRequestContext) {
+  const body = (await (await request.get('/api/labels')).json()) as {
+    labels: (string | { label: string; color?: string })[];
+  };
+  return body.labels;
+}
+
+async function openManager(page: import('@playwright/test').Page) {
+  await page.goto('/');
+  await expect(page.getByTestId('vault-pastille')).toBeVisible({ timeout: 15_000 });
+  await openSettings(page);
+  await page.getByTestId('settings-nav-labels').click();
+  await expect(page.getByTestId('label-manager')).toBeVisible();
+}
+
+/**
+ * ANY COLOUR, NOT ONLY A SUGGESTED ONE. The field takes `#rrggbb` with or without the `#`
+ * and in either case, and what is stored is the one shape: lower-case, with the `#`.
+ */
+test('a colour typed as hex is saved, folded, and fills the chip', async ({ page, request }) => {
+  await request.put('/api/admin/labels', { data: { labels: [] } });
+  await openManager(page);
+  await page.getByTestId('label-manager-new').click();
+  await page.getByTestId('label-row-word').fill('hexword');
+  await page.getByTestId('label-row-colour-hex').fill('AB12CD');
+  await expect(page.getByTestId('label-row-colour-preview')).toHaveCSS(
+    'background-color',
+    'rgb(171, 18, 205)',
+  );
+  // Not a suggestion, so none is marked.
+  await expect(
+    page.getByTestId('label-row-colour-grid').locator('[aria-pressed="true"]'),
+  ).toHaveCount(0);
+  await page.getByTestId('label-row-done').click();
+  await page.getByTestId('label-manager-save').click();
+  await expect(page.getByTestId('label-manager-error')).toHaveCount(0);
+  await expect.poll(() => stored(request)).toEqual([{ label: 'hexword', color: '#ab12cd' }]);
+
+  await page.reload();
+  await expect(page.getByTestId('vault-pastille')).toBeVisible({ timeout: 15_000 });
+  await openSettings(page);
+  await page.getByTestId('settings-nav-labels').click();
+  const chip = page.getByTestId('label-row-hexword').getByTestId('label-hexword');
+  await expect(chip.locator('span').first()).toHaveCSS('background-color', 'rgb(171, 18, 205)');
+  await request.put('/api/admin/labels', { data: { labels: [] } });
+});
+
+test('an invalid hex is marked and never saved', async ({ page, request }) => {
+  await request.put('/api/admin/labels', { data: { labels: [] } });
+  await openManager(page);
+  await page.getByTestId('label-manager-new').click();
+  await page.getByTestId('label-row-word').fill('badhex');
+  const hex = page.getByTestId('label-row-colour-hex');
+  for (const bad of ['#12zz45', '#abc', '1234567']) {
+    await hex.fill(bad);
+    await expect(hex, bad).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByTestId('label-row-colour-invalid')).toBeVisible();
+  }
+  await page.getByTestId('label-row-done').click();
+  await page.getByTestId('label-manager-save').click();
+  await expect(page.getByTestId('label-manager-error')).toHaveCount(0);
+  // The word is kept, uncoloured: a bare string, as a word nobody coloured is written.
+  await expect.poll(() => stored(request)).toEqual(['badhex']);
+  await request.put('/api/admin/labels', { data: { labels: [] } });
+});
+
+/**
+ * THE PICKER IS RITE'S, NOT THE PLATFORM'S. A native colour input opened the desktop's own
+ * dialog — the GTK chooser in the shell — in the system's theme. The popover is drawn in
+ * Rite's: a square of saturation and brightness over the hue, and a hue strip.
+ */
+test('the in-app picker sets the colour by dragging, and is saved', async ({ page, request }) => {
+  await request.put('/api/admin/labels', { data: { labels: [] } });
+  await openManager(page);
+  await page.getByTestId('label-manager-new').click();
+  await page.getByTestId('label-row-word').fill('picked');
+  await expect(page.locator('input[type=color]')).toHaveCount(0);
+  await page.getByTestId('label-row-colour-preview').click();
+  const area = page.getByTestId('label-row-colour-picker-area');
+  await expect(area).toBeFocused();
+  // Start on pure red (hue 0), so a point in the square names one exact colour.
+  await page.getByTestId('label-row-colour-picker-hex').fill('#ff0000');
+  await expect(page.getByTestId('label-row-colour-hex')).toHaveValue('#ff0000');
+  // Drag from the top-left corner to the middle: saturation and brightness both 50%.
+  const box = (await area.boundingBox())!;
+  await page.mouse.move(box.x + 2, box.y + 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.25, { steps: 4 });
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  // #ff0000 at s 0.5, v 0.5 is #804040; a pixel's rounding either way is allowed.
+  await expect(page.getByTestId('label-row-colour-hex')).toHaveValue(/^#(7f|80|81)(3f|40|41){2}$/);
+  const picked = await page.getByTestId('label-row-colour-hex').inputValue();
+  await expect(area).toHaveAttribute('aria-valuenow', /^(49|50|51)$/);
+  await page.getByTestId('label-row-colour-picker-done').click();
+  await expect(page.getByTestId('label-row-colour-picker')).toHaveCount(0);
+  await expect(page.getByTestId('label-row-colour-preview')).toBeFocused();
+  await page.getByTestId('label-row-done').click();
+  await page.getByTestId('label-manager-save').click();
+  await expect.poll(() => stored(request)).toEqual([{ label: 'picked', color: picked }]);
+  await request.put('/api/admin/labels', { data: { labels: [] } });
+});
+
+test('the hue strip moves by keyboard, and Escape closes the picker only', async ({
+  page,
+  request,
+}) => {
+  await request.put('/api/admin/labels', { data: { labels: [] } });
+  await openManager(page);
+  await page.getByTestId('label-manager-new').click();
+  await page.getByTestId('label-row-word').fill('huey');
+  await page.getByTestId('label-row-colour-hex').fill('#ff0000');
+  await page.getByTestId('label-row-colour-preview').click();
+  const hue = page.getByTestId('label-row-colour-picker-hue');
+  await expect(hue).toHaveAttribute('role', 'slider');
+  await expect(hue).toHaveAttribute('aria-valuenow', '0');
+  await hue.focus();
+  // Shift steps by ten: four presses is hue 40, which on full red is #ffaa00.
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Shift+ArrowRight');
+  await expect(hue).toHaveAttribute('aria-valuenow', '40');
+  await page.keyboard.press('ArrowRight');
+  await expect(hue).toHaveAttribute('aria-valuenow', '41');
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.getByTestId('label-row-colour-hex')).toHaveValue('#ffaa00');
+  // The square takes arrows too: down lowers brightness by one step of a hundred.
+  await page.getByTestId('label-row-colour-picker-area').focus();
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(page.getByTestId('label-row-colour-hex')).toHaveValue('#e69900');
+
+  // Escape closes the popover and gives focus back — and NOT the row under it.
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('label-row-colour-picker')).toHaveCount(0);
+  await expect(page.getByTestId('label-row-colour-preview')).toBeFocused();
+  await expect(page.getByTestId('label-row-word')).toHaveValue('huey');
+  await expect(page.getByTestId('label-manager')).toBeVisible();
+
+  // A press outside closes it as well.
+  await page.getByTestId('label-row-colour-preview').click();
+  await expect(page.getByTestId('label-row-colour-picker')).toBeVisible();
+  await page.getByTestId('label-row-word').click();
+  await expect(page.getByTestId('label-row-colour-picker')).toHaveCount(0);
+
+  await page.getByTestId('label-row-done').click();
+  await page.getByTestId('label-manager-save').click();
+  await expect.poll(() => stored(request)).toEqual([{ label: 'huey', color: '#e69900' }]);
+  await request.put('/api/admin/labels', { data: { labels: [] } });
+});
+
+/**
+ * A STORED COLOUR IS NEVER ORPHANED BY THE SUGGESTIONS. One saved before 0.3.2 from the
+ * old palette, or typed, shows in the field and the preview with no square selected — and
+ * "no colour" takes it back to the word's derived one.
+ */
+test('a stored colour outside the suggestions shows in the field, and can be cleared', async ({
+  page,
+  request,
+}) => {
+  await request.put('/api/admin/labels', {
+    data: { labels: [{ label: 'odd', color: '#f7768e' }] },
+  });
+  await openManager(page);
+  await page.getByTestId('label-edit-odd').click();
+  await expect(page.getByTestId('label-row-colour-hex')).toHaveValue('#f7768e');
+  await expect(page.getByTestId('label-row-colour-preview')).toHaveCSS(
+    'background-color',
+    'rgb(247, 118, 142)',
+  );
+  await expect(
+    page.getByTestId('label-row-colour-grid').locator('[aria-pressed="true"]'),
+  ).toHaveCount(0);
+
+  // "No colour" is a square among the others, and it is the one marked once chosen.
+  await expect(page.getByTestId('label-row-colour-clear')).toHaveAttribute('aria-pressed', 'false');
+  await page.getByTestId('label-row-colour-clear').click();
+  await expect(page.getByTestId('label-row-colour-clear')).toHaveAttribute('aria-pressed', 'true');
+  await expect(
+    page.getByTestId('label-row-colour-grid').locator('[aria-pressed="true"]'),
+  ).toHaveCount(1);
+  await expect(page.getByTestId('label-row-colour-hex')).toHaveValue('');
+  await page.getByTestId('label-row-done').click();
+  await page.getByTestId('label-manager-save').click();
+  await expect.poll(() => stored(request)).toEqual(['odd']);
+  await request.put('/api/admin/labels', { data: { labels: [] } });
+});
+
+test('a scoped label is two segments: the key on its colour, the value on the surface', async ({
+  page,
+  request,
+}) => {
+  await request.put('/api/admin/labels', {
+    data: { labels: [{ label: 'env::prod', color: '#3d59a1' }, { label: 'team::infra::db' }] },
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('vault-pastille')).toBeVisible({ timeout: 15_000 });
+  await openSettings(page);
+  await page.getByTestId('settings-nav-labels').click();
+
+  const env = page.getByTestId('label-row-env::prod').getByTestId('label-env::prod');
+  const [key, value] = [env.locator('span').nth(0), env.locator('span').nth(1)];
+  await expect(key).toHaveText('env');
+  await expect(value).toHaveText('prod');
+  await expect(key).toHaveCSS('background-color', 'rgb(61, 89, 161)');
+  // A deep blue, so the text on it is light.
+  await expect(env).toHaveAttribute('data-text', 'light');
+  await expect(key).toHaveCSS('color', 'rgb(255, 255, 255)');
+  // The value is not filled with the label's colour.
+  await expect(value).not.toHaveCSS('background-color', 'rgb(61, 89, 161)');
+
+  // Split at the LAST `::`.
+  const team = page.getByTestId('label-row-team::infra::db').getByTestId('label-team::infra::db');
+  await expect(team.locator('span').nth(0)).toHaveText('team::infra');
+  await expect(team.locator('span').nth(1)).toHaveText('db');
+
+  await request.put('/api/admin/labels', { data: { labels: [] } });
 });
 
 /**

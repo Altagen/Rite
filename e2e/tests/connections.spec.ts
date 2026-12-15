@@ -493,3 +493,174 @@ test('the key path offers no picker in a browser, and takes one from the shell',
   // matches on the name, so a leftover from an earlier run answers instead of this one's.
   await request.delete(`/api/local/collections/${collectionId}`);
 });
+
+/**
+ * A MACHINE'S COLOUR SURVIVES THE PICKER THAT REPLACED ITS PALETTE. One stored by 0.3.1
+ * from the pastel swatches is not among the suggestions any more: it shows in the hex
+ * field with no square selected, and a typed colour is saved in the stored shape.
+ */
+test("a machine's stored colour shows in the field, and a typed one is saved", async ({
+  page,
+  request,
+}) => {
+  const collectionId = await createCollection(request, 'e2e-machine-colour');
+  await createMachine(request, collectionId, {
+    name: 'e2e-machine-colour-host',
+    keyPath: '/home/someone/.ssh/id_colour',
+    color: '#f7768e',
+  });
+
+  await page.goto('/');
+  const row = page.locator('.m-tnode.leaf', { hasText: 'e2e-machine-colour-host' });
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  await row.getByRole('button', { name: 'Edit' }).click();
+
+  await expect(page.getByTestId('machine-colour-hex')).toHaveValue('#f7768e');
+  await expect(
+    page.getByTestId('machine-colour-grid').locator('[aria-pressed="true"]'),
+  ).toHaveCount(0);
+
+  // The in-app picker opens on the stored colour, and Escape closes IT — the form listens
+  // for Escape on the document too, and must not close with everything typed into it.
+  await page.getByTestId('machine-colour-preview').click();
+  await expect(page.getByTestId('machine-colour-picker-hex')).toHaveValue('#f7768e');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('machine-colour-picker')).toHaveCount(0);
+  await expect(page.getByTestId('machine-colour-preview')).toBeFocused();
+  await expect(page.getByTestId('machine-colour-hex')).toBeVisible();
+
+  await page.getByTestId('machine-colour-hex').fill('0F5E8A');
+  await page.getByRole('button', { name: /save connection/i }).click();
+  await expect(page.getByTestId('machine-colour-hex')).toHaveCount(0, { timeout: 15_000 });
+
+  const saved = (await listMachines(request, collectionId)).find(
+    (m) => m.name === 'e2e-machine-colour-host',
+  );
+  expect(saved!.color, 'the typed colour, folded to the stored shape').toBe('#0f5e8a');
+});
+
+/**
+ * A MACHINE'S COLOUR CAN BE TAKEN OFF AGAIN. It is optional, but once picked the form had
+ * no way back: "no colour" is now the first square, and it stores what a machine created
+ * without one stores — null — so the machine looks exactly as it did before.
+ */
+test('a machine picks a colour, and "no colour" takes it off', async ({ page, request }) => {
+  const collectionId = await createCollection(request, 'e2e-machine-nocolour');
+  await createMachine(request, collectionId, {
+    name: 'e2e-nocolour-host',
+    keyPath: '/home/someone/.ssh/id_nocolour',
+  });
+  const stored = async () =>
+    (await listMachines(request, collectionId)).find((m) => m.name === 'e2e-nocolour-host')!
+      .color ?? null;
+  expect(await stored()).toBeNull();
+
+  await page.goto('/');
+  const row = page.locator('.m-tnode.leaf', { hasText: 'e2e-nocolour-host' });
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  const icon = row.locator('svg').first();
+  const plain = await icon.evaluate((el) => getComputedStyle(el).color);
+
+  const edit = async () => {
+    await row.getByRole('button', { name: 'Edit' }).click();
+    await expect(page.getByTestId('machine-colour-hex')).toBeVisible();
+  };
+  const save = async () => {
+    await page.getByRole('button', { name: /save connection/i }).click();
+    await expect(page.getByTestId('machine-colour-hex')).toHaveCount(0, { timeout: 15_000 });
+  };
+
+  await edit();
+  await expect(page.getByTestId('machine-colour-clear')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('machine-colour-2f7d4a').click();
+  await expect(page.getByTestId('machine-colour-clear')).toHaveAttribute('aria-pressed', 'false');
+  await save();
+  await expect.poll(stored).toBe('#2f7d4a');
+  await expect(icon).toHaveCSS('color', 'rgb(47, 125, 74)');
+
+  await edit();
+  await expect(page.getByTestId('machine-colour-hex')).toHaveValue('#2f7d4a');
+  await expect(page.getByTestId('machine-colour-2f7d4a')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('machine-colour-clear').click();
+  await expect(page.getByTestId('machine-colour-clear')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('machine-colour-hex')).toHaveValue('');
+  await save();
+  await expect.poll(stored).toBeNull();
+  await expect(icon).toHaveCSS('color', plain);
+
+  await edit();
+  await expect(page.getByTestId('machine-colour-clear')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('machine-colour-hex')).toHaveValue('');
+  await request.delete(`/api/local/collections/${collectionId}`);
+});
+
+/**
+ * A COLLECTION'S COLOUR IS THE SAME PICKER AS A MACHINE'S. The rename dialog drew its own
+ * nine circles; a collection stored from them (`#6366f1`, the old first) shows in the hex
+ * field with no square marked, and a typed colour is saved in the stored shape.
+ */
+test("a collection's stored colour shows in the field, and a typed one is saved", async ({
+  page,
+  request,
+}) => {
+  const res = await request.post('/api/local/collections', {
+    data: { name: 'e2e-coll-colour', color: '#6366f1' },
+  });
+  expect(res.ok()).toBeTruthy();
+  const collectionId = (await res.json()).id as string;
+
+  await page.goto('/');
+  const node = page.locator('.m-tnode', { hasText: 'e2e-coll-colour' }).first();
+  await expect(node).toBeVisible({ timeout: 15_000 });
+  await node.hover();
+  await node.getByRole('button', { name: 'Collection menu' }).click();
+  await page.getByRole('button', { name: 'Rename…' }).click();
+
+  await expect(page.getByTestId('collection-colour-hex')).toHaveValue('#6366f1');
+  await expect(page.getByTestId('collection-colour-preview')).toHaveCSS(
+    'background-color',
+    'rgb(99, 102, 241)',
+  );
+  await expect(page.getByTestId('collection-colour-grid').locator('button')).toHaveCount(18);
+  await expect(
+    page.getByTestId('collection-colour-grid').locator('[aria-pressed="true"]'),
+  ).toHaveCount(0);
+  await expect(page.locator('input[type=color]')).toHaveCount(0);
+
+  await page.getByTestId('collection-colour-hex').fill('0F5E8A');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByTestId('collection-colour-hex')).toHaveCount(0, { timeout: 15_000 });
+
+  const cols = await (await request.get('/api/local/collections')).json();
+  const mine = cols.find((c: { id: string }) => c.id === collectionId);
+  expect(mine.color, 'the typed colour, folded to the stored shape').toBe('#0f5e8a');
+  await request.delete(`/api/local/collections/${collectionId}`);
+});
+
+/**
+ * A NEW FOLDER STARTS ON THE FIRST SUGGESTION, and takes any colour typed instead. The
+ * dialog is the same picker as the machine form's, under its own test ids.
+ */
+test('a new folder starts on a suggestion, and keeps a typed colour', async ({ page, request }) => {
+  const collectionId = await createCollection(request, 'e2e-folder-colour');
+
+  await page.goto('/');
+  const node = page.locator('.m-tnode', { hasText: 'e2e-folder-colour' }).first();
+  await expect(node).toBeVisible({ timeout: 15_000 });
+  await node.getByRole('button', { name: 'Add to collection' }).click();
+  await page.getByRole('button', { name: 'New folder', exact: true }).click();
+
+  await expect(page.getByTestId('collection-folder-colour-1f4e8c')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.getByTestId('collection-folder-colour-hex')).toHaveValue('#1f4e8c');
+  await page.getByTestId('collection-folder-colour-hex').fill('#7A3E9D');
+  await page.getByPlaceholder('e.g. Web servers').fill('Typed');
+  await page.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(page.getByTestId('collection-folder-colour-hex')).toHaveCount(0);
+
+  const cols = await (await request.get('/api/local/collections')).json();
+  const mine = cols.find((c: { id: string }) => c.id === collectionId);
+  expect(mine.folders).toEqual([{ name: 'Typed', color: '#7a3e9d' }]);
+});

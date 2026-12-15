@@ -309,3 +309,52 @@ export function offersFrom(
     .sort((a, b) => a.label.localeCompare(b.label))
     .map((w) => ({ ...w, scope }));
 }
+
+/**
+ * Dark text on this background, or light?
+ *
+ * Whichever contrasts more (WCAG 2.1 relative luminance) against white and against the
+ * near-black of the dark text: a filled label stays readable whatever colour a vocabulary
+ * declared. The crossover sits at a luminance of about 0.2, so a pastel gets dark text.
+ */
+export function darkText(hex: string): boolean {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!m) return false;
+  const [r, g, b] = m.slice(1).map((h) => {
+    const c = Number.parseInt(h, 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  // Tailwind's neutral-900, #171717, the class the dark text uses.
+  const DARK = 0.0086;
+  return (luminance + 0.05) / (DARK + 0.05) >= 1.05 / (luminance + 0.05);
+}
+
+/**
+ * `#rrggbb`, lower-case, from what was typed into a colour field — or null when it is not
+ * one. `#` is optional and case is folded; the shorthand `#abc` is refused, because the
+ * stored shape (here and in the server's `accepted_color`) is six digits.
+ */
+export function normalizeHex(raw: string): string | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec(raw.trim());
+  return m ? `#${m[1].toLowerCase()}` : null;
+}
+
+/** The scope of a `key::value` label, folded: everything before the LAST `::`. None without one. */
+export function labelScope(label: string): string | null {
+  const cut = label.lastIndexOf('::');
+  return cut > 0 ? label.slice(0, cut).toLowerCase() : null;
+}
+
+/**
+ * `labels` with `label` added, and every other label of the same scope taken off.
+ *
+ * ONE VALUE PER SCOPE: `env::staging` replaces `env::prod`. Applied only when a label is
+ * added, never to what is already stored, so a thing that carries two values from before
+ * keeps both until somebody picks one.
+ */
+export function withLabel(labels: readonly string[], label: string): string[] {
+  const scope = labelScope(label);
+  const kept = scope === null ? labels : labels.filter((l) => labelScope(l) !== scope);
+  return [...kept, label];
+}

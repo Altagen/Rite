@@ -932,6 +932,101 @@ test('a collection Board round-trips its cards, and the server only sees ciphert
 });
 
 /**
+ * The collections page picks a colour with the same picker as everywhere else. A typed
+ * colour outside the suggestions is written to the sealed header once the field comes to
+ * rest, and after a reload it shows in the field with no square marked.
+ */
+test("a collection's colour is typed on the collections page, and shows after a reload", async ({
+  page,
+}) => {
+  await signInCarol(page);
+  await page.goto('/collections');
+  const hex = page.getByTestId('collection-panel-colour-hex');
+  await expect(hex).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('collection-panel-colour-grid').locator('button')).toHaveCount(18);
+  await expect(page.locator('input[type=color]')).toHaveCount(0);
+  await hex.fill('7A3E9D');
+  await expect(page.getByTestId('collection-panel-colour-preview')).toHaveCSS(
+    'background-color',
+    'rgb(122, 62, 157)',
+  );
+  // Written after the field rests, then re-read from the sealed header.
+  await page.waitForTimeout(1_500);
+  await page.reload();
+  await expect(page.getByTestId('collection-panel-colour-hex')).toHaveValue('#7a3e9d', {
+    timeout: 15_000,
+  });
+  await expect(
+    page.getByTestId('collection-panel-colour-grid').locator('[aria-pressed="true"]'),
+  ).toHaveCount(0);
+});
+
+/**
+ * A colour that could not be written does not stay on screen: once the write fails, the
+ * picker shows the header's colour again, beside the error.
+ */
+test("a collection's colour that fails to save is not left showing", async ({ page }) => {
+  await signInCarol(page);
+  await page.goto('/collections');
+  const hex = page.getByTestId('collection-panel-colour-hex');
+  await expect(hex).toHaveValue('#7a3e9d', { timeout: 15_000 });
+  await page.route('**/api/collections/*', (route) =>
+    route.request().method() === 'PATCH' ? route.fulfill({ status: 500 }) : route.fallback(),
+  );
+  await page.getByTestId('collection-panel-colour-grid').locator('button').first().click();
+  await expect(hex).not.toHaveValue('#7a3e9d');
+  // The write fails: the error is shown and the field is back on what is stored.
+  await expect(page.locator('main .text-red-600')).toBeVisible({ timeout: 5_000 });
+  await expect(hex).toHaveValue('#7a3e9d');
+  await expect(
+    page.getByTestId('collection-panel-colour-grid').locator('[aria-pressed="true"]'),
+  ).toHaveCount(0);
+  await page.unroute('**/api/collections/*');
+});
+
+/**
+ * Two colours picked while the first is still being written: one write at a time, so the
+ * header is never sealed by two writers at once, and the last pick is what is kept.
+ */
+test("a collection's colours picked during a slow write are written one at a time", async ({
+  page,
+}) => {
+  await signInCarol(page);
+  await page.goto('/collections');
+  const hex = page.getByTestId('collection-panel-colour-hex');
+  await expect(hex).toBeVisible({ timeout: 15_000 });
+  let inFlight = 0;
+  let most = 0;
+  let writes = 0;
+  await page.route('**/api/collections/*', async (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    inFlight++;
+    writes++;
+    most = Math.max(most, inFlight);
+    await new Promise((r) => setTimeout(r, 1_500));
+    try {
+      await route.continue();
+    } finally {
+      inFlight--;
+    }
+  });
+  const squares = page.getByTestId('collection-panel-colour-grid').locator('button');
+  await squares.nth(1).click();
+  // The first write is under way before the second pick comes to rest.
+  await expect.poll(() => writes).toBe(1);
+  await squares.nth(2).click();
+  const last = await hex.inputValue();
+  await expect.poll(() => writes, { timeout: 10_000 }).toBe(2);
+  await expect.poll(() => inFlight, { timeout: 10_000 }).toBe(0);
+  expect(most).toBe(1);
+  await page.unroute('**/api/collections/*');
+  await page.reload();
+  await expect(page.getByTestId('collection-panel-colour-hex')).toHaveValue(last, {
+    timeout: 15_000,
+  });
+});
+
+/**
  * A note card is the one place the app writes HTML out of text somebody else typed.
  *
  * On a server a board belongs to a collection, so a note is written by whoever can edit

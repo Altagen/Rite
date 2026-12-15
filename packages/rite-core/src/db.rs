@@ -161,8 +161,9 @@ impl Database {
             (26, include_str!("../migrations/026_user_marks.sql")),
             (27, include_str!("../migrations/027_vault_documents.sql")),
             (28, include_str!("../migrations/028_instance_labels.sql")),
+            (29, include_str!("../migrations/029_user_documents.sql")),
             // Future migrations go here:
-            // (29, include_str!("../migrations/029_another_feature.sql")),
+            // (30, include_str!("../migrations/030_another_feature.sql")),
         ];
 
         // Expected latest version
@@ -997,7 +998,7 @@ mod tests {
         // repository and in no database. It moves with the list now, and
         // `e2e/migrations-registered-check.mjs` holds the list against the folder — two
         // independent assertions, which is what it took.
-        assert_eq!(db.get_schema_version().await.unwrap(), 28);
+        assert_eq!(db.get_schema_version().await.unwrap(), 29);
     }
 
     #[test]
@@ -1054,14 +1055,14 @@ mod tests {
 
         // First open runs every migration to the latest version.
         let db1 = Database::new(&db_path).await.unwrap();
-        assert_eq!(db1.get_schema_version().await.unwrap(), 28);
+        assert_eq!(db1.get_schema_version().await.unwrap(), 29);
         drop(db1);
 
         // Reopening the SAME vault must be a clean no-op: without the recorded
         // versions the runner would re-apply non-idempotent DDL (`ADD COLUMN` →
         // "duplicate column") and fail — the exact desktop second-launch bug.
         let db2 = Database::new(&db_path).await.unwrap();
-        assert_eq!(db2.get_schema_version().await.unwrap(), 28);
+        assert_eq!(db2.get_schema_version().await.unwrap(), 29);
     }
 
     #[tokio::test]
@@ -1119,7 +1120,7 @@ mod tests {
                     .await
                     .unwrap()
             });
-            assert_eq!(version, 28, "opener {i} left the schema at {version}");
+            assert_eq!(version, 29, "opener {i} left the schema at {version}");
         }
     }
 

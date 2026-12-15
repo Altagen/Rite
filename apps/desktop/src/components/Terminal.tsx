@@ -1039,7 +1039,8 @@ export function Terminal({
           <button
             onClick={() => setSnippetSession(sessionIdRef.current || existingSessionId || null)}
             className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-            title={t('term.snippets')}
+            title={t('what.tip', { name: t('term.snippets'), what: t('what.snippets') })}
+            data-testid="pane-snippets"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path

@@ -14,9 +14,9 @@ import { type Page } from '@playwright/test';
 
 /** Open Settings from whichever pastille this context carries. */
 export async function openSettings(page: Page): Promise<void> {
-  const vault = page.getByTestId('vault-pastille');
-  if ((await vault.count()) > 0) await vault.click();
-  else await page.getByTestId('profile-pastille').click();
+  // WAITED FOR, not counted: `count()` answers at once, so a header still drawing its
+  // corner sent the vault context looking for an account pastille it never has.
+  await page.getByTestId('vault-pastille').or(page.getByTestId('profile-pastille')).click();
   await page.getByTestId('pastille-settings').click();
 }
 

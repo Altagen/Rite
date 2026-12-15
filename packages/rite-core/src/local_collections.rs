@@ -410,6 +410,17 @@ pub async fn update_machine(
     collection_store::update_item(db, collection_id, item_id, &encrypt_field(&key, record)?).await
 }
 
+/// A patch field that can be cleared: absent keeps what is stored, `null` clears it, a
+/// value sets it. Plain serde reads a `null` as the OUTER `None` — "keep" — so a client
+/// that sent `"color": null` to take a machine's colour off saw it come back unchanged.
+fn present<'de, D, T>(d: D) -> std::result::Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
 /// A partial edit of a machine.
 ///
 /// The UI never receives credentials — a machine comes back with `authType` and
@@ -425,15 +436,24 @@ pub struct MachinePatch {
     pub port: Option<u16>,
     pub username: Option<String>,
     pub auth_method: Option<AuthMethod>,
+    #[serde(default, deserialize_with = "present")]
     pub color: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
     pub icon: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
     pub folder: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
     pub notes: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
     pub ssh_keep_alive_override: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
     pub ssh_keep_alive_interval: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "present")]
     pub preconnect: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
     pub jump: Option<Option<String>>,
     pub forwards: Option<Vec<PortForwardConfig>>,
+    #[serde(default, deserialize_with = "present")]
     pub hc: Option<Option<bool>>,
     /// Whether this machine is to be asked for its passphrase / password from now on
     /// (ADR 0024 §4). `None` keeps what is stored, as every field here does.
@@ -1254,6 +1274,20 @@ mod tests {
                 .jump,
             None
         );
+    }
+
+    /// Over the wire, `null` is how a client says "clear it" — and absent, "keep it".
+    #[test]
+    fn a_null_in_a_patch_clears_and_an_absent_field_keeps() {
+        let p: MachinePatch =
+            serde_json::from_str(r#"{"color":null,"jump":null,"preconnect":"x"}"#).unwrap();
+        assert_eq!(p.color, Some(None));
+        assert_eq!(p.jump, Some(None));
+        assert_eq!(p.preconnect, Some(Some("x".to_string())));
+        assert_eq!(p.icon, None);
+        assert_eq!(p.notes, None);
+        let p: MachinePatch = serde_json::from_str("{}").unwrap();
+        assert_eq!(p.color, None);
     }
 
     /// The vault must survive a master-password change. Without re-wrapping, the

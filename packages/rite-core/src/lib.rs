@@ -25,5 +25,6 @@ pub mod sftp;
 pub mod ssh_config;
 pub mod teams;
 pub mod terminal;
+pub mod user_documents;
 pub mod vault_documents;
 pub mod vault_store;
