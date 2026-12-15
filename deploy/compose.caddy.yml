@@ -20,6 +20,20 @@
 # server_mode is null — rite-server is not holding the certificate, so it cannot
 # publish its fingerprint. Desktop clients pin the proxy's certificate by TOFU
 # instead (ADR 0012).
+#
+# The client's address: every request reaches rite-server from Caddy, so the sign-up cap
+# would count every visitor as one. Caddy puts the address it saw in X-Forwarded-For, and
+# rite-server believes that header only from a declared proxy. The network below has a
+# fixed subnet so the declaration can name it: `RITE__trusted_proxies` is exactly that
+# subnet, and only Caddy and rite-server are on it. Change one, change the other
+# (e2e/caddy-proxy-check.mjs fails when they differ). 172.16.0.0/16 is outside the pools
+# Docker (172.17-31, 192.168) and Podman (10.89) allocate from on their own; pick another
+# /24 if it clashes with a network here.
+#
+# Upgrading a deployment made before the subnet was fixed: its network was allocated
+# automatically, and compose has to recreate it with this subnet. `down` then `up -d`
+# does that. `down` without `-v` removes the containers and the network only — the named
+# volumes (the vault in rite-data, the certificates in caddy-data) stay as they are.
 services:
   caddy:
     image: caddy:2
@@ -46,8 +60,16 @@ services:
       RITE_ACCOUNTS: "1"
       RITE_ADDR: "0.0.0.0:1421"
       RITE_ALLOW_INSECURE_HTTP: "1"
+      # Caddy's address, on the network below. Nothing else is on it.
+      RITE__trusted_proxies: "172.16.142.0/24"
     volumes:
       - rite-data:/home/rite/.local/share/rite
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.16.142.0/24
 
 volumes:
   rite-data:

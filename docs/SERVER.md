@@ -264,12 +264,27 @@ declared — the default — the key is the connection's own address, and every 
 an undeclared proxy shares the proxy's single budget.
 
 Declare the address the proxy connects FROM, and nothing wider than the network only the
-proxy can reach. In `deploy/compose.caddy.yml` that is the compose network: Docker
-allocates it from `172.16.0.0/12` (or `192.168.0.0/16` once that is used up), and
-`docker network inspect <project>_default` names the exact subnet. A proxy on the same
-host is `127.0.0.1`. Caddy, and nginx with the line above, both put the address they saw
-at the right end of the header, which is what this reads. The setting takes effect at
-start-up.
+proxy can reach. A proxy on the same host is `127.0.0.1`. Caddy, and nginx with the line
+above, both put the address they saw at the right end of the header, which is what this
+reads. The setting takes effect at start-up.
+
+`deploy/compose.caddy.yml` does this already: its network has the fixed subnet
+`172.16.142.0/24`, only Caddy and rite-server are on it, and `RITE__trusted_proxies` is
+that subnet. `172.16.0.0/16` is outside the ranges Docker and Podman allocate from on their
+own; if it clashes with a network on the host, change the subnet and the declaration
+together. `deploy/compose.yml` and `deploy/compose.tls.yml` have no proxy and trust nothing.
+
+**Upgrading a Caddy deployment made before 0.3.3.** Its network was allocated
+automatically, and compose has to recreate it with the fixed subnet:
+
+```bash
+RITE_DOMAIN=rite.example.com docker compose -f deploy/compose.caddy.yml down
+RITE_DOMAIN=rite.example.com docker compose -f deploy/compose.caddy.yml up -d
+```
+
+`down` without `-v` removes the containers and the network only. The named volumes — the
+vault in `rite-data`, the certificates in `caddy-data` — are kept, so nothing is
+re-created and no certificate is requested again.
 
 ## Configuring the instance as code
 
