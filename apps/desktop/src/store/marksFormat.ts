@@ -34,7 +34,10 @@ export interface Mark {
    * this in" and there can be several. Collapsing the two would make the headline a list.
    */
   name: string;
-  /** A colour from the shared machine palette, on the NAME. Labels colour themselves. */
+  /**
+   * A colour on the NAME: one of the suggested swatches or any `#rrggbb` typed in the
+   * picker. Labels colour themselves.
+   */
   color?: string;
   /**
    * The name of the tab a resume opens. Absent, the tab takes the conversation's name,

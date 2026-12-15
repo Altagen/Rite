@@ -148,8 +148,9 @@ export function SwatchGrid({
         data-testid={`${testPrefix}-grid`}
       >
         {onClear && (
-          // An empty square struck through: the same size, ring and tick as a colour, so
-          // "none" reads as one of the choices rather than as an action beside them.
+          // An empty square struck through: the same size and ring as a colour, so "none"
+          // reads as one of the choices rather than as an action beside them. No tick: the
+          // stroke already fills it.
           <button
             type="button"
             onClick={onClear}

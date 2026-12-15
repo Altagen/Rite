@@ -67,13 +67,15 @@ let instanceWords: { label: string; color?: string; description?: string }[] = [
 ];
 
 /** The marks document: a conversation's name, colour and labels (ADR 0022 §6). */
-let snippetsDoc = '';
 let marksDoc = JSON.stringify({
   version: 1,
   marks: [
     { machine: '@local', tool: 'claude', id: 'c-1', name: 'The queue work', labels: ['prod'] },
   ],
 });
+
+/** The snippets document: a person's command library, empty until filled (0.3.2). */
+let snippetsDoc = '';
 
 // Dev harness (see utils/devHarness): when a `?harness` surface is requested, the mock
 // behaves as a shared server so the accounts/admin screens render standalone. The flag is
