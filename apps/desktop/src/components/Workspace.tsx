@@ -2051,6 +2051,18 @@ export function Workspace({
   };
   useShortcut('pane.reopen', () => void handleReopenClosed(), closedCount > 0);
 
+  /**
+   * Release what closed panes held: each kind knows what that means for itself (a session
+   * ended, a screen dropped, an SFTP handle closed). Every close goes through here, after
+   * the panes have left the tree; a pane that only moves (detach, swap, zoom, merge) does not.
+   */
+  const releasePanes = async (panes: LeafPaneNode[]) => {
+    const { failed } = await disposeAllPanes(panes);
+    for (const { pane, error } of failed) {
+      console.error('[Workspace] Failed to dispose pane:', pane.id, error);
+    }
+  };
+
   // Handle close pane
   // async since the multi-terminal confirmation is the app's dialog now, not the browser's
   // blocking box. The caller does not await it: closing a pane has no result to report.
@@ -2136,6 +2148,8 @@ export function Workspace({
 
       return newTabs;
     });
+
+    if (closing) await releasePanes(getAllPanes(closing));
   };
 
   // Handle focus pane
@@ -2220,15 +2234,6 @@ export function Workspace({
       remember({ kind: 'tab', name: tabToClose.name, tree });
     }
 
-    // Release what every pane in this tab held. Each kind knows what that means for
-    // itself, which is why this is a list of panes and no longer a list of session
-    // ids: a tab holding an SFTP or agent pane closes correctly with no change here.
-    const panesToClose = getAllPanes(tabToClose.paneTree);
-    const { failed } = await disposeAllPanes(panesToClose);
-    for (const { pane, error } of failed) {
-      console.error('[Workspace] Failed to dispose pane:', pane.id, error);
-    }
-
     // Remove the tab
     setTabGroups((prev) => {
       const newTabs = prev.filter((t) => t.id !== tabId);
@@ -2245,6 +2250,8 @@ export function Workspace({
 
       return newTabs;
     });
+
+    await releasePanes(getAllPanes(tabToClose.paneTree));
   };
 
   // Handle detach pane - extract a pane from current tab and create a new tab with it

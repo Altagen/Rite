@@ -32,10 +32,6 @@ import { PasteConfirm } from './PasteConfirm';
 import { SplitMenu } from './SplitMenu';
 import { SplitsModal } from './SplitsModal';
 
-// Global cache to track if a terminal has already been initialized
-// This prevents re-writing initial content on remount
-const terminalInitializedCache = new Set<string>();
-
 interface TerminalProps {
   connectionId: string;
   connectionName: string;
@@ -165,9 +161,6 @@ export function Terminal({
   const connectionIdRef = useRef(connectionId);
   const connectionNameRef = useRef(connectionName);
   const isLocalTerminal = connectionId === 'local';
-
-  // Track if terminal was explicitly closed by user
-  const isClosedByUserRef = useRef(false);
 
   // Latest reconnect handler, so the connection-dead listener (set up in an
   // effect) can trigger auto-reconnect without a use-before-define cycle.
@@ -603,11 +596,11 @@ export function Terminal({
       });
 
       // Only initialize session if this is a new terminal (not reattached)
-      const isNewTerminal = !terminalInitializedCache.has(existingSessionId);
+      const isNewTerminal = !terminalPool.isInitialized(existingSessionId);
 
       if (isNewTerminal) {
         setStatus('connected');
-        terminalInitializedCache.add(existingSessionId);
+        terminalPool.markInitialized(existingSessionId);
 
         // Write connection banner for SSH terminals before claiming buffered output,
         // so the display order is: t('term.connected') → MOTD → shell prompt.
@@ -710,40 +703,11 @@ export function Terminal({
       if (unlistenClosed) unlistenClosed();
       if (unlistenDead) unlistenDead();
 
-      if (sessionIdRef.current) {
-        if (isClosedByUserRef.current) {
-          // User explicitly closed - remove from pool
-          // Note: disconnect_terminal is already called in handleClose()
-          terminalInitializedCache.delete(sessionIdRef.current);
-          terminalPool.remove(sessionIdRef.current);
-        } else {
-          // React remount - keep terminal in pool
-          // Don't clear instance.container - the DOM element is still alive
-        }
-      }
+      // The pool keeps the screen across a remount. Closing the pane releases it, with the
+      // session, through the pane kind's `dispose`: one path for every way a pane closes.
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally only recreates on session ID change
   }, [existingSessionId]);
-
-  const handleClose = async () => {
-    // Mark that user explicitly closed this terminal
-    isClosedByUserRef.current = true;
-
-    if (sessionIdRef.current) {
-      try {
-        await Backend.Terminal.disconnectTerminal(sessionIdRef.current);
-      } catch (err) {
-        errorHandler.handle('Failed to disconnect terminal', {
-          severity: ErrorSeverity.WARNING,
-          category: ErrorCategory.TERMINAL,
-          originalError: err,
-          context: { component: 'Terminal', sessionId: sessionIdRef.current },
-          silent: true, // Don't show to user on close
-        });
-      }
-    }
-    onClose();
-  };
 
   const handleReconnect = async (auto = false) => {
     if (!xtermRef.current) return;
@@ -768,6 +732,8 @@ export function Terminal({
       const sessionId = await Backend.Terminal.connectTerminal(connectionId);
 
       sessionIdRef.current = sessionId;
+      const pooled = existingSessionId ? terminalPool.get(existingSessionId) : undefined;
+      if (pooled) pooled.liveSessionId = sessionId;
       await syncPtySize();
       setStatus('connected');
 
@@ -1108,7 +1074,7 @@ export function Terminal({
           </button>
 
           <button
-            onClick={handleClose}
+            onClick={onClose}
             className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
             title={t('term.closeTerminal')}
           >

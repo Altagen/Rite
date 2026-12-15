@@ -84,10 +84,18 @@ export interface TerminalInstance {
   container: HTMLDivElement | null;
   isOpen: boolean; // Track if term.open() has been called
   ioDisposables: IDisposable[]; // Track I/O handlers (onData, onBinary, onResize) to prevent duplicates
+  /**
+   * The server session this screen talks to, once a reconnect has replaced the one the pane
+   * was opened with. The pane's node keeps the first id, which keys this pool; closing the
+   * pane has to end this one.
+   */
+  liveSessionId?: string;
 }
 
 class TerminalPool {
   private terminals = new Map<string, TerminalInstance>();
+  /** Sessions whose first output was already written, so a remount does not write it again. */
+  private initialized = new Set<string>();
 
   /**
    * Get or create a terminal instance for a session
@@ -140,11 +148,25 @@ class TerminalPool {
    * Remove and dispose a terminal instance
    */
   remove(sessionId: string): void {
+    this.initialized.delete(sessionId);
     const instance = this.terminals.get(sessionId);
     if (instance) {
       instance.term.dispose();
       this.terminals.delete(sessionId);
     }
+  }
+
+  isInitialized(sessionId: string): boolean {
+    return this.initialized.has(sessionId);
+  }
+
+  markInitialized(sessionId: string): void {
+    this.initialized.add(sessionId);
+  }
+
+  /** The server session behind this pane's screen now: the first one, or its reconnect. */
+  liveSession(sessionId: string): string {
+    return this.terminals.get(sessionId)?.liveSessionId ?? sessionId;
   }
 
   /**
