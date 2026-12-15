@@ -83,6 +83,28 @@ export function acceptedSnippets(parsed: unknown): Snippet[] {
   return out;
 }
 
+/**
+ * The snippets of a kept document's text, or `null` when the text is not one this build
+ * can write back: not JSON, no `snippets` list, or another `version`.
+ *
+ * `null` is not "empty". A library written by a later build, or damaged, is left alone:
+ * the store offers it read-only, so the first Add cannot replace it.
+ */
+export function readKept(text: string): Snippet[] | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (Array.isArray(parsed)) return acceptedSnippets(parsed);
+  if (!parsed || typeof parsed !== 'object') return null;
+  const doc = parsed as { version?: unknown; snippets?: unknown };
+  if (doc.version !== undefined && doc.version !== 1) return null;
+  if (!Array.isArray(doc.snippets)) return null;
+  return acceptedSnippets(parsed);
+}
+
 /** The document as it is kept. Versioned, so a later shape is told apart. */
 export const formatSnippets = (snippets: Snippet[]): string =>
   JSON.stringify({ version: 1, snippets }, null, 2);

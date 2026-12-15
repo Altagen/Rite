@@ -481,6 +481,9 @@ is no library.
 The device's library is moved once, into the first library that opens empty, and then
 removed from the device. Nothing is left to delete by hand.
 
+A kept library this build does not read (damaged, or written by a later version) is left
+as it is: shown as unavailable, never written over, and nothing is merged into it.
+
 ## Future Security Enhancements
 
 - [ ] Full database encryption (alternative to field-level)

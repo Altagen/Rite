@@ -171,6 +171,35 @@ test("the device's library from before 0.3.2 moves into an empty vault library, 
   expect(await page.evaluate(() => localStorage.getItem('rite-snippets'))).toBeNull();
 });
 
+test('a kept library this build does not read is left as it is, and not editable', async ({
+  page,
+  request,
+}) => {
+  const later = JSON.stringify({
+    version: 2,
+    snippets: [{ id: 's-f', name: 'future', command: 'echo next', tags: ['x'] }],
+  });
+  await request.put('/api/snippets', { data: { value: later } });
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'rite-snippets',
+      JSON.stringify([{ id: 's-old', name: 'kept', command: 'echo kept' }]),
+    );
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('sidebar')).toBeVisible({ timeout: 15_000 });
+  const dialog = await openByChord(page);
+
+  await expect(dialog.getByTestId('snip-unavailable')).toContainText('unknown format');
+  await expect(dialog.getByTestId('snip-new')).toHaveCount(0);
+  await expect(dialog.getByTestId('snip-import')).toHaveCount(0);
+  // Untouched, and the device library is not merged into it.
+  const text = ((await (await request.get('/api/snippets')).json()) as { text: string }).text;
+  expect(text).toBe(later);
+  expect(await page.evaluate(() => localStorage.getItem('rite-snippets'))).toContain('kept');
+  await reset(request);
+});
+
 test('with no support, the device library stays readable, read-only, and is not moved', async ({
   page,
 }) => {

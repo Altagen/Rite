@@ -58,7 +58,8 @@ const BUTTON = 'rounded border border-border px-2 py-0.5 text-xs hover:bg-muted'
 
 export function SnippetsModal({ sessionId, paneLabel, onClose }: Props) {
   const { t } = useTranslation();
-  const { snippets, loaded, support, load, add, update, remove, importText } = useSnippets();
+  const { snippets, loaded, support, unreadable, load, add, update, remove, importText } =
+    useSnippets();
   const signedIn = !!useServerSession((s) => s.userKey);
 
   const [query, setQuery] = useState('');
@@ -177,7 +178,7 @@ export function SnippetsModal({ sessionId, paneLabel, onClose }: Props) {
             className="border-b border-border px-4 py-3 text-sm text-muted-foreground"
             data-testid="snip-unavailable"
           >
-            {signedIn ? t('snip.noSupport') : t('snip.noVault')}
+            {unreadable ? t('snip.unreadable') : signedIn ? t('snip.noSupport') : t('snip.noVault')}
             {snippets.length > 0 && ` ${t('snip.readOnly')}`}
           </p>
         )}

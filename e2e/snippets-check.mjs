@@ -33,6 +33,7 @@ import {
   formatSnippets,
   groupedSnippets,
   importSnippets,
+  readKept,
   snippetMatches,
 } from '../apps/desktop/src/store/snippetsFormat.ts';
 
@@ -86,6 +87,19 @@ check('names and categories are one line and capped; a command keeps its lines',
 check('a library is capped', () => {
   const many = Array.from({ length: SNIPPETS_MAX + 3 }, (_, i) => s({ id: `s-${i}` }));
   assert.equal(acceptedSnippets(many).length, SNIPPETS_MAX);
+});
+
+check('a kept text that does not read is null, not an empty library', () => {
+  assert.equal(readKept('not json'), null);
+  assert.equal(readKept('42'), null);
+  assert.equal(readKept('null'), null);
+  assert.equal(readKept('{"marks":[]}'), null);
+  // A later build's document: left alone, even with a list this build could read.
+  assert.equal(readKept(JSON.stringify({ version: 2, snippets: [s()] })), null);
+  assert.equal(readKept(JSON.stringify({ version: '1', snippets: [] })), null);
+  assert.deepEqual(readKept(formatSnippets([s()])), [s()]);
+  assert.deepEqual(readKept('{"version":1,"snippets":[]}'), []);
+  assert.deepEqual(readKept(JSON.stringify([s()])), [s()]);
 });
 
 console.log('\nexport and import:');
@@ -182,6 +196,16 @@ check('written first, then held; the device library is moved once, then dropped'
   const adopt = src.slice(from, src.indexOf('return {', from));
   assert.ok(adopt.indexOf('await save(old)') < adopt.indexOf('deviceStore.removeItem(DEVICE_KEY)'));
   assert.match(src, /await Backend\.UserSnippets\.set\(await seal\(userKey, text\)\)/);
+});
+
+check('a kept text that does not read is never written or merged into', () => {
+  assert.match(
+    src,
+    /if \(!held\) return leaveAlone\(\);[\s\S]*if \(!held\) return leaveAlone\(\);/,
+  );
+  const save = src.slice(src.indexOf('const save ='), src.indexOf('const adopt ='));
+  // No support, no write — whoever holds a key.
+  assert.match(save, /if \(get\(\)\.support === null\) \{\s*throw/);
 });
 
 console.log();

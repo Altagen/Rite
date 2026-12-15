@@ -15,6 +15,10 @@
  *
  * The device library from before 0.3.2 is moved once into the first support that opens
  * with nothing in it, then dropped from the device.
+ *
+ * A KEPT DOCUMENT THAT DOES NOT READ IS NOT EMPTY. Text that is not JSON, or a shape this
+ * build does not know (a later `version`), leaves the library read-only: nothing is
+ * written, nothing is merged in, so the first Add cannot replace it.
  */
 
 import { create } from 'zustand';
@@ -30,6 +34,7 @@ import {
   formatSnippets,
   importSnippets,
   newSnippetId,
+  readKept,
   type ImportResult,
   type Snippet,
 } from './snippetsFormat';
@@ -76,6 +81,8 @@ interface SnippetsState {
    * 0.3.1 server keeps the commands it had instead of losing sight of them.
    */
   support: 'vault' | 'account' | null;
+  /** The support holds a document this build does not read: kept as it is, not written. */
+  unreadable: boolean;
   load: () => Promise<void>;
   add: (input: SnippetInput) => Promise<void>;
   update: (id: string, input: SnippetInput) => Promise<void>;
@@ -97,7 +104,7 @@ export const useSnippets = create<SnippetsState>((set, get) => {
   /** Written first, then held: a snippet that failed to save must not be on screen. */
   const save = async (next: Snippet[]) => {
     const { userKey } = useServerSession.getState();
-    if (!userKey && get().support === null) {
+    if (get().support === null) {
       throw new Error('snippets: no vault to keep this in');
     }
     const text = formatSnippets(next);
@@ -116,39 +123,51 @@ export const useSnippets = create<SnippetsState>((set, get) => {
     return old;
   };
 
+  /** A kept document that does not read: shown as no support, and never written. */
+  const leaveAlone = () =>
+    set({ snippets: deviceLibrary(), loaded: true, support: null, unreadable: true });
+
   return {
     snippets: [],
     loaded: false,
     support: null,
+    unreadable: false,
 
     load: async () => {
       const { userKey } = useServerSession.getState();
+      set({ unreadable: false });
       if (userKey) {
+        let text: string;
         try {
           const row = await Backend.UserSnippets.get();
-          const text = row.blob ? await unseal(userKey, row.blob) : '';
-          set({ support: 'account' });
-          const held = text ? read(text) : [];
-          set({ snippets: row.blob ? held : await adopt(held), loaded: true });
+          text = row.blob ? await unseal(userKey, row.blob) : '';
         } catch {
           // An older server has no route, and a blob that will not open is not an empty
           // one: either way nothing is offered for writing, so nothing is overwritten.
           set({ snippets: deviceLibrary(), loaded: true, support: null });
-        }
-        return;
-      }
-      try {
-        const file = await Backend.Snippets.get();
-        if (file.text === null || file.text === undefined) {
-          set({ snippets: deviceLibrary(), loaded: true, support: null });
           return;
         }
-        set({ support: 'vault' });
-        const held = file.text ? read(file.text) : [];
-        set({ snippets: file.text ? held : await adopt(held), loaded: true });
+        const held = text ? readKept(text) : [];
+        if (!held) return leaveAlone();
+        set({ support: 'account' });
+        set({ snippets: await adopt(held), loaded: true });
+        return;
+      }
+      let text: string | null | undefined;
+      try {
+        text = (await Backend.Snippets.get()).text;
       } catch {
         set({ snippets: deviceLibrary(), loaded: true, support: null });
+        return;
       }
+      if (text === null || text === undefined) {
+        set({ snippets: deviceLibrary(), loaded: true, support: null });
+        return;
+      }
+      const held = text ? readKept(text) : [];
+      if (!held) return leaveAlone();
+      set({ support: 'vault' });
+      set({ snippets: await adopt(held), loaded: true });
     },
 
     add: async (input) => {
