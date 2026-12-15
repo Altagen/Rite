@@ -633,6 +633,10 @@
         "focusDown": {
           "label": "Panneau du dessous",
           "description": "Donne le clavier au panneau sous le panneau actif."
+        },
+        "zoom": {
+          "label": "Agrandir le panneau",
+          "description": "Le panneau actif occupe tout l’onglet ; une seconde fois, la disposition revient telle quelle."
         }
       },
       "vault": {
@@ -1264,6 +1268,8 @@
     "dragPane": "Glisser pour réorganiser le panneau",
     "reconnect": "Reconnecter",
     "detach": "Détacher dans un nouvel onglet",
+    "zoom": "Agrandir le panneau ({chord})",
+    "unzoom": "Rétablir la disposition ({chord})",
     "snippets": "Snippets",
     "closeTerminal": "Fermer le terminal",
     "dismiss": "Fermer",
@@ -1527,7 +1533,9 @@
     "broadcast": "Diffuser la frappe aux panes de cet onglet",
     "broadcastStop": "Arrêter la diffusion",
     "broadcasting": "Diffusion",
-    "broadcastingWhy": "Chaque frappe atteint les panes de cet onglet — cliquer pour arrêter"
+    "broadcastingWhy": "Chaque frappe atteint les panes de cet onglet — cliquer pour arrêter",
+    "zoomed": "Agrandi",
+    "zoomedWhy": "Un panneau occupe cet onglet, les autres sont masqués — cliquer pour rétablir"
   },
   "members": {
     "addFromTeam": "Ajouter depuis une équipe :",

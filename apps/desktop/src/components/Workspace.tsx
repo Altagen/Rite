@@ -115,6 +115,7 @@ import {
   getSessionsInPane,
   extractPane,
   reorganizePane,
+  findPaneById,
 } from '../utils/paneTree';
 import { AgentManager } from './AgentManager';
 import { offersFrom } from '../store/labelsFormat';
@@ -1692,7 +1693,13 @@ export function Workspace({
         setTabGroups((prev) =>
           prev.map((tab) =>
             tab.id === activeTabId
-              ? { ...tab, paneTree: splitPane(tab.paneTree, paneId, direction, { pane }) }
+              ? {
+                  ...tab,
+                  paneTree: splitPane(tab.paneTree, paneId, direction, { pane }),
+                  // A split ends a zoom: the new pane lands in the layout, and the layout
+                  // is what has to be on screen for it to be seen.
+                  zoomedPaneId: undefined,
+                }
               : tab,
           ),
         );
@@ -1714,7 +1721,7 @@ export function Workspace({
         prev.map((tab) => {
           if (tab.id === activeTabId) {
             const newTree = splitPane(tab.paneTree, paneId, direction, newSession);
-            return { ...tab, paneTree: newTree };
+            return { ...tab, paneTree: newTree, zoomedPaneId: undefined };
           }
           return tab;
         }),
@@ -1975,9 +1982,33 @@ export function Workspace({
     setTabGroups((prev) =>
       prev.map((tab) => {
         if (tab.id === activeTabId) {
-          return { ...tab, paneTree: setFocusedPane(tab.paneTree, paneId) };
+          return {
+            ...tab,
+            paneTree: setFocusedPane(tab.paneTree, paneId),
+            // Focus moving to another pane ends a zoom: that pane is hidden, and keys going
+            // to a pane nobody can see is the one outcome worse than the layout coming back.
+            zoomedPaneId: tab.zoomedPaneId === paneId ? tab.zoomedPaneId : undefined,
+          };
         }
         return tab;
+      }),
+    );
+  };
+
+  /**
+   * Show one pane alone over its tab, or put the layout back.
+   *
+   * The tree is not touched: the other panes stay where they are, sessions open, and the
+   * same call with the same pane restores exactly what was there. Found by pane rather
+   * than by the active tab, so the tab's own badge can restore a tab that is not active.
+   */
+  const handleToggleZoom = (paneId: string) => {
+    setTabGroups((prev) =>
+      prev.map((tab) => {
+        const node = findPaneById(tab.paneTree, paneId);
+        if (!node || !tab.paneTree || tab.paneTree.type !== 'split') return tab;
+        if (tab.zoomedPaneId === paneId) return { ...tab, zoomedPaneId: undefined };
+        return { ...tab, paneTree: setFocusedPane(tab.paneTree, paneId), zoomedPaneId: paneId };
       }),
     );
   };
@@ -2114,7 +2145,10 @@ export function Workspace({
     setTabGroups((prev) =>
       prev
         .filter((t) => t.id !== sourceTabId)
-        .map((t) => (t.id === targetTabId ? { ...t, paneTree: mergedTree } : t)),
+        // A zoom on the target would hide the panes that just arrived.
+        .map((t) =>
+          t.id === targetTabId ? { ...t, paneTree: mergedTree, zoomedPaneId: undefined } : t,
+        ),
     );
 
     // Keep active tab on the merged one
@@ -3047,6 +3081,7 @@ export function Workspace({
                 onCloseOtherTabs={(id) => void handleCloseOtherTabs(id)}
                 onToggleBroadcast={(id) => toggleBroadcast(id, activeSessions(id))}
                 onReorganizePane={handleReorganizePane}
+                onToggleZoom={handleToggleZoom}
                 onNewLocalTerminal={handleNewLocalTerminal}
                 shellMenu={toolbarPrefs.newTerminalMenu ? newTerminalShells : undefined}
                 probeShells={!theirShell}

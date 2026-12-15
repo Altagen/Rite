@@ -674,3 +674,16 @@ export function reorganizePane(
   // Apply the reorganization to the remaining tree
   return replaceTargetPane(remainingTree);
 }
+
+/**
+ * The leaf a zoomed tab shows alone, or null when it shows its whole layout.
+ *
+ * Derived rather than stored as a fact: a zoom names a pane, and the tree is the only
+ * judge of whether that pane is still there and still has company. Closing it, detaching
+ * it, or closing everything else around it ends the zoom without anyone clearing it.
+ */
+export function zoomedLeaf(tree: LayoutTree, zoomedPaneId?: string | null): LeafPaneNode | null {
+  if (!tree || isLeaf(tree) || !zoomedPaneId) return null;
+  const node = findPaneById(tree, zoomedPaneId);
+  return node && isLeaf(node) ? node : null;
+}

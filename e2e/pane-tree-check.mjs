@@ -38,6 +38,7 @@ import {
   extractPane,
   reorganizePane,
   paneInDirection,
+  zoomedLeaf,
 } from '../apps/desktop/src/utils/paneTree.ts';
 
 const session = (name) => ({ id: `s-${name}`, connectionId: `c-${name}`, connectionName: name });
@@ -570,6 +571,27 @@ check('an unknown pane, an empty tree and a lone pane all answer null', () => {
   assert.equal(paneInDirection(null, 'x', 'left'), null);
   assert.equal(paneInDirection(lone, 'nope', 'left'), null);
   assert.equal(paneInDirection(lone, lone.id, 'right'), null);
+});
+
+console.log('\nzoom (the pane a tab shows alone):');
+
+check('a zoom on a leaf of a split names that leaf', () => {
+  const a = createTerminalPane(session('a'), true);
+  const tree = splitPane(a, a.id, 'horizontal', session('b'));
+  const b = getAllPanes(tree)[1];
+  assert.equal(zoomedLeaf(tree, b.id), b);
+  assert.equal(zoomedLeaf(tree, a.id).session.connectionName, 'a');
+});
+
+check('no zoom, a stale id, a split id and a lone pane all read as the whole layout', () => {
+  const a = createTerminalPane(session('a'), true);
+  const tree = splitPane(a, a.id, 'horizontal', session('b'));
+  assert.equal(zoomedLeaf(tree, undefined), null);
+  assert.equal(zoomedLeaf(tree, 'closed-long-ago'), null);
+  assert.equal(zoomedLeaf(tree, tree.id), null, 'a split is not a pane to show alone');
+  // Its last neighbour closed: a lone pane is the layout, so the zoom is simply over.
+  assert.equal(zoomedLeaf(closePane(tree, getAllPanes(tree)[1].id), a.id), null);
+  assert.equal(zoomedLeaf(null, a.id), null);
 });
 
 console.log(failures === 0 ? '\npane tree: all checks passed' : `\npane tree: ${failures} FAILED`);

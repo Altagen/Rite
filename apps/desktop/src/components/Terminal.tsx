@@ -66,6 +66,9 @@ interface TerminalProps {
   subtitle?: string;
   leadActions?: ReactNode;
   onDetach?: () => void; // Optional - callback to detach this pane into a new tab
+  /** Show this pane alone over its tab, or put the layout back — see PaneChrome. */
+  onToggleZoom?: () => void;
+  zoomed?: boolean;
   onDragStart?: (e: React.DragEvent) => void; // Optional - callback when pane drag starts
   onDragEnd?: () => void; // Optional - callback when pane drag ends
   onDragOver?: (e: React.DragEvent) => void; // Optional - callback when dragging over this pane
@@ -107,6 +110,8 @@ export function Terminal({
   subtitle,
   leadActions,
   onDetach,
+  onToggleZoom,
+  zoomed = false,
   onDragStart,
   onDragEnd,
   onDragOver,
@@ -140,6 +145,7 @@ export function Terminal({
   const splitHChord = useBindingText('pane.splitHorizontal');
   const splitVChord = useBindingText('pane.splitVertical');
   const searchChord = useBindingText('pane.search');
+  const zoomChord = useBindingText('pane.zoom');
 
   // The split menu and the splits library, each open or not. Both are small enough
   // to live beside the snippets panel rather than in a store.
@@ -1015,6 +1021,39 @@ export function Terminal({
                 />
               )}
             </div>
+          )}
+
+          {/* Zoom: this pane alone over the tab, or the layout back. Lit while zoomed,
+              which is the pane's half of the indicator; the tab carries the other. */}
+          {onToggleZoom && (
+            <button
+              onClick={onToggleZoom}
+              className={`rounded p-1 transition-colors ${
+                zoomed
+                  ? 'bg-primary/20 text-primary hover:bg-primary/30'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+              title={
+                zoomed
+                  ? t('term.unzoom', { chord: zoomChord })
+                  : t('term.zoom', { chord: zoomChord })
+              }
+              aria-pressed={zoomed}
+              data-testid="pane-zoom"
+            >
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d={
+                    zoomed
+                      ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5'
+                      : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'
+                  }
+                />
+              </svg>
+            </button>
           )}
 
           {/* Detach button - move pane to new tab */}

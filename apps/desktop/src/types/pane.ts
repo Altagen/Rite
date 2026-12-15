@@ -197,4 +197,11 @@ export interface Tab {
   id: string;
   name: string;
   paneTree: LayoutTree;
+  /**
+   * The pane shown alone over the whole tab, the others hidden but kept as they are. Only
+   * ever in memory, and only meaningful while that pane is still in `paneTree` beside
+   * another: a stale id reads as "not zoomed" (see `zoomedLeaf`), so nothing that changes
+   * the tree has to remember to clear it.
+   */
+  zoomedPaneId?: string;
 }

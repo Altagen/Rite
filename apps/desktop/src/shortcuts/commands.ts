@@ -67,6 +67,12 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   { id: 'pane.focusRight', defaultBinding: 'Mod+Alt+ArrowRight' },
   { id: 'pane.focusUp', defaultBinding: 'Mod+Alt+ArrowUp' },
   { id: 'pane.focusDown', defaultBinding: 'Mod+Alt+ArrowDown' },
+  // One pane fills its tab, and the same chord puts the layout back. Mod+Shift+Enter is
+  // iTerm2's "maximize active pane", is bound by neither gnome-terminal, konsole nor
+  // xfce4-terminal, and a shell reads Ctrl+Shift+Enter as a plain Enter, which the Enter
+  // key already sends. Enter is also far from K, U and P, the keys some keyboards drop
+  // Shift on.
+  { id: 'pane.zoom', defaultBinding: 'Mod+Shift+Enter' },
   // Locking is a safety reflex — the thing you do when you stand up — and it had no chord
   // at all while four pane commands did. It needs one now that the button moved into the
   // pastille's menu: a keystroke is better than the single click it replaced, and much

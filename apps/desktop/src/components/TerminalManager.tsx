@@ -22,6 +22,7 @@ import {
   getAllPanes,
   isLeaf,
   paneInDirection,
+  zoomedLeaf,
   type FocusDirection,
 } from '../utils/paneTree';
 import { useShortcut } from '../shortcuts/useShortcut';
@@ -59,6 +60,11 @@ interface TerminalManagerProps {
   onCloseOtherTabs?: (tabId: string) => void;
   /** Start or stop sharing every keystroke among this tab's panes. */
   onToggleBroadcast?: (tabId: string) => void;
+  /**
+   * Show this pane of the active tab alone, or put the layout back. The Workspace owns
+   * it because the tree does, and a split or a focus move there has to end the zoom.
+   */
+  onToggleZoom?: (paneId: string) => void;
   onReorganizePane?: (
     sourcePaneId: string,
     targetPaneId: string,
@@ -130,6 +136,7 @@ export function TerminalManager({
   onDuplicateTab,
   onCloseOtherTabs,
   onToggleBroadcast,
+  onToggleZoom,
   onReorganizePane,
   onNewLocalTerminal,
   shellMenu,
@@ -211,6 +218,10 @@ export function TerminalManager({
 
   // Get focused pane from active tab
   const focusedPane = paneTree ? getFocusedPane(paneTree) : null;
+  // The pane shown alone, if the active tab is zoomed. The others stay in the tree and
+  // their sessions stay open: only the rendering skips them, the way it skips every tab
+  // but the active one, and the terminal pool keeps their screens for when they return.
+  const zoomed = zoomedLeaf(paneTree, activeTab?.zoomedPaneId);
 
   // Track the last focused tab to avoid re-focusing on every render
   const lastFocusedTabRef = useRef<string | null>(null);
@@ -218,14 +229,15 @@ export function TerminalManager({
   // Auto-focus first pane when switching tabs
   useEffect(() => {
     if (paneTree && activeTabId && activeTabId !== lastFocusedTabRef.current) {
-      // Tab has changed, focus the first pane
-      const firstPane = getFirstLeafPane(paneTree);
+      // Tab has changed, focus the first pane — or the zoomed one, the only one on
+      // screen, since focusing a hidden pane is what ends a zoom.
+      const firstPane = zoomed ?? getFirstLeafPane(paneTree);
       if (firstPane) {
         lastFocusedTabRef.current = activeTabId;
         onFocusPane(firstPane.id);
       }
     }
-  }, [activeTabId, paneTree, onFocusPane]); // Need paneTree to get the pane to focus
+  }, [activeTabId, paneTree, zoomed, onFocusPane]); // Need paneTree to get the pane to focus
 
   // Keyboard shortcuts
   // Pane commands live at the manager level — one focused pane, one handler each —
@@ -252,6 +264,12 @@ export function TerminalManager({
   useShortcut('pane.focusRight', () => focusToward('right'), canMoveFocus);
   useShortcut('pane.focusUp', () => focusToward('up'), canMoveFocus);
   useShortcut('pane.focusDown', () => focusToward('down'), canMoveFocus);
+  // Offered only where there is something to hide: a tab of one pane is already "zoomed".
+  useShortcut(
+    'pane.zoom',
+    () => focusedPane && onToggleZoom?.(focusedPane.id),
+    !!focusedPane && !!paneTree && !isLeaf(paneTree) && !!onToggleZoom,
+  );
 
   const handleDragStart = (e: React.DragEvent, tabId: string) => {
     setDraggedTabId(tabId);
@@ -629,6 +647,37 @@ export function TerminalManager({
                   </span>
                 )}
               </div>
+              {/* A zoomed tab says so on the tab, so hidden panes are never a surprise when
+                  coming back to it; a click puts the layout back. */}
+              {zoomedLeaf(tab.paneTree, tab.zoomedPaneId) && onToggleZoom && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSwitchTab(tab.id);
+                    if (tab.zoomedPaneId) onToggleZoom(tab.zoomedPaneId);
+                  }}
+                  title={t('tm.zoomedWhy')}
+                  className="flex flex-none items-center gap-1 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary hover:bg-primary/25"
+                  data-testid="tab-zoomed"
+                >
+                  <svg
+                    className="h-3 w-3"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"
+                    />
+                  </svg>
+                  {t('tm.zoomed')}
+                </button>
+              )}
               {quickSSHSessionId && onSaveQuickSSH && (
                 <button
                   onClick={(e) => {
@@ -830,7 +879,7 @@ export function TerminalManager({
           <div className="relative z-0 flex min-h-0 min-w-0 flex-1">
             <PaneDragProvider>
               <PaneContainer
-                node={paneTree}
+                node={zoomed ?? paneTree}
                 onSplitRatioChange={onSplitRatioChange}
                 onClosePane={onClosePane}
                 onFocusPane={onFocusPane}
@@ -839,6 +888,8 @@ export function TerminalManager({
                 // new tab and close this one, and lose the tab's name on the way.
                 onDetachPane={paneTree.type === 'split' ? onDetachPane : undefined}
                 onReorganizePane={onReorganizePane}
+                onToggleZoom={paneTree.type === 'split' ? onToggleZoom : undefined}
+                zoomedPaneId={zoomed?.id ?? null}
               />
             </PaneDragProvider>
           </div>

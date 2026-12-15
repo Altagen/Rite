@@ -30,6 +30,10 @@ export interface PaneContainerProps {
     targetPaneId: string,
     position: 'top' | 'bottom' | 'left' | 'right',
   ) => void;
+  /** Zoom this pane, or put the layout back. Absent when the tab holds a single pane. */
+  onToggleZoom?: (paneId: string) => void;
+  /** The pane shown alone, if one is. */
+  zoomedPaneId?: string | null;
 }
 
 export function PaneContainer({
@@ -40,6 +44,8 @@ export function PaneContainer({
   onSplitPane,
   onDetachPane,
   onReorganizePane,
+  onToggleZoom,
+  zoomedPaneId,
 }: PaneContainerProps) {
   const { t } = useTranslation();
   const { draggedPaneId, setDraggedPane, dropTargetPaneId, dropPosition, setDropTarget } =
@@ -184,6 +190,8 @@ export function PaneContainer({
         ? (direction, target) => onSplitPane(node.id, direction, target)
         : undefined,
       onDetach: onDetachPane ? () => onDetachPane(node.id) : undefined,
+      onToggleZoom: onToggleZoom ? () => onToggleZoom(node.id) : undefined,
+      zoomed: zoomedPaneId === node.id,
       onDragStart: handleDragStart,
       onDragEnd: handleDragEnd,
       onDragOver: handleDragOver,
@@ -270,6 +278,8 @@ export function PaneContainer({
           onSplitPane={onSplitPane}
           onDetachPane={onDetachPane}
           onReorganizePane={onReorganizePane}
+          onToggleZoom={onToggleZoom}
+          zoomedPaneId={zoomedPaneId}
         />
       }
       right={
@@ -281,6 +291,8 @@ export function PaneContainer({
           onSplitPane={onSplitPane}
           onDetachPane={onDetachPane}
           onReorganizePane={onReorganizePane}
+          onToggleZoom={onToggleZoom}
+          zoomedPaneId={zoomedPaneId}
         />
       }
     />

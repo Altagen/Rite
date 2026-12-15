@@ -402,6 +402,26 @@ either a quoted string or `true`/`false`. Anything else is refused with its line
 including a `split` that is not one of the four words, a `size` outside 10–90 %, an
 `of` that names no pane placed before it, and two panes of one layout sharing a name.
 
+## Pane actions
+
+Every pane's header carries its actions. The palette (`Ctrl+Shift+Space`) runs them by
+name, `Ctrl+Shift+?` lists every chord, and **Settings ▸ Keyboard** changes any of them.
+On a Mac, `Ctrl` reads `Cmd`.
+
+| Action | Chord | What it does |
+| --- | --- | --- |
+| Split | `Ctrl+Shift+H` · `Ctrl+Shift+D` | A plain terminal beside or below, in the same directory. |
+| Close | `Ctrl+Shift+W` | Closes the focused pane. |
+| Focus | `Ctrl+Alt+←↑→↓` | Moves the keyboard to the pane on that side. |
+| Zoom | `Ctrl+Shift+Enter` | The focused pane fills its tab; again, the layout comes back. |
+| Detach | header button | Moves the pane to a tab of its own. |
+| Move | drag the grip to an edge | Cuts the target pane in two and lands there. |
+
+**Zoom** hides the other panes without closing them: their sessions keep running and
+come back unchanged. The tab shows **Zoomed** while it lasts; a click on it restores the
+layout. Moving the focus to another pane, splitting, or closing the zoomed pane also
+restores it.
+
 ## Related
 
 - **Settings ▸ Toolbar** — whether the Layouts button is shown at all.
