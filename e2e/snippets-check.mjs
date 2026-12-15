@@ -38,6 +38,8 @@ import {
   snippetMatches,
 } from '../apps/desktop/src/store/snippetsFormat.ts';
 
+import { mockInvoke } from '../apps/desktop/src/utils/mockBackend.ts';
+
 const src = readFileSync(new URL('../apps/desktop/src/store/snippets.ts', import.meta.url), 'utf8');
 
 const s = (over = {}) => ({ id: 's-1', name: 'disk', command: 'df -h', ...over });
@@ -244,6 +246,29 @@ check('a kept text that does not read is never written or merged into', () => {
 check('a full library refuses one more', () => {
   const add = src.slice(src.indexOf('add: async'), src.indexOf('update: async'));
   assert.match(add, /length >= SNIPPETS_MAX\) throw new Error\(FULL\)/);
+});
+
+console.log('\nthe dev mock:');
+
+// `check` is synchronous; the mock answers at once, so its promises are awaited here.
+const mock = {
+  vault: await mockInvoke('get_snippets'),
+  account: await mockInvoke('user_snippets_get'),
+  set: await mockInvoke('user_snippets_set', { blob: 'v1.sealed' }),
+  after: await mockInvoke('user_snippets_get'),
+  marks: await mockInvoke('user_marks_get'),
+};
+await mockInvoke('user_marks_set', { blob: 'v1.marks' });
+mock.marksAfter = await mockInvoke('user_marks_get');
+
+check('the account routes are mocked in their own shape: { blob, updatedAt }, blob in', () => {
+  assert.deepEqual(mock.vault, { text: '', path: null });
+  assert.deepEqual(mock.account, { blob: null, updatedAt: null });
+  assert.equal(mock.set, null);
+  assert.equal(mock.after.blob, 'v1.sealed');
+  assert.equal(typeof mock.after.updatedAt, 'number');
+  assert.deepEqual(mock.marks, { blob: null, updatedAt: null });
+  assert.equal(mock.marksAfter.blob, 'v1.marks');
 });
 
 console.log();
