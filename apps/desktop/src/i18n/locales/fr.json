@@ -654,6 +654,10 @@
         "swapDown": {
           "label": "Échanger avec le panneau du dessous",
           "description": "Échange sa place avec le voisin du dessous, sessions comprises."
+        },
+        "reopen": {
+          "label": "Rouvrir le panneau fermé",
+          "description": "Le dernier panneau ou onglet fermé, à sa place, en nouvelle session sur la même cible."
         }
       },
       "vault": {
@@ -1088,6 +1092,7 @@
     "editConfig": "Modifier la configuration",
     "errLocalTerm": "La création du terminal local a échoué",
     "errSplitTerm": "La création du terminal de la division a échoué",
+    "errReopen": "Le panneau fermé n’a pas pu être rouvert",
     "closeCollection": "Fermer la collection",
     "serverInstance": "Instance du serveur",
     "selectShell": "Choisir le shell par défaut",

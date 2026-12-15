@@ -289,12 +289,15 @@ check('the Mod+Shift space stays available, which is where the defaults live', (
 });
 
 check('a browser chord parses, is not reserved, and clashes with no other default there', () => {
-  const browser = SHORTCUT_COMMANDS.filter((c) => c.browserBinding !== undefined);
+  const browser = SHORTCUT_COMMANDS.filter((c) => typeof c.browserBinding === 'string');
   assert.ok(browser.length > 0, 'no command carries a browser chord, so this checks nothing');
+  // What a browser tab binds: the browser chord, else the desktop's, and nothing for a null.
+  const inBrowser = (c) => (c.browserBinding === undefined ? c.defaultBinding : c.browserBinding);
   const table = Object.fromEntries(
-    SHORTCUT_COMMANDS.filter((c) => (c.browserBinding ?? c.defaultBinding) !== undefined).map(
-      (c) => [c.id, parseBinding(c.browserBinding ?? c.defaultBinding)],
-    ),
+    SHORTCUT_COMMANDS.filter((c) => typeof inBrowser(c) === 'string').map((c) => [
+      c.id,
+      parseBinding(inBrowser(c)),
+    ]),
   );
   for (const c of browser) {
     assert.ok(table[c.id], `${c.id}: ${c.browserBinding} does not parse`);
@@ -303,6 +306,16 @@ check('a browser chord parses, is not reserved, and clashes with no other defaul
     assert.notEqual(table[c.id].key.toLowerCase(), 'tab', `${c.id} still needs Tab in a browser`);
   }
   assert.deepEqual(findConflicts(table), []);
+});
+
+check('a chord the browser keeps for itself ships no browser chord, only the desktop one', () => {
+  // Named, so taking one more chord away from the web build is a decision written here.
+  const kept = SHORTCUT_COMMANDS.filter((c) => c.browserBinding === null);
+  assert.deepEqual(
+    kept.map((c) => [c.id, c.defaultBinding]),
+    [['pane.reopen', 'Mod+Shift+T']],
+  );
+  for (const c of kept) assert.ok(parseBinding(c.defaultBinding), `${c.id}: desktop chord parses`);
 });
 
 console.log(`\n${passed} checks passed`);

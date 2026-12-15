@@ -654,6 +654,10 @@
         "swapDown": {
           "label": "Swap with the pane below",
           "description": "Trades places with the neighbour below, sessions and all."
+        },
+        "reopen": {
+          "label": "Reopen closed pane",
+          "description": "The last closed pane or tab, back where it was, as a new session on the same target."
         }
       },
       "vault": {
@@ -1088,6 +1092,7 @@
     "editConfig": "Edit Configuration",
     "errLocalTerm": "Failed to create local terminal",
     "errSplitTerm": "Failed to create terminal for split",
+    "errReopen": "The closed pane could not be reopened",
     "closeCollection": "Close collection",
     "serverInstance": "Server instance",
     "selectShell": "Select default shell",
