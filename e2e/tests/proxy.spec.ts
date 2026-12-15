@@ -534,6 +534,105 @@ test('client-execute: a decrypted machine verifies its key, a one-shot does not 
 });
 
 /**
+ * A keyboard-interactive question (2FA, PAM) raised by a connection this client opened in a
+ * remote context is answered on the client, where the connection waits for it.
+ *
+ * The harness sshd on 2223 (e2e/sshd-kbd.sh) takes the e2e key, then asks for a password
+ * in a keyboard-interactive round; the key holds none, so the prompt reaches the client as
+ * `ssh:kbd-interactive` on the mux /ws. `/api/ssh/kbd-interactive/respond` was proxied, so
+ * the answer went to the instance, which held no such challenge, and the connect here
+ * waited out its two minutes before failing.
+ */
+test('client-execute: a keyboard-interactive answer reaches the connection that asked', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await page.goto('/');
+  await expect(page.getByText('Sign in to the server')).toBeVisible({ timeout: 15_000 });
+  await page.locator('#username').fill('envadmin');
+  await page.locator('#password').fill('EnvPass123!');
+  await page.getByRole('button', { name: /^sign in$/i }).click();
+  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+
+  const keyPath = resolve(__dirname, '../.keys/e2e_plain');
+  const result = await page.evaluate(async (keyPath) => {
+    const post = (path: string, body?: unknown) =>
+      fetch(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body ?? {}),
+      });
+    const events: { event: string; payload: Record<string, unknown> }[] = [];
+    const ws = new WebSocket(`ws://${location.host}/ws`);
+    ws.onmessage = (ev) => {
+      try {
+        events.push(JSON.parse(ev.data as string));
+      } catch {
+        /* ignore */
+      }
+    };
+    await new Promise((r) => (ws.onopen = () => r(null)));
+    await new Promise((r) => setTimeout(r, 1000)); // let the proxy subscribe
+    const out: Record<string, unknown> = {};
+
+    // Quick SSH proper, so the host key is recorded and the only question is the code.
+    const connecting = post('/api/terminal/quick-ssh', {
+      host: '127.0.0.1',
+      port: 2223,
+      username: 'riteuser',
+      authMethod: { type: 'publicKey', keyPath },
+      acceptAnyHostKey: true,
+    });
+
+    const challenge = await new Promise<Record<string, unknown> | null>((resolve) => {
+      const timer = setInterval(() => {
+        const e = events.find((x) => x.event === 'ssh:kbd-interactive');
+        if (e) {
+          clearInterval(timer);
+          resolve(e.payload);
+        }
+      }, 100);
+      setTimeout(() => {
+        clearInterval(timer);
+        resolve(null);
+      }, 20_000);
+    });
+    if (!challenge) return { error: 'no-challenge-on-the-mux-ws' };
+    out.prompts = (challenge.prompts as { prompt: string }[]).map((p) => p.prompt.trim());
+
+    const answered = await post('/api/ssh/kbd-interactive/respond', {
+      challengeId: challenge.challengeId,
+      responses: ['ritepass123'],
+    });
+    out.respondStatus = answered.status;
+
+    // Bounded well under the connect's own two minutes: an answer that went elsewhere
+    // shows as this timing out.
+    const connected = await Promise.race([
+      connecting,
+      new Promise<null>((r) => setTimeout(() => r(null), 30_000)),
+    ]);
+    if (!connected) return { ...out, error: 'the-connection-never-got-its-answer' };
+    out.connectStatus = connected.status;
+    if (connected.ok) {
+      const { sessionId } = (await connected.json()) as { sessionId: string };
+      await fetch(`/api/terminal/${sessionId}`, { method: 'DELETE' });
+    } else {
+      out.connectError = await connected.text();
+    }
+    ws.close();
+    return out;
+  }, keyPath);
+
+  expect(result.error).toBeUndefined();
+  expect(result.prompts).toEqual(['Password:']);
+  expect(result.respondStatus).toBe(200);
+  expect(result.connectStatus, String(result.connectError)).toBe(200);
+});
+
+/**
  * An attached client honours `clients: false` — and this is the half that is *policy*,
  * not enforcement (ADR 0019 §6).
  *

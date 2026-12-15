@@ -131,14 +131,25 @@ pub struct WsInteractiveAuth {
     tx: broadcast::Sender<String>,
     registry: KbdRegistry,
     owner: String,
+    /// Stamp `owner` on the challenge as `ownerId`, on an instance with accounts, so the
+    /// socket filter shows it to that member only. A challenge broadcast to every member
+    /// showed its prompt to all of them, and on a desktop client attached to the instance
+    /// it opened the dialog for somebody else's connection.
+    announce_owner: bool,
 }
 
 impl WsInteractiveAuth {
-    pub fn new(tx: broadcast::Sender<String>, registry: KbdRegistry, owner: String) -> Self {
+    pub fn new(
+        tx: broadcast::Sender<String>,
+        registry: KbdRegistry,
+        owner: String,
+        announce_owner: bool,
+    ) -> Self {
         Self {
             tx,
             registry,
             owner,
+            announce_owner,
         }
     }
 }
@@ -165,16 +176,18 @@ impl InteractiveAuth for WsInteractiveAuth {
             .iter()
             .map(|p| json!({ "prompt": p.prompt, "echo": p.echo }))
             .collect();
-        let msg = json!({
-            "event": "ssh:kbd-interactive",
-            "payload": {
-                "challengeId": challenge_id,
-                "name": name,
-                "instructions": instructions,
-                "prompts": prompts_json,
-            }
-        })
-        .to_string();
+        let mut payload = json!({
+            "challengeId": challenge_id,
+            "name": name,
+            "instructions": instructions,
+            "prompts": prompts_json,
+        });
+        if self.announce_owner
+            && let Some(obj) = payload.as_object_mut()
+        {
+            obj.insert("ownerId".into(), json!(self.owner));
+        }
+        let msg = json!({ "event": "ssh:kbd-interactive", "payload": payload }).to_string();
         let _ = self.tx.send(msg);
 
         // Await the client's answer; a lost or ignored challenge must not hang the
@@ -210,5 +223,38 @@ mod tests {
         assert_eq!(next(&mut rx)["payload"]["ownerId"], "alice");
         assert!(next(&mut rx)["payload"].get("ownerId").is_none());
         assert!(next(&mut rx)["payload"].get("ownerId").is_none());
+    }
+
+    fn code_prompt() -> [KbdPrompt; 1] {
+        [KbdPrompt {
+            prompt: "Verification code:".into(),
+            echo: false,
+        }]
+    }
+
+    /// A keyboard-interactive challenge on an instance with accounts names its member, so
+    /// the socket filter shows it to that member alone; without accounts it names nobody.
+    #[tokio::test]
+    async fn a_kbd_challenge_names_its_member_only_when_asked_to() {
+        for (announce, expected) in [(true, Some("alice")), (false, None)] {
+            let (tx, mut rx) = broadcast::channel(8);
+            let registry: KbdRegistry = Arc::default();
+            let auth = WsInteractiveAuth::new(tx, registry.clone(), "alice".into(), announce);
+            let asking =
+                tokio::spawn(
+                    async move { auth.keyboard_interactive("", "", &code_prompt()).await },
+                );
+            let event: serde_json::Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+            assert_eq!(
+                event["payload"].get("ownerId").and_then(|o| o.as_str()),
+                expected,
+                "announce_owner = {announce}"
+            );
+            let id = event["payload"]["challengeId"].as_str().unwrap();
+            let pending = registry.lock().unwrap().remove(id).unwrap();
+            assert_eq!(pending.owner, "alice");
+            let _ = pending.tx.send(None);
+            assert_eq!(asking.await.unwrap(), None);
+        }
     }
 }

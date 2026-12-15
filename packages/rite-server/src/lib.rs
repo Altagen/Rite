@@ -551,10 +551,14 @@ impl ServerState {
         let owner = user
             .map(|u| u.id.clone())
             .unwrap_or_else(|| "local".to_string());
+        // On an instance with accounts the challenge names its member, so only that
+        // member's sockets show it (`event_visible_to`), as a host-key prompt does.
+        let announce = self.accounts && user.is_some();
         Some(Arc::new(WsInteractiveAuth::new(
             self.events_tx.clone(),
             self.kbd_challenges.clone(),
             owner,
+            announce,
         )))
     }
 
@@ -1326,6 +1330,12 @@ async fn served_locally(state: &ServerState, path: &str) -> bool {
         || path == "/api/ssh/host-key/reject"
         || path == "/api/ssh/host-keys"
     {
+        return true;
+    }
+    // A keyboard-interactive answer (2FA, PAM) goes where the challenge waits, and a
+    // connection opened from here waits here. Proxied, the code went to the instance, which
+    // held no such challenge, and the connect here timed out after two minutes.
+    if path == "/api/ssh/kbd-interactive/respond" {
         return true;
     }
     // SFTP opens where SSH opens (ADR 0034 §3): from the client, with the client's vault.
@@ -4797,7 +4807,7 @@ async fn agent_identities() -> Result<Json<Vec<rite_core::terminal::AgentIdentit
     Ok(Json(rite_core::terminal::list_agent_identities().await?))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct KbdRespondReq {
     challenge_id: String,
@@ -4812,7 +4822,7 @@ async fn kbd_interactive_respond(
     State(state): State<ServerState>,
     user: Option<Extension<Arc<User>>>,
     Json(req): Json<KbdRespondReq>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<Response, AppError> {
     let owner = as_user(&user)
         .map(|u| u.id.clone())
         .unwrap_or_else(|| "local".to_string());
@@ -4828,8 +4838,15 @@ async fn kbd_interactive_respond(
     };
     if let Some(p) = pending {
         let _ = p.tx.send(req.responses);
+        return Ok(Json(json!({ "ok": true })).into_response());
     }
-    Ok(Json(json!({ "ok": true })))
+    // Nothing waits here under that id. In a remote context the merged /ws also carries the
+    // instance's own challenges, so the answer goes on to the instance, which ignores an
+    // id it does not hold — the same fallback as a host-key answer.
+    if let Some(res) = answer_to_remote(&state, "/api/ssh/kbd-interactive/respond", &req).await {
+        return Ok(res);
+    }
+    Ok(Json(json!({ "ok": true })).into_response())
 }
 
 // --- context multiplexer (ADR 0012, native client roster) -------------------
@@ -5264,17 +5281,19 @@ struct HostKeyReq {
     port: u16,
 }
 
-/// The same host-key answer, sent on to the active remote.
+/// The same answer — to a host-key prompt or a keyboard-interactive challenge — sent on to
+/// the active remote.
 ///
 /// In a remote context nearly every connection leaves from this client and parks its
-/// pending key HERE (client-execute, ADR 0011 §4), which is why these routes are served
-/// locally — proxied, a Trust click promoted nothing on the instance and the retry hit the
-/// same prompt. The exception is a port forward, which a remote context still runs on the
-/// instance: its pending key is there, so an answer with nothing pending here goes on.
-async fn host_key_answer_to_remote(
+/// pending key or challenge HERE (client-execute, ADR 0011 §4), which is why these routes
+/// are served locally — proxied, a Trust click promoted nothing on the instance and the
+/// retry hit the same prompt. The exception is a port forward, which a remote context still
+/// runs on the instance: its pending key is there, so an answer with nothing pending here
+/// goes on.
+async fn answer_to_remote<T: Serialize>(
     state: &ServerState,
     path: &str,
-    req: &HostKeyReq,
+    req: &T,
 ) -> Option<Response> {
     let server = state.remote_context()?;
     let body = serde_json::to_vec(req).ok()?;
@@ -5303,8 +5322,7 @@ async fn accept_host_key(
         req.port,
     )
     .await?;
-    if !accepted
-        && let Some(res) = host_key_answer_to_remote(&state, "/api/ssh/host-key/accept", &req).await
+    if !accepted && let Some(res) = answer_to_remote(&state, "/api/ssh/host-key/accept", &req).await
     {
         return Ok(res);
     }
@@ -5321,7 +5339,7 @@ async fn reject_host_key(
         .await?;
     // A key parked on the instance (a forward) is dropped there too; nothing pending is
     // not an error on either side.
-    if let Some(res) = host_key_answer_to_remote(&state, "/api/ssh/host-key/reject", &req).await {
+    if let Some(res) = answer_to_remote(&state, "/api/ssh/host-key/reject", &req).await {
         return Ok(res);
     }
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -7534,6 +7552,155 @@ mod tests {
         // Not a prefix match on the word: a different route that merely starts with it
         // stays whatever it was.
         assert!(!local("/api/settings-of-the-instance").await);
+    }
+
+    /// A keyboard-interactive challenge raised by a connection this client opened in a
+    /// remote context is answered HERE, where it waits (ADR 0011 §4). The route was
+    /// proxied, so the code went to the instance, which held no such challenge, and the
+    /// connect here waited out its two minutes. An id nothing waits on here still goes on
+    /// to the instance, whose own challenges reach this client over the merged /ws.
+    #[tokio::test]
+    async fn a_kbd_interactive_answer_reaches_the_challenge_that_waits_for_it() {
+        // The instance: records every answer it is sent.
+        let hits: Arc<std::sync::Mutex<Vec<Value>>> = Arc::default();
+        let remote = {
+            let hits = hits.clone();
+            Router::new().route(
+                "/api/ssh/kbd-interactive/respond",
+                post(move |Json(body): Json<Value>| {
+                    let hits = hits.clone();
+                    async move {
+                        hits.lock().unwrap().push(body);
+                        Json(json!({ "ok": true }))
+                    }
+                }),
+            )
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, remote).await });
+
+        let state = test_state().await;
+        *state.context.lock().unwrap() = ActiveContext::Remote(RemoteServer {
+            id: "team".into(),
+            url: format!("http://127.0.0.1:{port}"),
+            label: "Team".into(),
+            cert_fingerprint: None,
+            icon: None,
+        });
+        assert!(served_locally(&state, "/api/ssh/kbd-interactive/respond").await);
+
+        // A connection from here asks for a code, as rite-core does mid-handshake.
+        let mut events = state.events_tx.subscribe();
+        let provider = state.interactive_provider(None).unwrap();
+        let waiting = tokio::spawn(async move {
+            provider
+                .keyboard_interactive(
+                    "",
+                    "",
+                    &[rite_core::events::KbdPrompt {
+                        prompt: "Verification code:".into(),
+                        echo: false,
+                    }],
+                )
+                .await
+        });
+        let event: Value = serde_json::from_str(&events.recv().await.unwrap()).unwrap();
+        assert_eq!(event["event"], "ssh:kbd-interactive");
+        let challenge = event["payload"]["challengeId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let respond = |id: String| {
+            let app = build_router(state.clone());
+            async move {
+                app.oneshot(
+                    Request::builder()
+                        .method(Method::POST)
+                        .uri("/api/ssh/kbd-interactive/respond")
+                        .header("host", "127.0.0.1")
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            json!({ "challengeId": id, "responses": ["123456"] }).to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+                .status()
+            }
+        };
+
+        assert_eq!(respond(challenge).await, StatusCode::OK);
+        let answered = tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
+            .await
+            .expect("the challenge here was never answered")
+            .unwrap();
+        assert_eq!(answered, Some(vec!["123456".to_string()]));
+        assert!(
+            hits.lock().unwrap().is_empty(),
+            "an answer to a challenge waiting here went to the instance"
+        );
+
+        // Nothing waits here under this id: the instance's to answer.
+        assert_eq!(
+            respond("raised-on-the-instance".into()).await,
+            StatusCode::OK
+        );
+        let sent = hits.lock().unwrap().clone();
+        assert_eq!(
+            sent.len(),
+            1,
+            "an id unknown here did not go on to the instance"
+        );
+        assert_eq!(sent[0]["challengeId"], "raised-on-the-instance");
+        assert_eq!(sent[0]["responses"], json!(["123456"]));
+    }
+
+    fn code_prompt() -> [rite_core::events::KbdPrompt; 1] {
+        [rite_core::events::KbdPrompt {
+            prompt: "Verification code:".into(),
+            echo: false,
+        }]
+    }
+
+    /// On an instance with accounts the challenge names the member who connected, so
+    /// `event_visible_to` shows it to that member's sockets only; a local vault names
+    /// nobody, since it has one person.
+    #[tokio::test]
+    async fn a_kbd_challenge_on_an_instance_reaches_its_member_only() {
+        let alice = test_user("alice");
+        let owners = std::sync::Mutex::new(HashMap::new());
+        for (state, user, owner) in [
+            (
+                test_state().await.with_accounts(),
+                Some(&alice),
+                Some("alice"),
+            ),
+            (test_state().await, None, None),
+        ] {
+            let mut events = state.events_tx.subscribe();
+            let provider = state.interactive_provider(user).unwrap();
+            let asking =
+                tokio::spawn(
+                    async move { provider.keyboard_interactive("", "", &code_prompt()).await },
+                );
+            let raw = events.recv().await.unwrap();
+            let event: Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(
+                event["payload"].get("ownerId").and_then(|o| o.as_str()),
+                owner
+            );
+            if owner.is_some() {
+                assert!(event_visible_to(true, &owners, Some("alice"), &raw));
+                assert!(!event_visible_to(true, &owners, Some("bob"), &raw));
+            }
+            let id = event["payload"]["challengeId"].as_str().unwrap();
+            let pending = state.kbd_challenges.lock().unwrap().remove(id).unwrap();
+            let _ = pending.tx.send(None);
+            assert_eq!(asking.await.unwrap(), None);
+        }
     }
 
     fn test_user(id: &str) -> User {
