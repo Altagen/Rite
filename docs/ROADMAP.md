@@ -86,9 +86,6 @@ restrict it on their own instance, as the agent policy does.
       asciicast.
 - [ ] Variables in snippets (`${VAR}`), asked when the snippet runs. The same mechanism
       would carry per-machine environment variables and variables in layouts.
-- [ ] Terminal zoom mode (one pane fullscreen, temporarily).
-- [ ] Pane history/undo (restore a closed pane).
-- [ ] Quick pane swap (swap the positions of two panes).
 - [ ] Pane title bars (working directory, connection name, or a custom label).
 - [ ] Custom tab icons and colors (visual organization).
 - [ ] Configurable pane borders (thickness, color, style).
@@ -128,46 +125,23 @@ For people with several screens who want to watch everything from Rite.
 
 ## 🔒 Security
 
-- [ ] **Host keys are not checked for saved connections opened from an accounts
-      context.** `accountsConnectionsSource.ts` opens them through `quickSshConnect`, whose
-      server side (`create_quick_ssh_session` in `rite-core`'s `terminal.rs`) uses
-      `HostKeyTrust::forcing()`. A machine's dashboard probes (`run_quick_remote_command`) and
-      port forwards force-accept too. Saved connections in a local vault and SFTP verify.
-      The fix drives the existing host-key modal (`pending_host_keys`, accept → retry), with
-      the trust kept in the client's own vault — known hosts are per machine, and the
-      client's network position is the one connecting.
-- [ ] **The self-service signup limiter can be bypassed.** `RegisterLimiter` keys on
-      `client_key()` (`packages/rite-server/src/lib.rs`), the first `X-Forwarded-For` hop,
-      with no trusted-proxy check: a forged header per request meets a fresh counter every
-      time. ADR 0026 warns about exactly this. Fixed with the trusted-proxy setting below.
 - [ ] **Throttle logins by address, not only by username** — decided and deferred, see
       ADR 0026. The counter keys on the username, so five failures against one account
       lock it; a single common password tried against a thousand *different* usernames
       meets a fresh counter every time and nothing ever locks. That is password spraying,
       and it is the attack a multi-account server actually meets.
-      - [ ] A per-instance **trusted-proxy** setting first (ADR 0020 key, so it renders
-            inert in the console when declared in the file). Reading `X-Forwarded-For`
-            without it is worse than no counter: an attacker forges a fresh address per
-            request and the throttle never fires, or forges a colleague's and locks them
-            out.
-      - [ ] The default trusts nothing and falls back to the socket — which means the
-            address counter does **not** cover the recommended reverse-proxy deployment
-            until an administrator fills the setting in. Stated here because it is a
-            trade-off, not an oversight.
+      - The per-instance **trusted-proxy** setting it needed ships (`trusted_proxies`, 0.3.3):
+        the default trusts nothing and keys on the socket peer; `deploy/compose.caddy.yml`
+        declares its own proxy's subnet. Signup and token redemption already key on it.
+      - [ ] With nothing declared, every client behind an undeclared proxy shares the
+            proxy's address, so an address counter there would let one sprayer lock the
+            whole instance out. Count by address only when `trusted_proxies` is set — or
+            when the peer is the client itself — and say so in the doc.
       - [ ] Address and name keep separate counters and separate verdicts.
-      - [ ] Registration is worse than a gap today: its limiter already reads
-            `X-Forwarded-For` unchecked (item above), so it is forgeable now. It moves onto
-            the trusted-proxy setting with the login throttle, and token redemption with it.
       - Deferred on purpose, not forgotten: a misconfigured address throttle is less safe
         than none, and it adds a security setting an administrator has to understand.
         Shipping that in the days before a release is how the regression reaches a real
         instance — so it waits for a release it opens, not one it closes.
-- [ ] **A remote server address without a scheme** gets "this address needs https:// —
-      plain http:// is accepted only for 127.0.0.1 and localhost", which never says to add
-      one (`normalize_remote_url` and its three callers in `rite-server`'s `lib.rs`). And the
-      plain-http exception is a prefix match (`starts_with("127.")`,
-      `starts_with("localhost")`), so `http://localhost.example.com` passes. Match the host
-      exactly, and say what to type.
 - [ ] **A one-time bootstrap token, as an alternative to the password file.** A headless
       first start needs the plaintext password *once*, because the bootstrap derives the
       admin's vault key from it (ADR 0011) — a hash would make an account whose vault
