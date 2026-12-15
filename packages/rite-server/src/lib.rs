@@ -4822,15 +4822,55 @@ fn active_json(ctx: &ActiveContext) -> Value {
     }
 }
 
-/// A remote URL must be https (or http on loopback for local dev).
-fn is_valid_remote_url(url: &str) -> bool {
-    if let Some(rest) = url.strip_prefix("https://") {
-        return !rest.is_empty();
+/// Why a remote address is refused, worded for the one thing to change.
+const REMOTE_URL_NO_SCHEME: &str =
+    "this address has no scheme — start it with https://, as in https://rite.example.com";
+const REMOTE_URL_NOT_HTTPS: &str =
+    "this address needs https:// — plain http:// is accepted only for 127.0.0.1 and localhost";
+
+/// A remote URL must be https, or http on this machine's loopback for local dev.
+///
+/// The loopback exception is decided on the PARSED host and compared exactly. It was a
+/// prefix match on the text after `http://`, so `http://localhost.example.com` and
+/// `http://127.0.0.1.example.com` — hosts anyone can register — passed as loopback and
+/// carried a session token over plain http.
+///
+/// A missing scheme gets its own refusal: `rite.example.com` was answered "needs
+/// https://", which reads as a complaint about http when nothing was typed at all.
+fn check_remote_url(url: &str) -> Result<(), &'static str> {
+    if !url.contains("://") {
+        return Err(REMOTE_URL_NO_SCHEME);
     }
-    if let Some(rest) = url.strip_prefix("http://") {
-        return rest.starts_with("127.") || rest.starts_with("localhost");
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return Err(REMOTE_URL_NOT_HTTPS);
+    };
+    let has_host = parsed.host_str().is_some_and(|h| !h.is_empty());
+    match parsed.scheme() {
+        "https" if has_host => Ok(()),
+        "http" if is_loopback_host(parsed.host_str()) => Ok(()),
+        _ => Err(REMOTE_URL_NOT_HTTPS),
     }
-    false
+}
+
+/// `localhost`, `127.0.0.0/8` or `::1`, and nothing that merely begins like one. The host
+/// is what the URL parser produced: IPv4 already in dotted form, IPv6 in brackets.
+fn is_loopback_host(host: Option<&str>) -> bool {
+    let Some(host) = host else {
+        return false;
+    };
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    bare.eq_ignore_ascii_case("localhost")
+        || bare
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// The refusal for an address [`check_remote_url`] turned down.
+fn remote_url_refusal(reason: &str) -> Response {
+    (StatusCode::BAD_REQUEST, Json(json!({ "error": reason }))).into_response()
 }
 
 /// Canonical form stored in the roster: trim, drop a trailing slash, and lowercase the
@@ -4894,12 +4934,8 @@ async fn add_server(
     Json(req): Json<AddServerReq>,
 ) -> Result<Response, AppError> {
     let url = normalize_remote_url(&req.url);
-    if !is_valid_remote_url(&url) {
-        return Ok((
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "this address needs https:// — plain http:// is accepted only for 127.0.0.1 and localhost" })),
-        )
-            .into_response());
+    if let Err(reason) = check_remote_url(&url) {
+        return Ok(remote_url_refusal(reason));
     }
     let origin = remote_origin(&url);
     let mut roster = load_roster(&state).await;
@@ -4983,12 +5019,8 @@ async fn update_server(
     Json(req): Json<UpdateServerReq>,
 ) -> Result<Response, AppError> {
     let url = normalize_remote_url(&req.url);
-    if !is_valid_remote_url(&url) {
-        return Ok((
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "this address needs https:// — plain http:// is accepted only for 127.0.0.1 and localhost" })),
-        )
-            .into_response());
+    if let Err(reason) = check_remote_url(&url) {
+        return Ok(remote_url_refusal(reason));
     }
     let origin = remote_origin(&url);
     let mut roster = load_roster(&state).await;
@@ -5065,12 +5097,8 @@ async fn probe_remote(
     Json(req): Json<ProbeReq>,
 ) -> Result<Response, AppError> {
     let url = normalize_remote_url(&req.url);
-    if !is_valid_remote_url(&url) {
-        return Ok((
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "this address needs https:// — plain http:// is accepted only for 127.0.0.1 and localhost" })),
-        )
-            .into_response());
+    if let Err(reason) = check_remote_url(&url) {
+        return Ok(remote_url_refusal(reason));
     }
     // A loopback http remote has no cert to probe — trust it as-is.
     if url.starts_with("http://") {
@@ -6969,6 +6997,85 @@ mod tests {
         assert!(h.get().is_some());
         h.lock();
         assert!(h.get().is_none(), "explicit lock zeroizes");
+    }
+
+    #[test]
+    fn a_remote_address_is_https_or_loopback_http_matched_on_the_host() {
+        let check = |raw: &str| check_remote_url(&normalize_remote_url(raw));
+        // Accepted: https anywhere, http on this machine's loopback only.
+        for ok in [
+            "https://rite.example.com",
+            "https://rite.example.com:8443/base",
+            "http://127.0.0.1:8131",
+            "http://127.0.0.1",
+            "http://127.8.9.10:1421",
+            "http://localhost:1421",
+            "http://LOCALHOST",
+            "http://[::1]:1421",
+        ] {
+            assert_eq!(check(ok), Ok(()), "{ok} should be accepted");
+        }
+        // Refused: hosts that only BEGIN like loopback, which a prefix match let through.
+        for bad in [
+            "http://localhost.example.com",
+            "http://localhost.example.com:1421",
+            "http://127.0.0.1.example.com",
+            "http://localhostevil",
+            "http://localhost@evil.example.com",
+            "http://rite.example.com",
+            "http://10.0.0.1:1421",
+            "ftp://rite.example.com",
+            "https://:443",
+        ] {
+            assert_eq!(
+                check(bad),
+                Err(REMOTE_URL_NOT_HTTPS),
+                "{bad} should be refused"
+            );
+        }
+        // No scheme at all is its own message, not a complaint about http.
+        for bare in ["example.com", "rite.example.com:8443", "localhost:1421"] {
+            assert_eq!(check(bare), Err(REMOTE_URL_NO_SCHEME), "{bare}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_routes_answer_a_missing_scheme_with_its_own_message() {
+        let app = build_router(test_state().await);
+        for (method, path) in [
+            (Method::POST, "/api/context/servers"),
+            (Method::POST, "/api/context/probe"),
+            (Method::PATCH, "/api/context/servers/nope"),
+        ] {
+            for (url, want) in [
+                ("example.com", REMOTE_URL_NO_SCHEME),
+                ("http://localhost.example.com", REMOTE_URL_NOT_HTTPS),
+            ] {
+                let res = app
+                    .clone()
+                    .oneshot(
+                        Request::builder()
+                            .method(method.clone())
+                            .uri(path)
+                            .header("host", "127.0.0.1")
+                            .header("content-type", "application/json")
+                            .body(Body::from(json!({ "url": url }).to_string()))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    res.status(),
+                    StatusCode::BAD_REQUEST,
+                    "{method} {path} {url}"
+                );
+                let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let v: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(v["error"], want, "{method} {path} {url}");
+            }
+        }
     }
 
     #[test]
