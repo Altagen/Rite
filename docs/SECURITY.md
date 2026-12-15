@@ -478,8 +478,11 @@ host, a path or a token, so 0.3.2 keeps it where the marks are: sealed in the lo
 or sealed per account on a server (`user_documents`, migration 029). With no vault there
 is no library.
 
-The device's library is moved once, into the first library that opens empty, and then
-removed from the device. Nothing is left to delete by hand.
+The device's library is merged once into the first library that opens, whatever it
+already holds: a snippet with the same name and command is skipped, one with the same name
+and another command is added beside it. The device copy is removed only after the merged
+library is saved, so a second device upgrading later adds its commands rather than
+keeping them on disk where nothing shows them. Nothing is left to delete by hand.
 
 A kept library this build does not read (damaged, or written by a later version) is left
 as it is: shown as unavailable, never written over, and nothing is merged into it.

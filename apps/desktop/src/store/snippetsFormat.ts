@@ -159,7 +159,15 @@ export function importSnippets(current: Snippet[], text: string): ImportResult {
       ((parsed as { kind?: unknown }).kind === EXPORT_KIND ||
         Array.isArray((parsed as { snippets?: unknown }).snippets)));
   if (!known) throw new Error('not-snippets');
-  const incoming = acceptedSnippets(parsed);
+  return mergeSnippets(current, acceptedSnippets(parsed));
+}
+
+/**
+ * `incoming` merged into `current` by the import rule: a row held by name and command is
+ * skipped, a same name with another command is added beside it, nothing past the cap.
+ * Every added row gets a fresh id, so it cannot shadow one already held.
+ */
+export function mergeSnippets(current: Snippet[], incoming: Snippet[]): ImportResult {
   const held = new Set(current.map(sameKey));
   const ids = new Set(current.map((s) => s.id));
   const next = [...current];

@@ -4,8 +4,7 @@ import { test, expect, type Page, type APIRequestContext } from '@playwright/tes
  * The snippets library (0.3.2): the person's, not the device's — kept in the vault,
  * empty until filled, grouped by category, reached by a chord, and moved as a file.
  *
- * Every test starts from an empty document: the bench shares one vault, and the move of
- * a pre-0.3.2 device library only happens into a library that is empty.
+ * Every test starts from an empty document: the bench shares one vault.
  */
 
 const reset = async (request: APIRequestContext) => {
@@ -166,9 +165,64 @@ test("the device's library from before 0.3.2 moves into an empty vault library, 
   await expect(page.getByTestId('sidebar')).toBeVisible({ timeout: 15_000 });
   const dialog = await openByChord(page);
   await expect(dialog.getByTestId('snip-row-old one')).toBeVisible();
-  expect(await stored(request)).toEqual([{ id: 's-old', name: 'old one', command: 'echo old' }]);
+  expect(await stored(request)).toEqual([
+    { id: expect.any(String), name: 'old one', command: 'echo old' },
+  ]);
   // Dropped from the device, so a second vault does not take it again.
   expect(await page.evaluate(() => localStorage.getItem('rite-snippets'))).toBeNull();
+});
+
+test("a second device's library merges into one that already holds snippets", async ({
+  page,
+  request,
+}) => {
+  await reset(request);
+  await request.put('/api/snippets', {
+    data: {
+      value: JSON.stringify({
+        version: 1,
+        snippets: [
+          { id: 's-a', name: 'disk', command: 'df -h' },
+          { id: 's-b', name: 'logs', command: 'journalctl -f' },
+        ],
+      }),
+    },
+  });
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('seeded')) {
+      sessionStorage.setItem('seeded', '1');
+      localStorage.setItem(
+        'rite-snippets',
+        JSON.stringify([
+          // Held already: skipped. Same name, other command: added beside. New: added.
+          { id: 's-a', name: 'disk', command: 'df -h' },
+          { id: 's-x', name: 'disk', command: 'df -i' },
+          { id: 's-b', name: 'up', command: 'uptime' },
+        ]),
+      );
+    }
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('sidebar')).toBeVisible({ timeout: 15_000 });
+  const dialog = await openByChord(page);
+  await expect(dialog.getByTestId('snip-row-up')).toBeVisible();
+  await expect(dialog.getByTestId('snip-row-disk')).toHaveCount(2);
+
+  const kept = await stored(request);
+  expect(kept.map((s) => [s.name, s.command])).toEqual([
+    ['disk', 'df -h'],
+    ['logs', 'journalctl -f'],
+    ['disk', 'df -i'],
+    ['up', 'uptime'],
+  ]);
+  expect(new Set(kept.map((s) => (s as { id: string }).id)).size).toBe(4);
+  expect(await page.evaluate(() => localStorage.getItem('rite-snippets'))).toBeNull();
+
+  // Once: a reload finds nothing left to merge.
+  await page.reload();
+  await expect(page.getByTestId('sidebar')).toBeVisible({ timeout: 15_000 });
+  await openByChord(page);
+  expect(await stored(request)).toHaveLength(4);
 });
 
 test('a kept library this build does not read is left as it is, and not editable', async ({

@@ -33,6 +33,7 @@ import {
   formatSnippets,
   groupedSnippets,
   importSnippets,
+  mergeSnippets,
   readKept,
   snippetMatches,
 } from '../apps/desktop/src/store/snippetsFormat.ts';
@@ -150,6 +151,31 @@ check('a file that is not a snippets file is refused, not read as empty', () => 
   assert.equal(importSnippets([], '{"snippets":[]}').added, 0);
 });
 
+check('a device library merges by the import rule into one that holds snippets', () => {
+  const held = [s(), s({ id: 's-2', name: 'logs', command: 'journalctl -f' })];
+  const device = [
+    s({ id: 's-1' }),
+    s({ id: 's-9', command: 'df -i' }),
+    s({ id: 's-2', name: 'up', command: 'uptime' }),
+  ];
+  const got = mergeSnippets(held, device);
+  assert.equal(got.added, 2);
+  assert.equal(got.skipped, 1);
+  assert.deepEqual(
+    got.next.map((x) => [x.name, x.command]),
+    [
+      ['disk', 'df -h'],
+      ['logs', 'journalctl -f'],
+      ['disk', 'df -i'],
+      ['up', 'uptime'],
+    ],
+  );
+  // A device id never shadows one held.
+  assert.equal(new Set(got.next.map((x) => x.id)).size, 4);
+  const full = Array.from({ length: SNIPPETS_MAX }, (_, i) => s({ id: `f-${i}`, name: `n${i}` }));
+  assert.equal(mergeSnippets(full, [s({ name: 'more' })]).added, 0);
+});
+
 console.log('\ngrouping and search:');
 
 check('categories group folded, sorted, uncategorised last, names sorted', () => {
@@ -186,15 +212,22 @@ check('EMPTY BY DEFAULT: no example commands are shipped', () => {
   assert.doesNotMatch(src, /defaults\s*=|translate\(/);
 });
 
-check('written first, then held; the device library is moved once, then dropped', () => {
+check('written first, then held; the device library is merged once, then dropped', () => {
   const save = src.slice(src.indexOf('const save ='), src.indexOf('const adopt ='));
   const wrote = Math.max(
     ...['await Backend.UserSnippets.set', 'await Backend.Snippets.put'].map((x) => save.indexOf(x)),
   );
   assert.ok(wrote > 0 && wrote < save.indexOf('set({ snippets: next'));
   const from = src.indexOf('const adopt =');
-  const adopt = src.slice(from, src.indexOf('return {', from));
-  assert.ok(adopt.indexOf('await save(old)') < adopt.indexOf('deviceStore.removeItem(DEVICE_KEY)'));
+  const adopt = src.slice(from, src.indexOf('const leaveAlone', from));
+  // Merged whatever the support holds: no early return on a non-empty one.
+  assert.doesNotMatch(adopt, /held\.length/);
+  assert.match(adopt, /mergeSnippets\(held, old\)/);
+  const saved = adopt.indexOf('await save(next)');
+  assert.ok(saved > 0 && saved < adopt.indexOf('deviceStore.removeItem(DEVICE_KEY)'));
+  // A failed save keeps the device key: the catch returns before the removal.
+  const failed = adopt.indexOf('return held;\n    }');
+  assert.ok(failed > saved && failed < adopt.indexOf('deviceStore.removeItem(DEVICE_KEY)'));
   assert.match(src, /await Backend\.UserSnippets\.set\(await seal\(userKey, text\)\)/);
 });
 

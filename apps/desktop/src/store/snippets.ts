@@ -13,8 +13,10 @@
  * EMPTY BY DEFAULT. Four example commands used to appear on first run; a library is the
  * person's own, filled by hand or by importing a file.
  *
- * The device library from before 0.3.2 is moved once into the first support that opens
- * with nothing in it, then dropped from the device.
+ * The device library from before 0.3.2 is merged into the first support that opens, by
+ * the import rule (see `mergeSnippets`), then dropped from the device once that is saved.
+ * Merged whatever the support holds: a second device upgrading later must not keep its
+ * library stranded in `device.json`, where nothing shows it.
  *
  * A KEPT DOCUMENT THAT DOES NOT READ IS NOT EMPTY. Text that is not JSON, or a shape this
  * build does not know (a later `version`), leaves the library read-only: nothing is
@@ -33,6 +35,7 @@ import {
   cleanName,
   formatSnippets,
   importSnippets,
+  mergeSnippets,
   newSnippetId,
   readKept,
   type ImportResult,
@@ -41,7 +44,7 @@ import {
 
 export type { Snippet };
 
-/** Where the library lived before 0.3.2. Read once, to move it. */
+/** Where the library lived before 0.3.2. Read once, to merge it into the support. */
 export const DEVICE_KEY = 'rite-snippets';
 
 function read(text: string): Snippet[] {
@@ -113,14 +116,21 @@ export const useSnippets = create<SnippetsState>((set, get) => {
     set({ snippets: next, support: userKey ? 'account' : 'vault' });
   };
 
-  /** A support that opened empty takes the device's old library, once. */
+  /**
+   * The device's old library merged into the support that opened, once. The device key
+   * goes only after the merge is saved: a failed save keeps it for the next open.
+   */
   const adopt = async (held: Snippet[]): Promise<Snippet[]> => {
-    if (held.length) return held;
     const old = deviceLibrary();
     if (!old.length) return held;
-    await save(old);
+    const { next, added } = mergeSnippets(held, old);
+    try {
+      if (added) await save(next);
+    } catch {
+      return held;
+    }
     deviceStore.removeItem(DEVICE_KEY);
-    return old;
+    return next;
   };
 
   /** A kept document that does not read: shown as no support, and never written. */
