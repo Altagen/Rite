@@ -224,14 +224,13 @@ enum UserEvent {
         token: String,
         path: Option<PathBuf>,
     },
-    /// The page asked to save a file it made (an export). `path` set means the chooser is
-    /// bypassed and the file written there — the hook that keeps this automatable.
+    /// The page asked to save a file it made (an export). Always through the native
+    /// chooser: the page proposes a name, the person picks where it goes.
     SaveFile {
         window: WindowId,
         token: String,
         name: String,
         content: String,
-        path: Option<PathBuf>,
     },
     /// A save the page asked for has finished: `path` is where it was written, `None` when
     /// it was cancelled or failed. The page is waiting on a promise, so it is told either way.
@@ -575,24 +574,14 @@ fn main() -> Result<()> {
                     },
                 ),
             },
-            // A save for the page: written straight away when a test named the path, else
-            // through a chooser off the event loop, like every other dialog here.
+            // A save for the page: through a chooser off the event loop, like every other
+            // dialog here. Never straight to a path the page names.
             Event::UserEvent(UserEvent::SaveFile {
                 window,
                 token,
                 name,
                 content,
-                path,
-            }) => match path {
-                Some(path) => {
-                    let path = write_saved(&path, &content);
-                    let _ = proxy.send_event(UserEvent::FileSaved {
-                        window,
-                        token,
-                        path,
-                    });
-                }
-                None => spawn_file_dialog(
+            }) => spawn_file_dialog(
                     proxy.clone(),
                     DialogKind::SaveForPage {
                         window,
@@ -601,7 +590,6 @@ fn main() -> Result<()> {
                         content,
                     },
                 ),
-            },
             Event::UserEvent(UserEvent::FileSaved {
                 window,
                 token,
@@ -957,7 +945,6 @@ fn handle_ipc(proxy: &EventLoopProxy<UserEvent>, window: WindowId, body: String)
                     token: req.token,
                     name: req.name,
                     content: req.content,
-                    path: req.path,
                 });
             }
         }
@@ -1016,13 +1003,12 @@ struct SaveFileRequest {
     /// The name the chooser proposes. Never a path: the page does not pick the directory.
     name: String,
     content: String,
-    /// Set by a test to skip the native chooser and write here.
-    path: Option<PathBuf>,
 }
 
 /// Decode a `save-file` message. Pure, like [`plan_pick_file`]. No token means no answer;
 /// a proposed name is reduced to its last component, so a page cannot aim the chooser at
-/// another directory by naming `../../x`.
+/// another directory by naming `../../x`. A `path` in the message is ignored: unlike a
+/// pick, a save writes, so the place is only ever the one chosen in the native dialog.
 fn plan_save_file(msg: &serde_json::Value) -> Option<SaveFileRequest> {
     if msg.get("type").and_then(|t| t.as_str()) != Some("save-file") {
         return None;
@@ -1043,11 +1029,6 @@ fn plan_save_file(msg: &serde_json::Value) -> Option<SaveFileRequest> {
         token: token.to_string(),
         name,
         content,
-        path: msg
-            .get("path")
-            .and_then(|p| p.as_str())
-            .filter(|p| !p.is_empty())
-            .map(PathBuf::from),
     })
 }
 
@@ -1974,7 +1955,18 @@ mod tests {
                 token: "s1".to_string(),
                 name: "rite-snippets.json".to_string(),
                 content: "{}".to_string(),
-                path: None,
+            })
+        );
+        // A path in the message is not a way past the chooser: it is not even read.
+        assert_eq!(
+            plan_save_file(&json!({
+                "type": "save-file", "token": "s4", "name": "x.json", "content": "a",
+                "path": "/home/someone/.bashrc",
+            })),
+            Some(SaveFileRequest {
+                token: "s4".to_string(),
+                name: "x.json".to_string(),
+                content: "a".to_string(),
             })
         );
         // A name is a name: the directory part is dropped, so the page cannot aim the chooser.
