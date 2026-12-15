@@ -32,8 +32,13 @@ export interface ShortcutCommand {
   /**
    * The default in a browser tab, when the desktop's cannot reach the page there. Chrome and
    * Firefox keep Ctrl+Tab for their own tabs and never hand it to a page.
+   *
+   * `null` is "no chord in a browser": the browser keeps the desktop's chord, and no other
+   * is worth taking from the shell. The palette still runs the command there, and a chord
+   * can be assigned in Settings, which beats a cheatsheet promising a key that reopens the
+   * browser's own tab instead.
    */
-  browserBinding?: string;
+  browserBinding?: string | null;
 }
 
 /**
@@ -67,6 +72,26 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   { id: 'pane.focusRight', defaultBinding: 'Mod+Alt+ArrowRight' },
   { id: 'pane.focusUp', defaultBinding: 'Mod+Alt+ArrowUp' },
   { id: 'pane.focusDown', defaultBinding: 'Mod+Alt+ArrowDown' },
+  // One pane fills its tab, and the same chord puts the layout back. Mod+Shift+Enter is
+  // iTerm2's "maximize active pane", is bound by neither gnome-terminal, konsole nor
+  // xfce4-terminal, and a shell reads Ctrl+Shift+Enter as a plain Enter, which the Enter
+  // key already sends. Enter is also far from K, U and P, the keys some keyboards drop
+  // Shift on.
+  { id: 'pane.zoom', defaultBinding: 'Mod+Shift+Enter' },
+  // The focused pane trades places with its neighbour on that side. No default: the
+  // natural chord, Ctrl+Alt+Shift+arrow, moves a window to another workspace on GNOME.
+  // The palette has them, a chord can be set in Settings, and a drag onto a pane's
+  // centre does the same with the mouse.
+  { id: 'pane.swapLeft' },
+  { id: 'pane.swapRight' },
+  { id: 'pane.swapUp' },
+  { id: 'pane.swapDown' },
+  // The last closed pane or tab, again: every browser's and editor's chord for reopening
+  // what was just closed, and new tab in gnome-terminal and konsole, whose chords Rite
+  // already does not follow (Ctrl+Shift+W closes a pane here). A browser keeps
+  // Ctrl+Shift+T for its own tabs and never hands it to a page, so the web build ships it
+  // without a chord rather than with one that reopens a browser tab.
+  { id: 'pane.reopen', defaultBinding: 'Mod+Shift+T', browserBinding: null },
   // Locking is a safety reflex — the thing you do when you stand up — and it had no chord
   // at all while four pane commands did. It needs one now that the button moved into the
   // pastille's menu: a keystroke is better than the single click it replaced, and much

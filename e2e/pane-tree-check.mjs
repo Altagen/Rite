@@ -38,7 +38,13 @@ import {
   extractPane,
   reorganizePane,
   paneInDirection,
+  zoomedLeaf,
+  swapPanes,
+  paneSlot,
+  insertAtSlot,
+  mapLeaves,
 } from '../apps/desktop/src/utils/paneTree.ts';
+import { calculateDropZone } from '../apps/desktop/src/utils/dropZone.ts';
 
 const session = (name) => ({ id: `s-${name}`, connectionId: `c-${name}`, connectionName: name });
 const leafIds = (tree) => getAllPanes(tree).map((p) => p.id);
@@ -570,6 +576,212 @@ check('an unknown pane, an empty tree and a lone pane all answer null', () => {
   assert.equal(paneInDirection(null, 'x', 'left'), null);
   assert.equal(paneInDirection(lone, 'nope', 'left'), null);
   assert.equal(paneInDirection(lone, lone.id, 'right'), null);
+});
+
+console.log('\nzoom (the pane a tab shows alone):');
+
+check('a zoom on a leaf of a split names that leaf', () => {
+  const a = createTerminalPane(session('a'), true);
+  const tree = splitPane(a, a.id, 'horizontal', session('b'));
+  const b = getAllPanes(tree)[1];
+  assert.equal(zoomedLeaf(tree, b.id), b);
+  assert.equal(zoomedLeaf(tree, a.id).session.connectionName, 'a');
+});
+
+check('no zoom, a stale id, a split id and a lone pane all read as the whole layout', () => {
+  const a = createTerminalPane(session('a'), true);
+  const tree = splitPane(a, a.id, 'horizontal', session('b'));
+  assert.equal(zoomedLeaf(tree, undefined), null);
+  assert.equal(zoomedLeaf(tree, 'closed-long-ago'), null);
+  assert.equal(zoomedLeaf(tree, tree.id), null, 'a split is not a pane to show alone');
+  // Its last neighbour closed: a lone pane is the layout, so the zoom is simply over.
+  assert.equal(zoomedLeaf(closePane(tree, getAllPanes(tree)[1].id), a.id), null);
+  assert.equal(zoomedLeaf(null, a.id), null);
+});
+
+console.log('\nswap (two panes trade places):');
+
+check('two leaves trade places; the splits, ratios and sessions stay as they were', () => {
+  // a | (b over c), at 0.3 and 0.7.
+  const tree = createSplitPane(
+    'horizontal',
+    leaf('a'),
+    createSplitPane('vertical', leaf('b'), leaf('c'), 0.7),
+    0.3,
+  );
+  const [a, b, c] = getAllPanes(tree);
+  const swapped = swapPanes(tree, a.id, c.id);
+  assert.deepEqual(names(swapped), ['c', 'b', 'a']);
+  // The same nodes, not copies: a node is its session, and nothing reopens.
+  assert.equal(swapped.children[0], c);
+  assert.equal(swapped.children[1].children[1], a);
+  assert.equal(swapped.id, tree.id);
+  assert.equal(swapped.ratio, 0.3);
+  assert.equal(swapped.children[1].id, tree.children[1].id);
+  assert.equal(swapped.children[1].ratio, 0.7);
+  // Twice is nothing.
+  assert.deepEqual(names(swapPanes(swapped, a.id, c.id)), ['a', 'b', 'c']);
+  // Siblings swap too.
+  assert.deepEqual(names(swapPanes(tree, b.id, c.id)), ['a', 'c', 'b']);
+});
+
+check('focus travels with the pane that had it', () => {
+  const a = createTerminalPane(session('a'), true);
+  const tree = splitPane(a, a.id, 'horizontal', session('b'));
+  const [left, right] = getAllPanes(tree);
+  const swapped = swapPanes(tree, left.id, right.id);
+  assert.equal(getFocusedPane(swapped).session.connectionName, 'b');
+  assert.equal(swapped.children[0], getFocusedPane(swapped));
+});
+
+check('a pane with itself, an unknown id or a split id leaves the tree as it was', () => {
+  const tree = createSplitPane(
+    'horizontal',
+    leaf('a'),
+    createSplitPane('vertical', leaf('b'), leaf('c')),
+  );
+  const [a] = getAllPanes(tree);
+  assert.equal(swapPanes(tree, a.id, a.id), tree);
+  assert.equal(swapPanes(tree, a.id, 'nope'), tree);
+  assert.equal(swapPanes(tree, a.id, tree.children[1].id), tree);
+  assert.equal(swapPanes(null, a.id, 'x'), null);
+});
+
+console.log('\nreopen (a closed pane goes back where it was):');
+
+/** The tree's shape and shares, by name, for comparing a tree with its rebuilt self. */
+const shape = (node) =>
+  isLeaf(node)
+    ? node.session.connectionName
+    : { d: node.direction, r: node.ratio, c: node.children.map(shape) };
+
+check('closing any leaf and putting it back at its slot rebuilds the same layout', () => {
+  // (a | b) over (c | (d over e)), each split at its own share.
+  const tree = createSplitPane(
+    'vertical',
+    createSplitPane('horizontal', leaf('a'), leaf('b'), 0.3),
+    createSplitPane(
+      'horizontal',
+      leaf('c'),
+      createSplitPane('vertical', leaf('d'), leaf('e'), 0.8),
+      0.6,
+    ),
+    0.4,
+  );
+  for (const gone of getAllPanes(tree)) {
+    const slot = paneSlot(tree, gone.id);
+    const closed = closePane(tree, gone.id);
+    const back = insertAtSlot(closed, slot, gone);
+    assert.deepEqual(
+      shape(back),
+      shape(tree),
+      `${gone.session.connectionName} came back elsewhere`,
+    );
+  }
+});
+
+check('closes undone newest first rebuild the layout, even when one anchored the other', () => {
+  // a | (b over c). Close a (its anchor is the b/c split), then c (its anchor is b): the
+  // b/c split is gone by then, so a's anchor only exists again once c is back under it.
+  const tree = createSplitPane(
+    'horizontal',
+    leaf('a'),
+    createSplitPane('vertical', leaf('b'), leaf('c'), 0.7),
+    0.3,
+  );
+  const [a, , c] = getAllPanes(tree);
+  const slotA = paneSlot(tree, a.id);
+  const afterA = closePane(tree, a.id);
+  const slotC = paneSlot(afterA, c.id);
+  const afterC = closePane(afterA, c.id);
+  const backC = insertAtSlot(afterC, slotC, c);
+  const backA = insertAtSlot(backC, slotA, a);
+  assert.deepEqual(shape(backA), shape(tree));
+  assert.equal(backA.id, tree.id);
+  assert.equal(backA.children[1].id, tree.children[1].id);
+});
+
+check('a slot whose old split id is taken mints a new one rather than share it', () => {
+  const tree = createSplitPane('horizontal', leaf('a'), leaf('b'));
+  const [a, b] = getAllPanes(tree);
+  const slot = { ...paneSlot(tree, b.id), parentId: tree.id };
+  // The root still holds that id: b goes back beside a under a fresh one.
+  const back = insertAtSlot(tree, { ...slot, anchorId: a.id }, leaf('z'));
+  const ids = [];
+  const walk = (n) => (ids.push(n.id), isLeaf(n) || n.children.forEach(walk));
+  walk(back);
+  assert.equal(new Set(ids).size, ids.length, 'two nodes share an id');
+});
+
+check('the anchor can be a whole group: a pane closed beside a split comes back beside it', () => {
+  // a | (b over c): a's neighbour is the split, and that is what takes its place.
+  const tree = createSplitPane(
+    'horizontal',
+    leaf('a'),
+    createSplitPane('vertical', leaf('b'), leaf('c')),
+    0.25,
+  );
+  const a = getAllPanes(tree)[0];
+  const slot = paneSlot(tree, a.id);
+  assert.deepEqual(
+    { anchor: slot.anchorId, before: slot.before, ratio: slot.ratio, d: slot.direction },
+    { anchor: tree.children[1].id, before: true, ratio: 0.25, d: 'horizontal' },
+  );
+});
+
+check('a lone pane has no slot, and a slot whose anchor left changes nothing', () => {
+  const a = leaf('a');
+  assert.equal(paneSlot(a, a.id), null);
+  const tree = splitPane(
+    createTerminalPane(session('x'), true),
+    'nope',
+    'horizontal',
+    session('y'),
+  );
+  const slot = {
+    anchorId: 'gone',
+    parentId: 'p',
+    direction: 'horizontal',
+    before: false,
+    ratio: 0.5,
+  };
+  assert.equal(insertAtSlot(tree, slot, leaf('z')), tree);
+  assert.equal(insertAtSlot(null, slot, leaf('z')), null);
+});
+
+check('mapLeaves rewrites every leaf and keeps every split', () => {
+  const tree = createSplitPane(
+    'horizontal',
+    leaf('a'),
+    createSplitPane('vertical', leaf('b'), leaf('c'), 0.7),
+  );
+  const upper = mapLeaves(tree, (l) => ({
+    ...l,
+    session: { ...l.session, connectionName: l.session.connectionName.toUpperCase() },
+  }));
+  assert.deepEqual(names(upper), ['A', 'B', 'C']);
+  assert.equal(upper.children[1].id, tree.children[1].id);
+  assert.equal(upper.children[1].ratio, 0.7);
+  assert.equal(
+    mapLeaves(null, (l) => l),
+    null,
+  );
+});
+
+console.log('\ndrop zones (where a dragged pane lands):');
+
+check('the middle of a pane swaps; near an edge cuts it on that side', () => {
+  assert.equal(calculateDropZone(50, 50, 100, 100), 'center');
+  assert.equal(calculateDropZone(30, 70, 100, 100), 'center');
+  assert.equal(calculateDropZone(50, 10, 100, 100), 'top');
+  assert.equal(calculateDropZone(50, 90, 100, 100), 'bottom');
+  assert.equal(calculateDropZone(10, 50, 100, 100), 'left');
+  assert.equal(calculateDropZone(90, 50, 100, 100), 'right');
+  // The edge band is a quarter of each dimension, so a wide pane keeps wide edges.
+  assert.equal(calculateDropZone(240, 500, 1000, 1000), 'left');
+  assert.equal(calculateDropZone(260, 500, 1000, 1000), 'center');
+  // Exactly on the band's border is still an edge: the centre is strictly inside.
+  assert.equal(calculateDropZone(25, 50, 100, 100), 'left');
 });
 
 console.log(failures === 0 ? '\npane tree: all checks passed' : `\npane tree: ${failures} FAILED`);

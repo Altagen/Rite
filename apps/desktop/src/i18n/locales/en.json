@@ -421,7 +421,8 @@
     "dropLeft": "Drop left",
     "dropRight": "Drop right",
     "dropTop": "Drop above",
-    "dropBottom": "Drop below"
+    "dropBottom": "Drop below",
+    "dropSwap": "Swap panes"
   },
   "pf": {
     "title": "Port forwarding",
@@ -635,6 +636,30 @@
         "focusDown": {
           "label": "Focus the pane below",
           "description": "Moves the keyboard to the pane below the focused one."
+        },
+        "zoom": {
+          "label": "Zoom pane",
+          "description": "The focused pane fills its tab; again, the layout comes back as it was."
+        },
+        "swapLeft": {
+          "label": "Swap with the pane on the left",
+          "description": "Trades places with the neighbour on the left, sessions and all."
+        },
+        "swapRight": {
+          "label": "Swap with the pane on the right",
+          "description": "Trades places with the neighbour on the right, sessions and all."
+        },
+        "swapUp": {
+          "label": "Swap with the pane above",
+          "description": "Trades places with the neighbour above, sessions and all."
+        },
+        "swapDown": {
+          "label": "Swap with the pane below",
+          "description": "Trades places with the neighbour below, sessions and all."
+        },
+        "reopen": {
+          "label": "Reopen closed pane",
+          "description": "The last closed pane or tab, back where it was, as a new session on the same target."
         }
       },
       "vault": {
@@ -1069,6 +1094,7 @@
     "editConfig": "Edit Configuration",
     "errLocalTerm": "Failed to create local terminal",
     "errSplitTerm": "Failed to create terminal for split",
+    "errReopen": "The closed pane could not be reopened",
     "closeCollection": "Close collection",
     "serverInstance": "Server instance",
     "selectShell": "Select default shell",
@@ -1266,6 +1292,8 @@
     "dragPane": "Drag to reorganize pane",
     "reconnect": "Reconnect",
     "detach": "Detach to new tab",
+    "zoom": "Zoom pane ({chord})",
+    "unzoom": "Restore layout ({chord})",
     "snippets": "Snippets",
     "closeTerminal": "Close terminal",
     "dismiss": "Close",
@@ -1529,7 +1557,9 @@
     "broadcast": "Broadcast typing to this tab's panes",
     "broadcastStop": "Stop broadcasting",
     "broadcasting": "Broadcasting",
-    "broadcastingWhy": "Every keystroke reaches this tab's panes — click to stop"
+    "broadcastingWhy": "Every keystroke reaches this tab's panes — click to stop",
+    "zoomed": "Zoomed",
+    "zoomedWhy": "One pane fills this tab, the others are hidden — click to restore"
   },
   "members": {
     "addFromTeam": "Add from team:",
