@@ -145,13 +145,40 @@ export function CollectionsPanel() {
     });
 
   // The colour is written when the picker comes to rest, not on every step of a drag:
-  // each write re-seals the header. The field shows the draft meanwhile.
+  // each write re-seals the header. The field shows the draft meanwhile, and only until
+  // the write settles: a failed one must not leave an unsaved colour on screen.
+  //
+  // ONE WRITE AT A TIME, THE LAST PICK ONLY. Each write reads the header and seals it
+  // back, so two in flight could land out of order; they are chained, and one superseded
+  // while it waited is dropped.
   const [colourDraft, setColourDraft] = useState<{ id: string; color: string } | null>(null);
   const colourTimer = useRef<number | undefined>(undefined);
+  const colourLatest = useRef<{ id: string; color: string } | null>(null);
+  const colourWrites = useRef<Promise<void>>(Promise.resolve());
   const pickColour = (id: string, color: string) => {
-    setColourDraft({ id, color });
+    const draft = { id, color };
+    colourLatest.current = draft;
+    setColourDraft(draft);
     window.clearTimeout(colourTimer.current);
-    colourTimer.current = window.setTimeout(() => patchHeader(id, { color }), 400);
+    colourTimer.current = window.setTimeout(() => {
+      colourWrites.current = colourWrites.current.then(async () => {
+        if (colourLatest.current !== draft) return;
+        setError(null);
+        try {
+          if (!publicKey || !privateKey) throw new Error('session keys unavailable');
+          const { metaKey, header: h } = await readCollectionHeader(id, publicKey, privateKey);
+          await writeCollectionHeader(id, metaKey, { ...h, color });
+          await refresh();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : t('coll.errAction'));
+        } finally {
+          if (colourLatest.current === draft) {
+            colourLatest.current = null;
+            setColourDraft(null);
+          }
+        }
+      });
+    }, 400);
   };
 
   const saveOffer = () =>
