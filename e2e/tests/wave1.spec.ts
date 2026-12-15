@@ -195,6 +195,7 @@ test('the dashboard card starts and stops a forward inline', async ({ page, requ
 });
 
 test('a snippet runs in the focused pane', async ({ page, request }) => {
+  await request.put('/api/snippets', { data: { value: '' } });
   // Connecting by double-click is a setting, off by default.
   await request.put('/api/settings/double_click_connect', { data: { value: 'true' } });
   await machine(request, { name: 'e2e-snippets' });
@@ -207,15 +208,21 @@ test('a snippet runs in the focused pane', async ({ page, request }) => {
     timeout: 20_000,
   });
 
-  await page.getByTitle('Snippets', { exact: true }).click();
+  // The pane's button says what a snippet IS, not only its name: layouts, presets and
+  // snippets were taken for one another.
+  const snipButton = page.getByTestId('pane-snippets').first();
+  await expect(snipButton).toHaveAttribute('title', 'Snippets — Command to send into an open pane');
+  await snipButton.click();
   const dialog = page.getByRole('dialog', { name: 'Snippets' });
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByTestId('what-snippets')).toHaveText('Command to send into an open pane');
 
+  await dialog.getByTestId('snip-new').click();
   await dialog.getByLabel('Name').fill('e2e-hello');
   await dialog.getByLabel(/Command/).fill('echo RITE_SNIPPET_OK');
   await dialog.getByRole('button', { name: 'Add', exact: true }).click();
 
-  // The library ships with a few defaults, so act on our own row, not the first.
+  // The library is the vault's and other tests write to it, so act on our own row.
   const row = dialog.locator('li').filter({ hasText: 'e2e-hello' });
   await expect(row).toHaveCount(1);
   // Running types the command into the pane and presses Enter for you.
@@ -229,6 +236,10 @@ test('a snippet runs in the focused pane', async ({ page, request }) => {
   await page.getByTestId('split-more').first().click();
   const splitMenu = page.getByRole('menu');
   await expect(splitMenu).toContainText('Snippets');
+  await expect(splitMenu.getByRole('button', { name: /e2e-hello/ })).toHaveAttribute(
+    'title',
+    'Command to send into an open pane',
+  );
   await splitMenu.getByText('e2e-hello', { exact: true }).click();
   await expect(page.locator('.xterm-screen')).toHaveCount(2, { timeout: 20_000 });
   // Found by content: a split puts the new pane beside the one it divided, so the
@@ -455,9 +466,14 @@ test('settings shows one section at a time, chosen from the rail', async ({ page
   await page.getByTestId('settings-nav-splits').click();
   await expect(page.getByTestId('open-splits-settings')).toBeVisible();
   await expect(page.getByTestId('open-layouts-settings')).toBeHidden();
+  // Each says what it IS under its title, in one line — the two were taken for one
+  // another, and for snippets.
+  const what = page.locator('section:not([hidden])').getByTestId('settings-what');
+  await expect(what).toHaveText('Starting command of a new pane');
   await page.getByTestId('settings-nav-layouts').click();
   await expect(page.getByTestId('open-layouts-settings')).toBeVisible();
   await expect(page.getByTestId('open-splits-settings')).toBeHidden();
+  await expect(what).toHaveText('Panes and their sessions, opened together');
 
   // No footer. Everything here applies as it is changed, so there is nothing to
   // confirm and nothing to cancel — see the auto-lock test below for what the Save
@@ -1323,4 +1339,27 @@ test('editing a preset leaves the rest of the document as it was typed', async (
   expect(text, 'the pane went with it').toContain('command = "htop"');
   expect(text, 'the terminal section was rewritten away').toContain('copyMode = "select"');
   expect(text, "somebody's comment was rewritten away").toContain('# a comment somebody typed');
+});
+
+/** The three one-line descriptions exist in both locales, each once, under one key. */
+test('layouts, presets and snippets each say what they are, in both locales', () => {
+  const want = {
+    en: {
+      layouts: 'Panes and their sessions, opened together',
+      presets: 'Starting command of a new pane',
+      snippets: 'Command to send into an open pane',
+    },
+    fr: {
+      layouts: 'Panneaux et leurs sessions, ouverts ensemble',
+      presets: "Commande de départ d'un nouveau panneau",
+      snippets: 'Commande à envoyer dans un panneau ouvert',
+    },
+  };
+  for (const [lang, words] of Object.entries(want)) {
+    const json = JSON.parse(readFileSync(`apps/desktop/src/i18n/locales/${lang}.json`, 'utf8')) as {
+      what: Record<string, string>;
+    };
+    for (const [key, text] of Object.entries(words))
+      expect(json.what[key], `${lang} ${key}`).toBe(text);
+  }
 });

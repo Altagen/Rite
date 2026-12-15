@@ -27,12 +27,14 @@
  * one word looks the same on every machine and in every vault with nothing kept in step.
  */
 
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { useTranslation } from '../i18n/i18n';
 import {
   LABELS_MAX,
   acceptedUpTo,
+  darkText,
   labelColor,
+  withLabel,
   type LabelOffer,
   type LabelScope,
   type VocabWord,
@@ -94,16 +96,31 @@ export function LabelChip({
   // expression as something on screen — the right default, and right everywhere on this
   // component but here, where it is a handle for a test.
   const id = testId ?? [scope, `label-${label.toLowerCase()}`].filter(Boolean).join('-');
+  // `key::value` is one scoped label: the key on the label's colour, the value on the
+  // surface, both inside a ring of that colour. Split at the LAST `::`, so a value may not
+  // hold one but a key may (`team::infra::db` is the key `team::infra`).
+  const cut = label.lastIndexOf('::');
+  const key = cut > 0 ? label.slice(0, cut) : label;
+  const value = cut > 0 ? label.slice(cut + 2) : null;
+  const size = small ? 'text-[10px] leading-4' : 'text-[11px] leading-[18px]';
+  // The colour reaches the classes through one variable: one style prop, whatever the shape.
+  const vars = { '--label': color } as CSSProperties;
   return (
     <span
-      className={`inline-flex max-w-full items-center gap-1 truncate rounded-full border px-1.5 ${
-        small ? 'text-[10px]' : 'text-[11px]'
-      }`}
-      style={{ borderColor: color, color }}
+      className={`inline-flex max-w-full items-stretch overflow-hidden rounded-full font-medium shadow-[inset_0_0_0_1.5px_var(--label)] ${size}`}
+      style={vars}
       title={scope ? `${label} — ${t(SCOPE_KEY[scope])}` : label}
       data-testid={id}
+      data-text={darkText(color) ? 'dark' : 'light'}
     >
-      {label}
+      <span
+        className={`truncate bg-[var(--label)] px-2 ${darkText(color) ? 'text-neutral-900' : 'text-white'}`}
+      >
+        {key}
+      </span>
+      {value !== null && (
+        <span className="truncate bg-background pl-1.5 pr-2 text-foreground">{value}</span>
+      )}
     </span>
   );
 }
@@ -213,8 +230,10 @@ export function LabelField({
   const toggle = (label: string) => {
     if (folded.includes(label.toLowerCase())) {
       put(labels.filter((l) => l.toLowerCase() !== label.toLowerCase()));
-    } else if (!full) {
-      put([...labels, label]);
+    } else {
+      // A replacement within a scope does not grow the list, so it is allowed when full.
+      const next = withLabel(labels, label);
+      if (next.length <= LABELS_MAX) put(next);
     }
   };
 
@@ -337,7 +356,7 @@ export function LabelField({
                     // A row that cannot be turned on says so by being dim, not by being
                     // absent: the word is still in the vocabulary and the reason is the
                     // count above, which is on screen.
-                    disabled={!on && full}
+                    disabled={!on && withLabel(labels, v.label).length > LABELS_MAX}
                     onClick={() => toggle(v.label)}
                     className="flex w-full items-center gap-2 px-2 py-1.5 text-left hover:bg-muted disabled:opacity-40"
                     data-testid={`${testPrefix}-row-${v.label.toLowerCase()}`}

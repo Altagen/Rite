@@ -839,6 +839,7 @@ pub fn build_router(state: ServerState) -> Router {
         // Layouts (docs/LAYOUTS.md): what opens when you sit down.
         .route("/api/layouts", get(get_layouts).put(put_layouts))
         .route("/api/marks", get(get_marks).put(put_marks))
+        .route("/api/snippets", get(get_snippets).put(put_snippets))
         // Local-vault collections (ADR 0018): collections, their machines and their
         // boards, all decrypted in rite-core with the master key. Plaintext over
         // loopback to the local webview, which never receives credentials — the
@@ -892,6 +893,10 @@ pub fn build_router(state: ServerState) -> Router {
             get(get_user_layouts).put(set_user_layouts),
         )
         .route("/api/user/marks", get(get_user_marks).put(set_user_marks))
+        .route(
+            "/api/user/snippets",
+            get(get_user_snippets).put(set_user_snippets),
+        )
         .route("/api/ssh-config/default-path", get(default_ssh_config_path))
         .route("/api/ssh-config/parse", post(parse_ssh_config))
         .route("/api/ssh/host-key/accept", post(accept_host_key))
@@ -4149,15 +4154,35 @@ async fn marks_support(state: &ServerState) -> MarksSupport {
 }
 
 async fn get_marks(State(state): State<ServerState>) -> Result<Json<Value>, AppError> {
-    match marks_support(&state).await {
+    get_vault_document(&state, rite_core::vault_documents::MARKS).await
+}
+
+async fn put_marks(
+    State(state): State<ServerState>,
+    Json(req): Json<ValueReq>,
+) -> Result<StatusCode, AppError> {
+    put_vault_document(&state, rite_core::vault_documents::MARKS, &req.value).await
+}
+
+/// The snippets library: the same supports as the marks, for the same reason. A command a
+/// person saved can name a host, a path or a token, so it is kept in a vault or nowhere.
+async fn get_snippets(State(state): State<ServerState>) -> Result<Json<Value>, AppError> {
+    get_vault_document(&state, rite_core::vault_documents::SNIPPETS).await
+}
+
+async fn put_snippets(
+    State(state): State<ServerState>,
+    Json(req): Json<ValueReq>,
+) -> Result<StatusCode, AppError> {
+    put_vault_document(&state, rite_core::vault_documents::SNIPPETS, &req.value).await
+}
+
+/// Read one of a person's documents from the local vault. See [`marks_support`].
+async fn get_vault_document(state: &ServerState, name: &str) -> Result<Json<Value>, AppError> {
+    match marks_support(state).await {
         MarksSupport::Account => Ok(Json(json!({ "text": null, "path": null }))),
         MarksSupport::Vault(key) => {
-            let text = rite_core::vault_documents::get(
-                state.db.pool(),
-                &key,
-                rite_core::vault_documents::MARKS,
-            )
-            .await?;
+            let text = rite_core::vault_documents::get(state.db.pool(), &key, name).await?;
             // Nothing written yet is the normal state of a fresh vault; `null` is reserved
             // for "there is no support here", which the client reads as a refusal.
             Ok(Json(
@@ -4170,22 +4195,18 @@ async fn get_marks(State(state): State<ServerState>) -> Result<Json<Value>, AppE
     }
 }
 
-async fn put_marks(
-    State(state): State<ServerState>,
-    Json(req): Json<ValueReq>,
+/// Write one of a person's documents to the local vault. See [`marks_support`].
+async fn put_vault_document(
+    state: &ServerState,
+    name: &str,
+    value: &str,
 ) -> Result<StatusCode, AppError> {
-    match marks_support(&state).await {
+    match marks_support(state).await {
         // A shared instance has no file to write and must not put this in a table it can
-        // read: there the marks ride as a sealed blob at `/api/user/marks`.
+        // read: there the document rides as a sealed blob under `/api/user/`.
         MarksSupport::Account => Ok(StatusCode::NOT_FOUND),
         MarksSupport::Vault(key) => {
-            rite_core::vault_documents::set(
-                state.db.pool(),
-                &key,
-                rite_core::vault_documents::MARKS,
-                &req.value,
-            )
-            .await?;
+            rite_core::vault_documents::set(state.db.pool(), &key, name, value).await?;
             Ok(StatusCode::NO_CONTENT)
         }
         // Nothing to seal with, so nothing is written. The screen does not offer the
@@ -4429,6 +4450,39 @@ async fn set_user_marks(
     Json(req): Json<VaultBlobReq>,
 ) -> Result<StatusCode, AppError> {
     rite_core::marks_store::set(state.db.pool(), &user.id, &req.blob).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The account's snippets library, sealed under the user's key like the marks.
+async fn get_user_snippets(
+    State(state): State<ServerState>,
+    Extension(user): Extension<Arc<User>>,
+) -> Result<Json<Value>, AppError> {
+    let row = rite_core::user_documents::get(
+        state.db.pool(),
+        &user.id,
+        rite_core::user_documents::SNIPPETS,
+    )
+    .await?;
+    let (blob, updated_at) = match row {
+        Some((blob, at)) => (Some(blob), Some(at)),
+        None => (None, None),
+    };
+    Ok(Json(json!({ "blob": blob, "updatedAt": updated_at })))
+}
+
+async fn set_user_snippets(
+    State(state): State<ServerState>,
+    Extension(user): Extension<Arc<User>>,
+    Json(req): Json<VaultBlobReq>,
+) -> Result<StatusCode, AppError> {
+    rite_core::user_documents::set(
+        state.db.pool(),
+        &user.id,
+        rite_core::user_documents::SNIPPETS,
+        &req.blob,
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -7391,6 +7445,27 @@ mod tests {
             StatusCode::NOT_FOUND,
             "a mark has nowhere to go, so the route says so instead of writing a file"
         );
+
+        // The snippets library is the same decision: a saved command is kept in a vault.
+        let read = ask(app.clone(), Method::GET, "/api/snippets", "").await;
+        assert_eq!(read.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(read.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let payload: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            payload["text"],
+            Value::Null,
+            "no support, not an empty library"
+        );
+        let wrote = ask(
+            app.clone(),
+            Method::PUT,
+            "/api/snippets",
+            r#"{"value":"{\"version\":1,\"snippets\":[]}"}"#,
+        )
+        .await;
+        assert_eq!(wrote.status(), StatusCode::NOT_FOUND);
 
         // The vocabulary is the same decision: a word is declared in a vault, and there
         // is none here to declare it in.

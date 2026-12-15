@@ -65,6 +65,8 @@ export interface MachineOpts {
   jump?: string | null;
   folder?: string | null;
   forwards?: { forwardType: string; localPort: number; remoteHost: string; remotePort: number }[];
+  /** `#rrggbb`, or none. */
+  color?: string | null;
 }
 
 /** Add a machine to a collection; returns its item id (what the UI addresses it by). */
@@ -89,7 +91,7 @@ export async function createMachine(
         : o.needsPassword
           ? { type: 'password' }
           : { type: 'password', password: o.password ?? SSH.password },
-      color: null,
+      color: o.color ?? null,
       icon: null,
       folder: o.folder ?? null,
       notes: null,

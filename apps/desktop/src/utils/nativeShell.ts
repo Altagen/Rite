@@ -111,6 +111,41 @@ export function pickNativeFile(title?: string): Promise<string | null> {
   });
 }
 
+/**
+ * Save a file the page made (an export), resolving with where it went, or `null` when it
+ * was cancelled or could not be written.
+ *
+ * The desktop window does not handle a browser download, so the shell raises a "save as"
+ * chooser and writes the file itself. In a browser this is a download, which says nothing
+ * back: it resolves `name`.
+ */
+export function saveTextFile(name: string, content: string): Promise<string | null> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  const ipc = window.ipc;
+  if (!ipc) {
+    const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return Promise.resolve(name);
+  }
+  const token = `save-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  return new Promise((resolve) => {
+    const onSaved = (e: Event) => {
+      const detail = (e as CustomEvent<{ token?: string; path?: string | null }>).detail;
+      if (!detail || detail.token !== token) return;
+      window.removeEventListener('rite-file-saved', onSaved);
+      resolve(detail.path ?? null);
+    };
+    window.addEventListener('rite-file-saved', onSaved);
+    ipc.postMessage(JSON.stringify({ type: 'save-file', token, name, content }));
+  });
+}
+
 /** The default path a new vault would be written to (shell-injected), for the create dialog. */
 export function suggestedVaultPath(): string | undefined {
   return typeof window !== 'undefined' ? window.__RITE_SUGGESTED_VAULT_PATH__ : undefined;

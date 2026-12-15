@@ -45,7 +45,11 @@ export function SplitMenu({ onSplitWith, direction, onConfigure, onClose }: Prop
   // No workspace to read, no preset library to configure: the plain split and the
   // snippets are all this menu has to offer then (ADR 0023, 0027).
   const hasWorkspaceFile = useLayouts((s) => s.available);
-  const { snippets } = useSnippets();
+  const { snippets, load: loadSnippets } = useSnippets();
+  // Read on open, like the library: it can have changed in another window.
+  useEffect(() => {
+    void loadSnippets();
+  }, [loadSnippets]);
   const ref = useRef<HTMLDivElement>(null);
 
   // Click anywhere else, or press Escape, and the menu is gone — a popover that
@@ -68,10 +72,18 @@ export function SplitMenu({ onSplitWith, direction, onConfigure, onClose }: Prop
     void onSplitWith(direction, target);
   };
 
-  const row = (key: string, label: string, sub: string | null, onClick: () => void) => (
+  // `title` says what the row IS — a preset and a snippet look alike in this list.
+  const row = (
+    key: string,
+    label: string,
+    sub: string | null,
+    onClick: () => void,
+    title?: string,
+  ) => (
     <button
       key={key}
       onClick={onClick}
+      title={title}
       className="w-full rounded px-3 py-2 text-left hover:bg-muted transition-colors"
     >
       <div className="text-sm font-medium text-foreground">{label}</div>
@@ -79,8 +91,11 @@ export function SplitMenu({ onSplitWith, direction, onConfigure, onClose }: Prop
     </button>
   );
 
-  const heading = (text: string) => (
-    <div className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+  const heading = (text: string, title?: string) => (
+    <div
+      title={title}
+      className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground"
+    >
       {text}
     </div>
   );
@@ -93,22 +108,32 @@ export function SplitMenu({ onSplitWith, direction, onConfigure, onClose }: Prop
       aria-label={t('split.menu')}
     >
       {row('plain', t('split.plain'), null, () => run(PLAIN_PRESET))}
-      {presets.map((p) => row(p.id, p.name, p.command || null, () => run(p)))}
+      {presets.map((p) => row(p.id, p.name, p.command || null, () => run(p), t('what.presets')))}
 
-      {snippets.length > 0 && heading(t('split.snippets'))}
+      {snippets.length > 0 && heading(t('split.snippets'), t('what.snippets'))}
       {snippets.map((s) =>
-        row(s.id, s.name, s.command.split('\n')[0], () =>
-          run({ name: s.name, command: s.command }),
+        row(
+          s.id,
+          s.name,
+          s.command.split('\n')[0],
+          () => run({ name: s.name, command: s.command }),
+          t('what.snippets'),
         ),
       )}
 
       {hasWorkspaceFile && (
         <>
           <div className="my-1 border-t border-border" />
-          {row('configure', t('split.configure'), null, () => {
-            onClose();
-            onConfigure();
-          })}
+          {row(
+            'configure',
+            t('split.configure'),
+            null,
+            () => {
+              onClose();
+              onConfigure();
+            },
+            t('what.presets'),
+          )}
         </>
       )}
     </div>

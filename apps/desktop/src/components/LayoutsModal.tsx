@@ -88,6 +88,9 @@ export function LayoutsModal({ onClose, connections, libraryReadable }: Props) {
 
         <div className="flex-none border-b border-border px-4 py-3 pr-12">
           <div className="text-sm font-medium">{t('layouts.title')}</div>
+          <div className="text-xs text-foreground/80" data-testid="what-layouts">
+            {t('what.layouts')}
+          </div>
           <div className="text-xs text-muted-foreground">{t('layouts.subtitle')}</div>
         </div>
 

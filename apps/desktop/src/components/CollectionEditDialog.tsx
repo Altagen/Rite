@@ -19,7 +19,8 @@ import {
 import { escrowForCreate } from '../utils/adminGroup';
 import { readCollectionHeader, writeCollectionHeader } from '../utils/collectionHeader';
 import { useTranslation } from '../i18n/i18n';
-import { COLLECTION_SWATCHES } from '../theme/swatches';
+import { SUGGESTED_SWATCHES } from '../theme/swatches';
+import { SwatchGrid } from './SwatchGrid';
 
 export function CollectionEditDialog({
   collectionId,
@@ -58,7 +59,7 @@ export function CollectionEditDialog({
   const { publicKey, privateKey } = useServerSession();
   const { t } = useTranslation();
   const [name, setName] = useState(initialName ?? '');
-  const [color, setColor] = useState(initialColor ?? COLLECTION_SWATCHES[0]);
+  const [color, setColor] = useState(initialColor ?? SUGGESTED_SWATCHES[0]);
   // Active health-check for this collection (owner setting). Off ⇒ hc=false in the sealed header.
   const [hcOn, setHcOn] = useState(initialHc !== false);
   const [error, setError] = useState<string | null>(null);
@@ -148,17 +149,15 @@ export function CollectionEditDialog({
         />
 
         <label className="mb-1 block text-sm font-medium">{t('dlg.colour')}</label>
-        <div className="mb-5 flex flex-wrap gap-2">
-          {COLLECTION_SWATCHES.map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => setColor(c)}
-              className={`h-7 w-7 rounded-full ${color === c ? 'ring-2 ring-foreground ring-offset-2 ring-offset-card' : ''}`}
-              style={{ backgroundColor: c }}
-              aria-label={t('dlg.colourAria', { hex: c })}
-            />
-          ))}
+        {/* The shared picker, as a machine's and a folder's: any colour, a stored one
+            outside the suggestions shows in the field with nothing marked. */}
+        <div className="mb-5">
+          <SwatchGrid
+            palette={SUGGESTED_SWATCHES}
+            value={color}
+            onPick={setColor}
+            testPrefix="collection-colour"
+          />
         </div>
 
         {/* Active health-check opt-out for the whole collection (ADR 0017). Passive "last seen" is

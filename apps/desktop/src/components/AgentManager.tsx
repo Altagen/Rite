@@ -50,9 +50,10 @@ import {
 import { agentBlockedReason, agentVerdict } from '../utils/agentPolicy';
 import { useMarks, type Mark } from '../store/marks';
 import { LabelChip, LabelField, type LabelOffer } from './Labels';
+import { cleanTab, TAB_MAX } from '../store/marksFormat';
 import type { VocabWord } from '../store/labelsFormat';
 import { keepAnswer, readAnswers, type Answer } from '../store/agentAnswers';
-import { MACHINE_SWATCHES } from '../theme/swatches';
+import { SUGGESTED_SWATCHES } from '../theme/swatches';
 import { SwatchGrid } from './SwatchGrid';
 import { askConfirm } from '../utils/confirmPrompt';
 import {
@@ -108,15 +109,11 @@ interface Row {
 }
 
 /**
- * The colours a mark can wear: the machine palette, not one of this screen's own.
- *
- * Eight components grew their own hex array for the same job once and nothing made them
- * agree (#396); `e2e/swatch-palette-check.mjs` is what stops the ninth. A mark sits
- * beside a machine's own swatch in the same window, so it is that palette — a list
- * rather than a picker, because a mark is a way of finding a conversation again at a
- * glance and nine colours told apart across a grid beat sixteen million that are not.
+ * The colours a mark is offered: the same suggestions as a machine's, not this screen's
+ * own (#396; `e2e/swatch-palette-check.mjs` stops a ninth array). Any `#rrggbb` is still
+ * accepted in the field — the suggestions are the short way to a colour that reads.
  */
-const MARK_COLORS = MACHINE_SWATCHES;
+const MARK_COLORS = SUGGESTED_SWATCHES;
 
 interface Props {
   /** Every machine this context can reach. */
@@ -143,6 +140,8 @@ interface Props {
     conv: DiscoveredConversation,
     /** Where to reopen it. Absent means wherever the channel lands, as before 0.2.10. */
     cwd?: string,
+    /** The tab's name. Absent, the tool's. */
+    tabName?: string,
   ) => void;
   /**
    * Start a conversation: the tool, and where it works. A null machine is this computer,
@@ -351,6 +350,8 @@ export function AgentManager({
         r.adapter,
         r.conv,
         cwd,
+        // Every resume names its tab the same way, from a card, a row or the detail.
+        r.mark?.tab || r.mark?.name || undefined,
       ),
     [connections, onResume],
   );
@@ -552,6 +553,21 @@ export function AgentManager({
   }, [answer, answers, onAll, machineId, marks]);
 
   /**
+   * The open detail's row AS IT IS NOW, not as it was when it was opened: a name or a tab
+   * name saved from the detail must reach its Resume, which read the snapshot before.
+   */
+  const openRow = useMemo(
+    () =>
+      open1 &&
+      (rows.find(
+        (r) =>
+          r.on === open1.on && r.adapter.id === open1.adapter.id && r.conv.id === open1.conv.id,
+      ) ??
+        open1),
+    [open1, rows],
+  );
+
+  /**
    * THREE FILTERS AND NO SECOND GROUPING, which is a decision rather than a shortcut.
    *
    * The band per CLI is the structure of the page. Claude Code Desktop offers "group by
@@ -706,7 +722,7 @@ export function AgentManager({
           vocabulary={vocabulary}
           declare={declareFor?.(renaming.on)}
           onClose={() => setRenaming(null)}
-          onSave={(name, color, labels) => {
+          onSave={(name, color, labels, tab) => {
             // Neither a name nor a label takes the mark away rather than writing an entry
             // that says nothing — the same gesture as the Clear button, from the keyboard.
             // `renaming.on`, not the machine being looked at: under `@all` a row can come
@@ -714,7 +730,9 @@ export function AgentManager({
             // conversation that machine does not hold.
             const key = { machine: renaming.on, tool: renaming.adapter.id, id: renaming.conv.id };
             void setMark(
-              name || labels.length ? { ...key, name, color, labels } : { ...key, name: null },
+              name || labels.length || tab
+                ? { ...key, name, color, labels, tab }
+                : { ...key, name: null },
             );
             setRenaming(null);
           }}
@@ -984,27 +1002,29 @@ export function AgentManager({
             </div>
           )}
         </div>
-        {open1 && (
+        {openRow && (
           <Detail
             // Keyed by the conversation, so opening a second one starts its panel over
             // rather than carrying the first one's unfolded prompt into it.
-            key={`${open1.on}:${open1.adapter.id}:${open1.conv.id}`}
-            row={open1}
-            on={nameOf(open1.on)}
+            key={`${openRow.on}:${openRow.adapter.id}:${openRow.conv.id}`}
+            row={openRow}
+            on={nameOf(openRow.on)}
             onClose={() => setOpen1(null)}
-            onResume={(cwd) => resume(open1, cwd)}
-            onRename={canEnrich ? () => setRenaming(open1) : undefined}
-            onDelete={canEnrich && canRemove(open1) ? () => void remove(open1) : undefined}
-            readFacts={() => readFacts(open1)}
-            readContext={(cwd) => readContext(open1, cwd)}
+            onResume={(cwd) => resume(openRow, cwd)}
+            onRename={canEnrich ? () => setRenaming(openRow) : undefined}
+            onDelete={canEnrich && canRemove(openRow) ? () => void remove(openRow) : undefined}
+            readFacts={() => readFacts(openRow)}
+            readContext={(cwd) => readContext(openRow, cwd)}
             openFile={(path) =>
               onOpenFile(
-                open1.on === LOCAL ? null : (connections.find((c) => c.id === open1.on) ?? null),
+                openRow.on === LOCAL
+                  ? null
+                  : (connections.find((c) => c.id === openRow.on) ?? null),
                 path,
               )
             }
             declared={declared}
-            deleting={removing === `${open1.on}:${open1.adapter.id}:${open1.conv.id}`}
+            deleting={removing === `${openRow.on}:${openRow.adapter.id}:${openRow.conv.id}`}
           />
         )}
       </div>
@@ -1754,10 +1774,12 @@ function RenameDialog({
   /** Where one is declared, for the machine this conversation was read on. */
   declare?: { where: string; open?: () => void };
   onClose: () => void;
-  onSave: (name: string, color: string | undefined, labels: string[]) => void;
+  onSave: (name: string, color: string | undefined, labels: string[], tab: string) => void;
 }) {
   const { t } = useTranslation();
   const [name, setName] = useState(row.mark?.name ?? '');
+  const [tab, setTab] = useState(row.mark?.tab ?? '');
+  const save = () => onSave(name.trim(), color, labels, cleanTab(tab));
   const [color, setColor] = useState(row.mark?.color);
   const [labels, setLabels] = useState(row.mark?.labels ?? []);
   const what = row.conv.title ?? row.conv.ask ?? row.conv.project ?? row.conv.id;
@@ -1782,18 +1804,36 @@ function RenameDialog({
           value={name}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') onSave(name.trim(), color, labels);
+            if (e.key === 'Enter') save();
             if (e.key === 'Escape') onClose();
           }}
           data-testid="agent-rename-input"
         />
-        {/* The shared grid: the same thirty-two, in the same arrangement, as the machine
-            form offers — a colour means the same thing on both screens. */}
+        {/* The tab a resume opens. Empty, it takes the name above, then the tool's. */}
+        <label className="mt-3 block text-xs text-muted-foreground" htmlFor="agent-tab-input">
+          {t('agent.tabName')}
+        </label>
+        <input
+          id="agent-tab-input"
+          className="mt-1.5 h-8 w-full rounded-md border border-border bg-background px-2 text-sm"
+          placeholder={name.trim() || row.adapter.name}
+          maxLength={TAB_MAX}
+          value={tab}
+          onChange={(e) => setTab(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') save();
+            if (e.key === 'Escape') onClose();
+          }}
+          data-testid="agent-tab-input"
+        />
+        {/* The shared picker: the same field and suggestions as the machine form — a
+            colour means the same thing on both screens. */}
         <div className="mt-3">
           <SwatchGrid
             palette={MARK_COLORS}
             value={color}
-            onPick={(hex) => setColor(color === hex ? undefined : hex)}
+            onPick={setColor}
+            onClear={() => setColor(undefined)}
             testPrefix="agent-color"
           />
         </div>
@@ -1814,7 +1854,7 @@ function RenameDialog({
             // this screen rather than in a document nobody edits by hand.
             <button
               type="button"
-              onClick={() => onSave('', undefined, [])}
+              onClick={() => onSave('', undefined, [], '')}
               className="rounded-md px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted"
               data-testid="agent-rename-clear"
             >
@@ -1831,7 +1871,7 @@ function RenameDialog({
           </button>
           <button
             type="button"
-            onClick={() => onSave(name.trim(), color, labels)}
+            onClick={save}
             className="rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground"
             data-testid="agent-rename-save"
           >
