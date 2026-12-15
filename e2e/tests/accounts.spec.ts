@@ -2143,9 +2143,9 @@ test('host-key trust is per member: listing, and forgetting, are private', async
   // harness as both of these people, so either may already trust it — and re-trusting
   // replaces a row rather than adding one. A count passed or failed on test order.
   //
-  // And the starting point is ESTABLISHED, not hoped for: carol has very likely trusted
-  // the harness already, through the dashboard probes. So she forgets it first, and that
-  // is asserted — a precondition nobody checks is how a test comes to prove nothing.
+  // And the starting point is ESTABLISHED, not hoped for: carol may well have trusted the
+  // harness already, through an earlier connection. So she forgets it first, and that is
+  // asserted — a precondition nobody checks is how a test comes to prove nothing.
   await forget(carol);
   expect(
     harness(await listFor(carol)),
@@ -2171,6 +2171,9 @@ test('host-key trust is per member: listing, and forgetting, are private', async
         port: SSH.port,
         username: SSH.username,
         authMethod: { type: 'password', password: SSH.password },
+        // What the Quick SSH dialog sends: a typed host, recorded without verification.
+        // Without it the request is a saved machine's, verified, and strict refuses.
+        acceptAnyHostKey: true,
       },
     });
 
@@ -2216,4 +2219,48 @@ test('host-key trust is per member: listing, and forgetting, are private', async
   // itself goes back off, and the refusal is asserted rather than assumed.
   await quickSsh(false);
   expect((await connect(admin)).status(), 'the instance refuses Quick SSH again').toBe(403);
+});
+
+/**
+ * A saved machine opened from the web UI verifies its host key (0.3.3).
+ *
+ * The browser decrypts a collection machine and hands it to `quick-ssh`, which used to
+ * force-accept like Quick SSH proper: whatever key answered was trusted, so the changed-key
+ * refusal could never fire for a member's own saved machines. Now the instance's policy
+ * applies — strict here — and the same dialog as a local vault asks, then retries.
+ *
+ * The dashboard card on that machine says the key is not trusted yet and raises nothing:
+ * it runs unasked, on a timer.
+ */
+test('a saved machine on a server asks to trust an unknown host key, and its cards do not', async ({
+  page,
+}) => {
+  await doubleClickConnects(page);
+  await signInAdmin(page);
+  // A loopback name no other test reaches, so the key is unknown to admin whatever ran.
+  await addMachine(page, {
+    name: 'hk-saved-on-server',
+    host: '127.0.0.7',
+    port: SSH.port,
+    user: SSH.username,
+    password: SSH.password,
+  });
+
+  // The dashboard first: its cards meet the unknown key and say so, with no dialog.
+  await page.getByText('hk-saved-on-server').first().click();
+  await expect(
+    page.getByText('host key not trusted yet — open a terminal on this machine to verify it'),
+  ).toHaveCount(2, { timeout: 30_000 });
+  await expect(page.getByText('Unknown host key')).toHaveCount(0);
+
+  // Opening a terminal is asking to connect: the dialog appears, names the host, and
+  // trusting it retries the connection.
+  await page.getByText('hk-saved-on-server').first().dblclick();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('Unknown host key')).toBeVisible({ timeout: 20_000 });
+  await expect(dialog.getByText('127.0.0.7:2222')).toBeVisible();
+  await dialog.getByRole('button', { name: /trust & connect/i }).click();
+  await expect(page.locator('.xterm-rows')).toContainText(`${SSH.username}@`, {
+    timeout: 25_000,
+  });
 });

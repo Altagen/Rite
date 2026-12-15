@@ -15,11 +15,27 @@ use tokio::sync::{broadcast, oneshot};
 
 pub struct WsSessionEvents {
     tx: broadcast::Sender<String>,
+    /// The member whose connection this is, on an instance with accounts. Stamped on the
+    /// host-key prompts as `ownerId` so the socket filter shows them to that member only.
+    owner: Option<String>,
 }
 
 impl WsSessionEvents {
     pub fn new(tx: broadcast::Sender<String>) -> Self {
-        Self { tx }
+        Self { tx, owner: None }
+    }
+
+    pub fn with_owner(mut self, owner: Option<String>) -> Self {
+        self.owner = owner;
+        self
+    }
+
+    /// A host-key payload, with the owner when there is one.
+    fn host_key_payload(&self, mut payload: serde_json::Value) -> serde_json::Value {
+        if let (Some(owner), Some(obj)) = (&self.owner, payload.as_object_mut()) {
+            obj.insert("ownerId".into(), json!(owner));
+        }
+        payload
     }
 
     fn emit(&self, event: &str, payload: serde_json::Value) {
@@ -66,14 +82,18 @@ impl SessionEvents for WsSessionEvents {
     fn host_key_unknown(&self, host: &str, port: u16, key_type: &str, fingerprint: &str) {
         self.emit(
             "ssh:host-key-unknown",
-            json!({ "host": host, "port": port, "keyType": key_type, "fingerprint": fingerprint }),
+            self.host_key_payload(
+                json!({ "host": host, "port": port, "keyType": key_type, "fingerprint": fingerprint }),
+            ),
         );
     }
 
     fn host_key_added(&self, host: &str, port: u16, key_type: &str, fingerprint: &str) {
         self.emit(
             "ssh:host-key-added",
-            json!({ "host": host, "port": port, "keyType": key_type, "fingerprint": fingerprint }),
+            self.host_key_payload(
+                json!({ "host": host, "port": port, "keyType": key_type, "fingerprint": fingerprint }),
+            ),
         );
     }
 
@@ -86,10 +106,10 @@ impl SessionEvents for WsSessionEvents {
     ) {
         self.emit(
             "ssh:host-key-changed",
-            json!({
+            self.host_key_payload(json!({
                 "host": host, "port": port,
                 "oldFingerprint": old_fingerprint, "newFingerprint": new_fingerprint,
-            }),
+            })),
         );
     }
 }
@@ -166,5 +186,29 @@ impl InteractiveAuth for WsInteractiveAuth {
             Ok(Ok(answers)) => answers, // Some(answers), or None if the user cancelled
             _ => None,                  // timed out or the sender was dropped
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The host-key prompts of a member's connection name the member; nothing else does.
+    #[test]
+    fn host_key_prompts_carry_their_owner_and_nothing_else_does() {
+        let (tx, mut rx) = broadcast::channel(8);
+        let owned = WsSessionEvents::new(tx.clone()).with_owner(Some("alice".into()));
+        owned.host_key_unknown("h", 22, "ssh-ed25519", "SHA256:x");
+        owned.host_key_changed("h", 22, "SHA256:old", "SHA256:new");
+        owned.terminal_closed("s1");
+        WsSessionEvents::new(tx).host_key_unknown("h", 22, "ssh-ed25519", "SHA256:x");
+
+        let next = |rx: &mut broadcast::Receiver<String>| {
+            serde_json::from_str::<serde_json::Value>(&rx.try_recv().unwrap()).unwrap()
+        };
+        assert_eq!(next(&mut rx)["payload"]["ownerId"], "alice");
+        assert_eq!(next(&mut rx)["payload"]["ownerId"], "alice");
+        assert!(next(&mut rx)["payload"].get("ownerId").is_none());
+        assert!(next(&mut rx)["payload"].get("ownerId").is_none());
     }
 }

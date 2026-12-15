@@ -74,7 +74,12 @@ attack above.
 
 **Mitigations**:
 - SSH's built-in encryption and authentication
-- Host key verification (SSH), trust on first use, recorded in `known_hosts`
+- Host key verification (SSH), trust on first use, recorded in `known_hosts`. Every
+  saved machine is verified, wherever it is opened from; only Quick SSH — a host typed
+  into its dialog — records the offered key unverified. A connection made by the
+  desktop client checks the client's own `known_hosts`, a connection made by a server
+  checks that member's. A dashboard card or a discovery never raises the trust dialog:
+  an unknown key fails it with "host key not trusted yet"
 - OpenSSH host **certificates are refused**: Rite recognises a host by its key and
   holds no certificate authority to validate a signature against, so accepting one
   would silently turn "I know this host" into "I trust whoever signed for it" —

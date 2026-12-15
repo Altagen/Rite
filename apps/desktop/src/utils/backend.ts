@@ -661,7 +661,24 @@ export const BackendTerminal = {
     }),
 
   /**
-   * Quick SSH connect (temporary connection)
+   * Quick SSH proper: a host typed into the dialog, never saved. Its key is recorded
+   * without being verified first (ADR 0021 §5), which is what `acceptAnyHostKey` asks
+   * for; `quickSshConnect` below, a saved machine, is verified.
+   */
+  quickSshTyped: (host: string, username: string, port: number, authMethod: AuthMethodInput) =>
+    invokeWithValidation('quick_ssh_connect', StringSchema, {
+      host,
+      username,
+      port,
+      authMethod,
+      jumps: [],
+      acceptAnyHostKey: true,
+    }),
+
+  /**
+   * Open a saved machine the client decrypted (a collection item in a server context).
+   * Its host key is verified like any saved connection's: an unknown one raises the
+   * trust dialog, a changed one is refused.
    */
   quickSshConnect: (
     host: string,

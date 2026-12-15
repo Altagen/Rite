@@ -1236,8 +1236,81 @@ const REMOTE_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_se
 /// Named here beside its twin so the two cannot drift apart unnoticed.
 pub const LOCAL_COMMAND_TIMEOUT: std::time::Duration = REMOTE_COMMAND_TIMEOUT;
 
+/// What a one-shot command reports when the host's key stopped it. Stable text: the
+/// client recognises it to say the same thing in the reader's language.
+pub const HOST_KEY_NOT_TRUSTED: &str =
+    "host key not trusted yet — open a terminal on this machine to verify it";
+pub const HOST_KEY_CHANGED: &str = "host key changed — refused as a possible man-in-the-middle";
+
+/// Which host-key prompt a one-shot command held back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeldPrompt {
+    Unknown,
+    Changed,
+}
+
+/// The events of a one-shot command, with its host-key prompts held back.
+///
+/// A one-shot is not something the person is watching connect: a dashboard card fires it
+/// on open and again on a timer, a discovery fires one per machine. Raising the trust
+/// dialog from there pops a modal nobody asked for, over whatever they were doing, once
+/// per refresh. So the prompt is kept here and the command fails with a sentence that
+/// says what to do — open a terminal, where the dialog belongs. The key itself is
+/// verified exactly as anywhere else: strict refuses an unknown one, nothing accepts a
+/// changed one.
+struct HeldHostKeyPrompts {
+    inner: SharedEvents,
+    held: std::sync::Mutex<Option<HeldPrompt>>,
+}
+
+impl HeldHostKeyPrompts {
+    fn hold(&self, prompt: HeldPrompt) {
+        if let Ok(mut slot) = self.held.lock() {
+            // A changed key anywhere in the chain is the one worth naming.
+            if *slot != Some(HeldPrompt::Changed) {
+                *slot = Some(prompt);
+            }
+        }
+    }
+
+    fn held(&self) -> Option<HeldPrompt> {
+        self.held.lock().ok().and_then(|slot| *slot)
+    }
+}
+
+impl crate::events::SessionEvents for HeldHostKeyPrompts {
+    fn terminal_data(&self, session_id: &str, data: &[u8]) {
+        self.inner.terminal_data(session_id, data);
+    }
+    fn terminal_exit(&self, session_id: &str, exit_status: u32) {
+        self.inner.terminal_exit(session_id, exit_status);
+    }
+    fn terminal_closed(&self, session_id: &str) {
+        self.inner.terminal_closed(session_id);
+    }
+    fn terminal_error(&self, session_id: &str, error: &str) {
+        self.inner.terminal_error(session_id, error);
+    }
+    fn connection_dead(&self, session_id: &str, reason: &str) {
+        self.inner.connection_dead(session_id, reason);
+    }
+    fn host_key_unknown(&self, _host: &str, _port: u16, _key_type: &str, _fingerprint: &str) {
+        self.hold(HeldPrompt::Unknown);
+    }
+    // Warn mode accepted the key and says so; that is a notice, not a question.
+    fn host_key_added(&self, host: &str, port: u16, key_type: &str, fingerprint: &str) {
+        self.inner.host_key_added(host, port, key_type, fingerprint);
+    }
+    fn host_key_changed(&self, _host: &str, _port: u16, _old: &str, _new: &str) {
+        self.hold(HeldPrompt::Changed);
+    }
+}
+
 /// Establish an authenticated handle, run one command over an exec channel (no PTY),
 /// and collect its output. The handle + any jump tunnel are dropped on return.
+///
+/// Host-key prompts are held back (see [`HeldHostKeyPrompts`]): a key that stops the
+/// connection fails the command with [`HOST_KEY_NOT_TRUSTED`] or [`HOST_KEY_CHANGED`].
 async fn exec_remote_command(
     connection: &Connection,
     auth_method: &AuthMethod,
@@ -1247,17 +1320,27 @@ async fn exec_remote_command(
     trust: HostKeyTrust,
     command: &str,
 ) -> Result<RemoteCommandOutput> {
-    let (session, _jump_handles) = establish_authenticated_handle(
+    let quiet = Arc::new(HeldHostKeyPrompts {
+        inner: events,
+        held: std::sync::Mutex::new(None),
+    });
+    let established = establish_authenticated_handle(
         connection,
         auth_method,
-        events,
+        quiet.clone(),
         db_pool,
         None, // no keepalive for a one-shot exec
         trust.clone(),
         None, // no keyboard-interactive on the exec path
         jumps,
     )
-    .await?;
+    .await;
+    let (session, _jump_handles) = match (established, quiet.held()) {
+        (Ok(handles), _) => handles,
+        (Err(_), Some(HeldPrompt::Unknown)) => return Err(anyhow!(HOST_KEY_NOT_TRUSTED)),
+        (Err(_), Some(HeldPrompt::Changed)) => return Err(anyhow!(HOST_KEY_CHANGED)),
+        (Err(e), None) => return Err(e),
+    };
 
     let mut channel = session.channel_open_session().await?;
     channel.exec(true, command).await?;
@@ -1727,10 +1810,11 @@ impl SessionManager {
         .await
     }
 
-    /// Start a local port forward for an ad-hoc target the caller already decrypted
+    /// Start a local port forward for a target the caller already decrypted
     /// (accounts/collections client-execute — the server holds no record of it, so
     /// there is nothing to look up by id). `jumps` is the already-resolved chain in
-    /// outermost-first order; the host key is accepted like Quick SSH.
+    /// outermost-first order. The target is a saved machine, so its host key is
+    /// verified; it used to be force-accepted like Quick SSH.
     #[allow(clippy::too_many_arguments)]
     pub async fn start_quick_local_forward(
         &self,
@@ -1755,7 +1839,7 @@ impl SessionManager {
             &auth_method,
             &jumps,
             keep_alive,
-            HostKeyTrust::of(owner).forcing(), // ad-hoc → accept like Quick SSH
+            HostKeyTrust::of(owner), // a saved machine → verify the host key
             bind_host,
             local_port,
             remote_host,
@@ -1948,9 +2032,10 @@ impl SessionManager {
         .await
     }
 
-    /// Run a one-shot command on an ad-hoc (accounts client-execute) target: the caller
-    /// already decrypted it in the browser. Host key is accepted (mirrors quick SSH);
-    /// jump chain is not carried on this path yet (deferred, like quick-ssh).
+    /// Run a one-shot command on a target the caller already decrypted (accounts,
+    /// client-execute): a saved machine, whose host key is verified like any saved
+    /// connection's. It used to be force-accepted like Quick SSH, so a dashboard on a
+    /// server context trusted whatever key answered.
     pub async fn run_quick_remote_command(
         &self,
         connection: Connection,
@@ -1966,15 +2051,20 @@ impl SessionManager {
             events,
             Arc::new(self.db.pool().clone()),
             jumps,
-            HostKeyTrust::of(owner).forcing(), // ad-hoc → accept like Quick SSH
+            HostKeyTrust::of(owner), // a saved machine → verify the host key
             command,
         )
         .await
     }
 
-    /// Create a quick SSH session (no unlock required, credentials not saved)
+    /// Create an SSH session on a target the caller resolved (no unlock required,
+    /// credentials not saved).
     ///
-    /// For ad-hoc SSH connections that don't need to be saved to the vault
+    /// Two callers with two policies, which is why `trust` is theirs to pass: Quick SSH
+    /// proper — a host typed into the dialog — force-accepts (ADR 0021 §5); a saved
+    /// machine decrypted by the client and handed over here is verified like any saved
+    /// connection. Both arrived here force-accepting, so a saved machine opened from a
+    /// server context trusted whatever key answered.
     #[allow(clippy::too_many_arguments)]
     pub async fn create_quick_ssh_session(
         &self,
@@ -1983,7 +2073,7 @@ impl SessionManager {
         events: SharedEvents,
         interactive: Option<SharedInteractive>,
         jumps: Vec<(Connection, AuthMethod)>,
-        owner: &str,
+        trust: HostKeyTrust,
         program: RemoteProgram,
     ) -> Result<SessionId> {
         tracing::info!(
@@ -2008,7 +2098,6 @@ impl SessionManager {
         };
 
         // Create SSH session (no database save, no master key needed)
-        // trust = true: bypass host key verification for Quick SSH
         tracing::info!(
             "[terminal.rs] Creating quick SSH session for {}...",
             connection.name
@@ -2019,7 +2108,7 @@ impl SessionManager {
             events,
             Arc::new(self.db.pool().clone()),
             keep_alive_interval,
-            HostKeyTrust::of(owner).forcing(),
+            trust,
             interactive,
             // Quick SSH proper passes an empty chain; the accounts path passes the
             // hops it decrypted client-side, since the server holds no record of them.

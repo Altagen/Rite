@@ -356,11 +356,25 @@ test('client-execute: a saved connection opens SSH locally and streams over the 
         body: JSON.stringify(body ?? {}),
       });
 
-    // Save an encrypted connection to the harness sshd (127.0.0.1:2222).
+    // The mux's /ws, open before anything connects: the trust prompt is an event.
+    const events: { event: string; payload: Record<string, unknown> }[] = [];
+    const ws = new WebSocket(`ws://${location.host}/ws`);
+    ws.onmessage = (ev) => {
+      try {
+        events.push(JSON.parse(ev.data as string));
+      } catch {
+        /* ignore */
+      }
+    };
+    await new Promise((r) => (ws.onopen = () => r(null)));
+    await new Promise((r) => setTimeout(r, 1000)); // let the proxy subscribe
+
+    // Save an encrypted connection to the harness sshd, under a host name nothing else in
+    // the suite uses, so it is unknown to this client whatever ran before.
     const cr = await post('/api/connections', {
       name: 'CE box',
       protocol: 'ssh',
-      hostname: '127.0.0.1',
+      hostname: 'localhost',
       port: 2222,
       username: 'riteuser',
       authMethod: { type: 'password', password: 'ritepass123' },
@@ -374,12 +388,26 @@ test('client-execute: a saved connection opens SSH locally and streams over the 
     if (!cr.ok) return `create-conn-${cr.status}`;
     const conn = (await cr.json()) as { id: string };
 
+    // A saved machine verifies its host key, against THIS client's known hosts: strict
+    // refuses the unknown key and raises the trust prompt. It used to be force-accepted.
+    const refused = await post('/api/terminal/ssh', { connectionId: conn.id });
+    if (refused.ok) return 'unknown-key-was-accepted';
+    await new Promise((r) => setTimeout(r, 500));
+    const prompt = events.find((e) => e.event === 'ssh:host-key-unknown');
+    if (!prompt || prompt.payload.host !== 'localhost') return 'no-trust-prompt';
+
+    // Trust is answered on the client, where the pending key is; proxied, the instance
+    // had nothing to promote and the retry met the same prompt.
+    const accepted = await post('/api/ssh/host-key/accept', { host: 'localhost', port: 2222 });
+    if (!accepted.ok) return `accept-${accepted.status}`;
+    const trusted = (await (await fetch('/api/ssh/host-keys')).json()) as { host: string }[];
+    if (!trusted.some((h) => h.host === 'localhost')) return 'not-listed-on-the-client';
+
     // Open it — client-execute: SSH runs on the local (mux) server.
     const sr = await post('/api/terminal/ssh', { connectionId: conn.id });
     if (!sr.ok) return `ssh-${sr.status}`;
     const { sessionId } = (await sr.json()) as { sessionId: string };
 
-    const ws = new WebSocket(`ws://${location.host}/ws`);
     const seen = new Promise<string>((resolve) => {
       const timer = setTimeout(() => resolve('timeout'), 25_000);
       let buf = '';
@@ -403,8 +431,7 @@ test('client-execute: a saved connection opens SSH locally and streams over the 
       };
     });
 
-    await new Promise((r) => (ws.onopen = () => r(null)));
-    await new Promise((r) => setTimeout(r, 2000)); // let SSH connect + the proxy subscribe
+    await new Promise((r) => setTimeout(r, 2000)); // let SSH connect
     await post(`/api/terminal/${sessionId}/claim`);
     await post(`/api/terminal/${sessionId}/input`, {
       data: Array.from(new TextEncoder().encode('echo RITE_CLIENT_EXEC_OK\n')),
@@ -413,6 +440,97 @@ test('client-execute: a saved connection opens SSH locally and streams over the 
   });
 
   expect(output).toBe('marker-seen');
+});
+
+/**
+ * A machine the client decrypted itself (a collection item) takes `quick-ssh` and the
+ * one-shot routes, served by the client in a remote context. Its key is verified like a
+ * saved connection's; a one-shot says so without raising the prompt; Quick SSH proper —
+ * a host typed into the dialog — still records whatever key is offered (ADR 0021 §5).
+ */
+test('client-execute: a decrypted machine verifies its key, a one-shot does not ask', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await expect(page.getByText('Sign in to the server')).toBeVisible({ timeout: 15_000 });
+  await page.locator('#username').fill('envadmin');
+  await page.locator('#password').fill('EnvPass123!');
+  await page.getByRole('button', { name: /^sign in$/i }).click();
+  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+
+  const result = await page.evaluate(async () => {
+    const post = (path: string, body?: unknown) =>
+      fetch(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body ?? {}),
+      });
+    const events: { event: string; payload: Record<string, unknown> }[] = [];
+    const ws = new WebSocket(`ws://${location.host}/ws`);
+    ws.onmessage = (ev) => {
+      try {
+        events.push(JSON.parse(ev.data as string));
+      } catch {
+        /* ignore */
+      }
+    };
+    await new Promise((r) => (ws.onopen = () => r(null)));
+    await new Promise((r) => setTimeout(r, 1000));
+    const prompts = (host: string) =>
+      events.filter((e) => e.event === 'ssh:host-key-unknown' && e.payload.host === host).length;
+    const target = (host: string) => ({
+      host,
+      port: 2222,
+      username: 'riteuser',
+      authMethod: { type: 'password', password: 'ritepass123' },
+    });
+    const out: Record<string, unknown> = {};
+
+    // One-shot on an unknown host: refused with a sentence, no prompt.
+    const probe = await post('/api/terminal/exec-quick', {
+      ...target('127.0.0.2'),
+      command: 'echo probe',
+    });
+    out.probeStatus = probe.status;
+    out.probeError = ((await probe.json().catch(() => ({}))) as { error?: string }).error;
+    await new Promise((r) => setTimeout(r, 300));
+    out.probePrompts = prompts('127.0.0.2');
+
+    // A decrypted machine opened as a terminal: refused, and the prompt is raised.
+    const saved = await post('/api/terminal/quick-ssh', target('127.0.0.2'));
+    out.savedOk = saved.ok;
+    await new Promise((r) => setTimeout(r, 500));
+    out.savedPrompts = prompts('127.0.0.2');
+    await post('/api/ssh/host-key/reject', { host: '127.0.0.2', port: 2222 });
+
+    // Quick SSH proper on another unknown name: connects, records the key.
+    const typed = await post('/api/terminal/quick-ssh', {
+      ...target('127.0.0.3'),
+      acceptAnyHostKey: true,
+    });
+    out.typedOk = typed.ok;
+    const trusted = (await (await fetch('/api/ssh/host-keys')).json()) as { host: string }[];
+    out.typedRecorded = trusted.some((h) => h.host === '127.0.0.3');
+    out.savedRecorded = trusted.some((h) => h.host === '127.0.0.2');
+    if (typed.ok) {
+      const { sessionId } = (await typed.json()) as { sessionId: string };
+      await fetch(`/api/terminal/${sessionId}`, { method: 'DELETE' });
+    }
+    return out;
+  });
+
+  expect(result.probeStatus).toBe(500);
+  expect(result.probeError).toBe(
+    'host key not trusted yet — open a terminal on this machine to verify it',
+  );
+  expect(result.probePrompts, 'a one-shot does not raise the prompt').toBe(0);
+  expect(result.savedOk, 'an unknown key is refused').toBe(false);
+  expect(result.savedPrompts, 'a terminal raises the prompt').toBe(1);
+  expect(result.savedRecorded).toBe(false);
+  expect(result.typedOk, 'Quick SSH proper force-accepts').toBe(true);
+  expect(result.typedRecorded).toBe(true);
 });
 
 /**

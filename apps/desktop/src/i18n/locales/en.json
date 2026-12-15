@@ -492,6 +492,8 @@
     "noServices": "No matching units.",
     "noSystemd": "No systemd on this host.",
     "probeError": "Couldn't detect — {err}",
+    "hostKeyUntrusted": "host key not trusted yet — open a terminal on this machine to verify it",
+    "hostKeyChanged": "host key changed — refused as a possible man-in-the-middle",
     "containersHint": "docker/podman ps over SSH · agentless. Shell opens a pane running exec -it.",
     "unavailable": "Detection isn't available in this context.",
     "customize": "Customize",

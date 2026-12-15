@@ -492,6 +492,8 @@
     "noServices": "Aucune unité correspondante.",
     "noSystemd": "Pas de systemd sur cet hôte.",
     "probeError": "Détection impossible — {err}",
+    "hostKeyUntrusted": "clé d’hôte pas encore approuvée — ouvrir un terminal sur cette machine pour la vérifier",
+    "hostKeyChanged": "clé d’hôte modifiée — refusée, possible interception",
     "containersHint": "docker/podman ps via SSH · sans agent. Shell ouvre un pane qui lance exec -it.",
     "unavailable": "La détection n’est pas disponible dans ce contexte.",
     "customize": "Personnaliser",

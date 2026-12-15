@@ -721,6 +721,7 @@ const routes: Record<string, Route> = {
           collectionId: a.collectionId,
           itemId: a.itemId,
           command: a.command,
+          acceptAnyHostKey: a.acceptAnyHostKey,
         }),
       )
     ).sessionId,

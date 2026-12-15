@@ -339,6 +339,7 @@ fn jump_connection(port: u16) -> Connection {
 struct Spy {
     out: Arc<Mutex<Vec<u8>>>,
     host_key_changed: Arc<Mutex<bool>>,
+    host_key_unknown: Arc<Mutex<bool>>,
 }
 
 /// A target/hop pair as the ad-hoc (accounts client-execute) paths take them: the
@@ -360,7 +361,9 @@ impl SessionEvents for Spy {
     fn terminal_closed(&self, _session_id: &str) {}
     fn terminal_error(&self, _session_id: &str, _error: &str) {}
     fn connection_dead(&self, _session_id: &str, _reason: &str) {}
-    fn host_key_unknown(&self, _host: &str, _port: u16, _key_type: &str, _fingerprint: &str) {}
+    fn host_key_unknown(&self, _host: &str, _port: u16, _key_type: &str, _fingerprint: &str) {
+        *self.host_key_unknown.lock().unwrap() = true;
+    }
     fn host_key_added(&self, _host: &str, _port: u16, _key_type: &str, _fingerprint: &str) {}
     fn host_key_changed(&self, _host: &str, _port: u16, _old_fp: &str, _new_fp: &str) {
         *self.host_key_changed.lock().unwrap() = true;
@@ -1443,6 +1446,21 @@ async fn local_port_forward_tunnels_tcp() {
 // chain is honoured: before, every quick path hardcoded "no jumps", so a jump host
 // configured on a collection machine was silently ignored and the client connected
 // direct. They drive the same SessionManager entry points rite-server calls.
+//
+// Those targets are saved machines, so their host keys are verified like any saved
+// connection's — they were force-accepted like Quick SSH until 0.3.3. The tests about
+// jumps and output trust on first use (`tofu`); the refusals have tests of their own.
+
+/// Accept-mode verification for a test database: an unknown key is recorded and trusted.
+async fn tofu(db: &Database) {
+    sqlx::query(
+        "INSERT OR REPLACE INTO settings (key, value, updated_at) \
+         VALUES ('host_key_verification_mode', 'accept', strftime('%s','now'))",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+}
 
 /// One-shot exec over its own channel: output, stderr and exit status all captured.
 /// This is what the machine dashboard's `docker ps` / `systemctl` probes ride on.
@@ -1451,6 +1469,7 @@ async fn quick_remote_command_captures_output_and_exit_status() {
     let port = spawn_test_server().await;
     let dir = tempfile::tempdir().unwrap();
     let db = Database::new(&dir.path().join("t.db")).await.unwrap();
+    tofu(&db).await;
     let auth = AuthManager::new(db.clone());
     let mgr = SessionManager::new(db.clone(), auth);
     let events: SharedEvents = Arc::new(Spy::default());
@@ -1507,6 +1526,7 @@ async fn a_silent_command_still_reports_that_it_succeeded() {
     let port = spawn_test_server().await;
     let dir = tempfile::tempdir().unwrap();
     let db = Database::new(&dir.path().join("t.db")).await.unwrap();
+    tofu(&db).await;
     let auth = AuthManager::new(db.clone());
     let mgr = SessionManager::new(db.clone(), auth);
     let events: SharedEvents = Arc::new(Spy::default());
@@ -1541,6 +1561,7 @@ async fn quick_remote_command_runs_through_a_jump_host() {
     let (bastion_port, relayed) = spawn_counted_bastion_server().await;
     let dir = tempfile::tempdir().unwrap();
     let db = Database::new(&dir.path().join("t.db")).await.unwrap();
+    tofu(&db).await;
     let auth = AuthManager::new(db.clone());
     let mgr = SessionManager::new(db.clone(), auth);
     let events: SharedEvents = Arc::new(Spy::default());
@@ -1577,6 +1598,7 @@ async fn quick_session_connects_through_a_jump_host() {
     let (bastion_port, relayed) = spawn_counted_bastion_server().await;
     let dir = tempfile::tempdir().unwrap();
     let db = Database::new(&dir.path().join("t.db")).await.unwrap();
+    tofu(&db).await;
     let auth = AuthManager::new(db.clone());
     let mgr = SessionManager::new(db.clone(), auth);
 
@@ -1593,7 +1615,7 @@ async fn quick_session_connects_through_a_jump_host() {
             events,
             None,
             vec![hop(bastion_port)],
-            known_hosts::LOCAL_OWNER,
+            HostKeyTrust::of(known_hosts::LOCAL_OWNER),
             RemoteProgram::Shell,
         )
         .await
@@ -1652,6 +1674,7 @@ async fn quick_local_forward_tunnels_tcp_through_a_jump_host() {
 
     let dir = tempfile::tempdir().unwrap();
     let db = Database::new(&dir.path().join("t.db")).await.unwrap();
+    tofu(&db).await;
     let auth = AuthManager::new(db.clone());
     let mgr = SessionManager::new(db.clone(), auth);
     let events: SharedEvents = Arc::new(Spy::default());
@@ -1695,6 +1718,198 @@ async fn quick_local_forward_tunnels_tcp_through_a_jump_host() {
     );
 
     mgr.stop_forward(&fwd.id).await.unwrap();
+    assert!(mgr.list_forwards().await.is_empty());
+}
+
+/// A saved machine's one-shot command verifies the host key, and says so quietly.
+///
+/// The dashboard's cards and the agent discovery ride this path, from a timer as much as
+/// from a click. An unknown key in strict mode refuses the connection — it used to be
+/// force-accepted, so a dashboard in a server context trusted whatever answered — and the
+/// refusal is a sentence, not the trust dialog: nobody asked to connect.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_saved_machines_one_shot_refuses_an_unknown_key_without_asking() {
+    let port = spawn_test_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::new(&dir.path().join("t.db")).await.unwrap();
+    let mgr = SessionManager::new(db.clone(), AuthManager::new(db.clone()));
+    let spy = Arc::new(Spy::default());
+    let asked = spy.host_key_unknown.clone();
+    let events: SharedEvents = spy;
+
+    let err = mgr
+        .run_quick_remote_command(
+            test_connection(port),
+            AuthMethod::Password {
+                password: Some(PASS.to_string().into()),
+            },
+            events,
+            "docker ps",
+            &[],
+            known_hosts::LOCAL_OWNER,
+        )
+        .await
+        .expect_err("strict mode must refuse an unknown key");
+    assert_eq!(err.to_string(), rite_core::terminal::HOST_KEY_NOT_TRUSTED);
+    assert!(
+        !*asked.lock().unwrap(),
+        "a one-shot must not raise the trust dialog"
+    );
+    assert!(
+        known_hosts::list_host_keys(db.pool(), known_hosts::LOCAL_OWNER)
+            .await
+            .unwrap()
+            .is_empty(),
+        "nothing was trusted"
+    );
+}
+
+/// A changed key on a one-shot is refused in every mode, and named as such.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_saved_machines_one_shot_refuses_a_changed_key_in_every_mode() {
+    let port = spawn_test_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::new(&dir.path().join("t.db")).await.unwrap();
+    tofu(&db).await;
+    let bogus = russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519)
+        .unwrap()
+        .public_key()
+        .clone();
+    known_hosts::add_host_key(
+        db.pool(),
+        known_hosts::LOCAL_OWNER,
+        "127.0.0.1",
+        port,
+        &bogus,
+    )
+    .await
+    .unwrap();
+    let mgr = SessionManager::new(db.clone(), AuthManager::new(db.clone()));
+    let spy = Arc::new(Spy::default());
+    let alerted = spy.host_key_changed.clone();
+    let events: SharedEvents = spy;
+
+    let err = mgr
+        .run_quick_remote_command(
+            test_connection(port),
+            AuthMethod::Password {
+                password: Some(PASS.to_string().into()),
+            },
+            events,
+            "docker ps",
+            &[],
+            known_hosts::LOCAL_OWNER,
+        )
+        .await
+        .expect_err("a changed key is never accepted");
+    assert_eq!(err.to_string(), rite_core::terminal::HOST_KEY_CHANGED);
+    assert!(
+        !*alerted.lock().unwrap(),
+        "held back, like the unknown-key prompt"
+    );
+}
+
+/// A saved machine opened as a terminal from a server context verifies the key, and
+/// raises the trust dialog — this one the person asked for.
+///
+/// `create_quick_ssh_session` is shared with Quick SSH proper, so the caller passes the
+/// trust: verifying for a saved machine, force-accepting for a typed host.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_saved_machine_opened_from_a_server_context_verifies_the_host_key() {
+    let port = spawn_test_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::new(&dir.path().join("t.db")).await.unwrap();
+    let mgr = SessionManager::new(db.clone(), AuthManager::new(db.clone()));
+    let spy = Arc::new(Spy::default());
+    let asked = spy.host_key_unknown.clone();
+    let events: SharedEvents = spy;
+    let open = |trust: HostKeyTrust, events: SharedEvents| {
+        mgr.create_quick_ssh_session(
+            test_connection(port),
+            AuthMethod::Password {
+                password: Some(PASS.to_string().into()),
+            },
+            events,
+            None,
+            Vec::new(),
+            trust,
+            RemoteProgram::Shell,
+        )
+    };
+
+    assert!(
+        open(HostKeyTrust::of(known_hosts::LOCAL_OWNER), events.clone())
+            .await
+            .is_err(),
+        "strict mode refuses an unknown key"
+    );
+    assert!(*asked.lock().unwrap(), "and asks, through the dialog");
+
+    // The dialog's Trust promotes the pending key; the retry then connects.
+    assert!(
+        known_hosts::accept_pending_host_key(
+            db.pool(),
+            known_hosts::LOCAL_OWNER,
+            "127.0.0.1",
+            port
+        )
+        .await
+        .unwrap()
+    );
+    open(HostKeyTrust::of(known_hosts::LOCAL_OWNER), events.clone())
+        .await
+        .expect("a trusted key connects");
+
+    // Quick SSH proper still force-accepts, on a host nobody has trusted.
+    let other = tempfile::tempdir().unwrap();
+    let fresh = Database::new(&other.path().join("t.db")).await.unwrap();
+    SessionManager::new(fresh.clone(), AuthManager::new(fresh.clone()))
+        .create_quick_ssh_session(
+            test_connection(port),
+            AuthMethod::Password {
+                password: Some(PASS.to_string().into()),
+            },
+            events,
+            None,
+            Vec::new(),
+            HostKeyTrust::of(known_hosts::LOCAL_OWNER).forcing(),
+            RemoteProgram::Shell,
+        )
+        .await
+        .expect("Quick SSH force-accepts (ADR 0021 §5)");
+}
+
+/// A saved machine's port forward from a server context verifies the key too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_saved_machines_forward_refuses_an_unknown_key() {
+    let ssh_port = spawn_bastion_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::new(&dir.path().join("t.db")).await.unwrap();
+    let mgr = SessionManager::new(db.clone(), AuthManager::new(db.clone()));
+    let spy = Arc::new(Spy::default());
+    let asked = spy.host_key_unknown.clone();
+    let events: SharedEvents = spy;
+
+    let refused = mgr
+        .start_quick_local_forward(
+            test_connection(ssh_port),
+            AuthMethod::Password {
+                password: Some(PASS.to_string().into()),
+            },
+            Vec::new(),
+            "127.0.0.1",
+            0,
+            "127.0.0.1",
+            9,
+            events,
+            known_hosts::LOCAL_OWNER,
+        )
+        .await;
+    assert!(refused.is_err(), "strict mode refuses an unknown key");
+    assert!(
+        *asked.lock().unwrap(),
+        "the forward was asked for, so it asks"
+    );
     assert!(mgr.list_forwards().await.is_empty());
 }
 

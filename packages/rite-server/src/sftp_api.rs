@@ -52,7 +52,7 @@ pub(crate) async fn open(
             .open_sftp_with(
                 connection,
                 auth,
-                state.events_sink(),
+                state.events_for(as_user(&user)),
                 state.interactive_provider(as_user(&user)),
                 jumps,
                 &owner,
@@ -63,7 +63,7 @@ pub(crate) async fn open(
             .sessions
             .open_sftp(
                 &req.connection_id,
-                state.events_sink(),
+                state.events_for(as_user(&user)),
                 state.interactive_provider(as_user(&user)),
                 req.session_secret.clone(),
                 &owner,
@@ -109,7 +109,7 @@ pub(crate) async fn open_quick(
         .open_sftp_with(
             connection,
             auth,
-            state.events_sink(),
+            state.events_for(as_user(&user)),
             state.interactive_provider(as_user(&user)),
             hops,
             &host_key_owner(as_user(&user)),

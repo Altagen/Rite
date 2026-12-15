@@ -26,7 +26,7 @@ use rite_core::connection::{
 use rite_core::connections_manager::ConnectionsManager;
 use rite_core::db::Database;
 use rite_core::ssh_config::SshConfigEntry;
-use rite_core::terminal::{LocalStart, SessionManager};
+use rite_core::terminal::{HostKeyTrust, LocalStart, SessionManager};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
@@ -528,6 +528,20 @@ impl ServerState {
         Arc::new(WsSessionEvents::new(self.events_tx.clone()))
     }
 
+    /// The events of a connection `user` opened. On an instance with accounts its
+    /// host-key prompts carry the member's id, so only that member's sockets show them
+    /// (`event_visible_to`): the dialog names a host and a fingerprint, and answering it
+    /// is the member's own act (ADR 0021 addendum). Elsewhere there is one person and
+    /// nothing to scope.
+    fn events_for(&self, user: Option<&User>) -> Arc<WsSessionEvents> {
+        let owner = if self.accounts {
+            user.map(|u| u.id.clone())
+        } else {
+            None
+        };
+        Arc::new(WsSessionEvents::new(self.events_tx.clone()).with_owner(owner))
+    }
+
     /// A keyboard-interactive prompt provider bound to the connecting user: it
     /// broadcasts challenges over the WS and awaits the answer they POST back.
     fn interactive_provider(
@@ -634,8 +648,8 @@ fn not_your_session() -> Response {
 
 /// Whether a broadcast event should reach a given user's WebSocket (accounts mode
 /// scoping). Session-scoped events (those carrying a `sessionId`) go only to the
-/// owner; events without a `sessionId` (e.g. host-key prompts) are not yet scoped
-/// and still broadcast — see the multi-user follow-up in product-model.md.
+/// owner, and so do host-key prompts, which carry the member as `ownerId`. An event with
+/// neither still broadcasts — see the multi-user follow-up in product-model.md.
 fn event_visible_to(
     accounts: bool,
     owners: &std::sync::Mutex<HashMap<String, String>>,
@@ -648,13 +662,20 @@ fn event_visible_to(
     let Ok(value) = serde_json::from_str::<Value>(event_json) else {
         return true;
     };
-    match value
-        .get("payload")
+    let payload = value.get("payload");
+    // A host-key prompt names the member whose connection raised it.
+    if let Some(owner) = payload
+        .and_then(|p| p.get("ownerId"))
+        .and_then(|o| o.as_str())
+    {
+        return Some(owner) == user_id;
+    }
+    match payload
         .and_then(|p| p.get("sessionId"))
         .and_then(|s| s.as_str())
     {
         Some(session_id) => owners.lock().unwrap().get(session_id).map(String::as_str) == user_id,
-        None => true, // non-session event (host-key, etc.) — follow-up
+        None => true, // a non-session event with no owner — follow-up
     }
 }
 
@@ -1293,6 +1314,17 @@ async fn served_locally(state: &ServerState, path: &str) -> bool {
         || path == "/api/agents/manage"
         || path == "/api/agents/manage-quick"
         || path == "/api/agents/manage-local"
+    {
+        return true;
+    }
+    // Host-key trust is the client's when the client connects (ADR 0021 addendum, ADR 0011
+    // §4): a saved machine opened in a remote context verifies against THIS machine's
+    // known hosts, so the dialog's answer, the list and the forgetting all have to land
+    // here. Proxied, Trust promoted nothing — the pending key was on this side — and
+    // Settings listed the instance's hosts, which no connection from here consults.
+    if path == "/api/ssh/host-key/accept"
+        || path == "/api/ssh/host-key/reject"
+        || path == "/api/ssh/host-keys"
     {
         return true;
     }
@@ -5226,35 +5258,73 @@ async fn clear_remote_session(state: &ServerState) {
 
 // --- ssh host keys ----------------------------------------------------------
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct HostKeyReq {
     host: String,
     port: u16,
+}
+
+/// The same host-key answer, sent on to the active remote.
+///
+/// In a remote context nearly every connection leaves from this client and parks its
+/// pending key HERE (client-execute, ADR 0011 §4), which is why these routes are served
+/// locally — proxied, a Trust click promoted nothing on the instance and the retry hit the
+/// same prompt. The exception is a port forward, which a remote context still runs on the
+/// instance: its pending key is there, so an answer with nothing pending here goes on.
+async fn host_key_answer_to_remote(
+    state: &ServerState,
+    path: &str,
+    req: &HostKeyReq,
+) -> Option<Response> {
+    let server = state.remote_context()?;
+    let body = serde_json::to_vec(req).ok()?;
+    let forwarded = Request::builder()
+        .method(Method::POST)
+        .uri(path)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(body))
+        .ok()?;
+    Some(proxy_to_remote(state, &server, forwarded).await)
 }
 
 async fn accept_host_key(
     State(state): State<ServerState>,
     user: Option<Extension<Arc<User>>>,
     Json(req): Json<HostKeyReq>,
-) -> Result<StatusCode, AppError> {
+) -> Result<Response, AppError> {
     // The caller's own pending key, never anyone else's. This route was reachable by any
     // member and wrote the one shared row, which is how one person's acceptance became
     // everybody's (ADR 0021, addendum).
     let owner = host_key_owner(as_user(&user));
-    rite_core::known_hosts::accept_pending_host_key(state.db.pool(), &owner, &req.host, req.port)
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
+    let accepted = rite_core::known_hosts::accept_pending_host_key(
+        state.db.pool(),
+        &owner,
+        &req.host,
+        req.port,
+    )
+    .await?;
+    if !accepted
+        && let Some(res) = host_key_answer_to_remote(&state, "/api/ssh/host-key/accept", &req).await
+    {
+        return Ok(res);
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 async fn reject_host_key(
     State(state): State<ServerState>,
     user: Option<Extension<Arc<User>>>,
     Json(req): Json<HostKeyReq>,
-) -> Result<StatusCode, AppError> {
+) -> Result<Response, AppError> {
     let owner = host_key_owner(as_user(&user));
     rite_core::known_hosts::reject_pending_host_key(state.db.pool(), &owner, &req.host, req.port)
         .await?;
-    Ok(StatusCode::NO_CONTENT)
+    // A key parked on the instance (a forward) is dropped there too; nothing pending is
+    // not an error on either side.
+    if let Some(res) = host_key_answer_to_remote(&state, "/api/ssh/host-key/reject", &req).await {
+        return Ok(res);
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 /// Every host the caller trusts (ADR 0021, addendum).
@@ -5611,7 +5681,7 @@ async fn start_forward(
             req.local_port,
             &req.remote_host,
             req.remote_port,
-            state.events_sink(),
+            state.events_for(as_user(&user)),
             req.session_secret.clone(),
             &host_key_owner(as_user(&user)),
         )
@@ -5686,7 +5756,7 @@ async fn start_quick_forward(
             req.local_port,
             &req.remote_host,
             req.remote_port,
-            state.events_sink(),
+            state.events_for(as_user(&user)),
             &host_key_owner(as_user(&user)),
         )
         .await?;
@@ -6069,15 +6139,17 @@ async fn connect_ssh(
         let jumps =
             vault_conn::resolve_jump_chain(&state, &server, &key, connection.jump.as_deref())
                 .await?;
+        // A saved connection, so its host key is verified against this client's own
+        // known hosts — the record came from the remote, the connection leaves from here.
         let id = state
             .sessions
             .create_quick_ssh_session(
                 connection,
                 auth,
-                state.events_sink(),
+                state.events_for(as_user(&user)),
                 state.interactive_provider(as_user(&user)),
                 jumps,
-                &host_key_owner(as_user(&user)),
+                HostKeyTrust::of(&host_key_owner(as_user(&user))),
                 program_for(req.command.as_deref()),
             )
             .await?;
@@ -6088,7 +6160,7 @@ async fn connect_ssh(
         .sessions
         .create_session(
             req.connection_id.clone(),
-            state.events_sink(),
+            state.events_for(as_user(&user)),
             state.interactive_provider(as_user(&user)),
             req.session_secret.clone(),
             &host_key_owner(as_user(&user)),
@@ -6283,6 +6355,13 @@ struct QuickSshReq {
     /// host this caller was already allowed to open a shell on, never a second way in.
     #[serde(default)]
     command: Option<String>,
+    /// Quick SSH proper: a host typed into the dialog, whose key is recorded without being
+    /// verified first (ADR 0021 §5). Absent means a saved machine the client decrypted,
+    /// verified like any saved connection — the safe reading of a request that does not
+    /// say. Both used to force-accept, so a saved machine opened from a server context
+    /// trusted whatever key answered.
+    #[serde(default)]
+    accept_any_host_key: bool,
 }
 
 /// May this caller have the server open an SSH connection to a target IT NAMED?
@@ -6357,15 +6436,21 @@ async fn quick_ssh(
         quick_connection("quick", &req.host, req.port, &req.username, auth.clone());
     connection.metadata.icon = Some("⚡".to_string());
     connection.metadata.notes = Some("Quick connect (not saved)".to_string());
+    let trust = HostKeyTrust::of(&host_key_owner(as_user(&user)));
+    let trust = if req.accept_any_host_key {
+        trust.forcing()
+    } else {
+        trust
+    };
     let id = state
         .sessions
         .create_quick_ssh_session(
             connection,
             auth,
-            state.events_sink(),
+            state.events_for(as_user(&user)),
             state.interactive_provider(as_user(&user)),
             hops,
-            &host_key_owner(as_user(&user)),
+            trust,
             program_for(req.command.as_deref()),
         )
         .await?;
@@ -6560,7 +6645,7 @@ async fn exec_saved(
         .sessions
         .run_remote_command(
             &req.connection_id,
-            state.events_sink(),
+            state.events_for(as_user(&user)),
             &req.command,
             req.session_secret.clone(),
             &host_key_owner(as_user(&user)),
@@ -6651,7 +6736,7 @@ async fn exec_quick(
         .run_quick_remote_command(
             connection,
             auth,
-            state.events_sink(),
+            state.events_for(as_user(&user)),
             &req.command,
             &hops,
             &host_key_owner(as_user(&user)),
@@ -7530,9 +7615,15 @@ mod tests {
         // Accounts → a session event reaches only its owner.
         assert!(event_visible_to(true, &owners, Some("alice"), data));
         assert!(!event_visible_to(true, &owners, Some("bob"), data));
-        // A non-session event (host-key) is still broadcast (documented follow-up).
+        // An event with no session and no owner is still broadcast (documented follow-up).
         let hostkey = r#"{"event":"ssh:host-key-unknown","payload":{"host":"h","port":22}}"#;
         assert!(event_visible_to(true, &owners, Some("bob"), hostkey));
+        // A host-key prompt that names its member reaches that member only: it names a
+        // host and a fingerprint, and the answer is theirs alone (ADR 0021 addendum).
+        let owned = r#"{"event":"ssh:host-key-unknown","payload":{"host":"h","port":22,"ownerId":"alice"}}"#;
+        assert!(event_visible_to(true, &owners, Some("alice"), owned));
+        assert!(!event_visible_to(true, &owners, Some("bob"), owned));
+        assert!(!event_visible_to(true, &owners, None, owned));
     }
 
     #[tokio::test]
