@@ -78,7 +78,11 @@ async fn a_shared_server_refuses_the_local_vault_auth_routes_to_everyone() {
 
     let routes: [(Method, &str, &str); 8] = [
         (Method::POST, "/api/auth/reset", ""),
-        (Method::POST, "/api/auth/setup", r#"{"password":"Correct-Horse-9"}"#),
+        (
+            Method::POST,
+            "/api/auth/setup",
+            r#"{"password":"Correct-Horse-9"}"#,
+        ),
         (Method::POST, "/api/auth/unlock", r#"{"password":"x"}"#),
         (Method::POST, "/api/auth/lock", ""),
         (
@@ -86,7 +90,11 @@ async fn a_shared_server_refuses_the_local_vault_auth_routes_to_everyone() {
             "/api/auth/change-master-password",
             r#"{"old":"a","new":"b"}"#,
         ),
-        (Method::POST, "/api/auth/validate-password", r#"{"password":"x"}"#),
+        (
+            Method::POST,
+            "/api/auth/validate-password",
+            r#"{"password":"x"}"#,
+        ),
         (Method::GET, "/api/auth/first-run", ""),
         (Method::GET, "/api/auth/locked", ""),
     ];
@@ -152,7 +160,12 @@ async fn a_shell_and_a_hook_on_the_instance_wait_for_their_switches() {
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     let routes = [
-        ("/api/terminal/local", "{}", "/api/admin/instance-shell", "allowInstanceShell"),
+        (
+            "/api/terminal/local",
+            "{}",
+            "/api/admin/instance-shell",
+            "allowInstanceShell",
+        ),
         (
             "/api/terminal/preconnect",
             r#"{"command":"true"}"#,
@@ -211,7 +224,10 @@ async fn the_instance_switches_can_be_declared_as_code() {
     let mode: Value = serde_json::from_str(&mode).unwrap();
     assert_eq!(mode["allowInstanceShell"], json!(true));
     assert_eq!(mode["allowInstancePreconnect"], json!(true));
-    for switch in ["/api/admin/instance-shell", "/api/admin/instance-preconnect"] {
+    for switch in [
+        "/api/admin/instance-shell",
+        "/api/admin/instance-preconnect",
+    ] {
         let off = r#"{"enabled":false}"#;
         let (status, _) = call(&app, Method::PATCH, switch, Some(&admin), off).await;
         assert_ne!(status, StatusCode::NO_CONTENT, "{switch} is declared");
@@ -238,4 +254,49 @@ async fn a_local_vault_opens_its_own_shell_and_hook() {
     }
     // And the desktop in a server context runs its hook itself (ADR 0031).
     assert!(served_locally(&state, "/api/terminal/preconnect").await);
+}
+
+/// One request from `host`, with no session.
+async fn from_host(app: &Router, host: &str) -> StatusCode {
+    let req = Request::builder()
+        .uri("/api/health")
+        .header("host", host)
+        .body(Body::empty())
+        .unwrap();
+    app.clone().oneshot(req).await.unwrap().status()
+}
+
+/// H2. With no authentication in front of the API, the Host is checked whatever the
+/// bind: a DNS-rebound name pointing at loopback is not loopback.
+#[tokio::test]
+async fn an_unauthenticated_server_answers_only_a_loopback_host() {
+    let open = build_router(test_state().await);
+    for host in [
+        "127.0.0.1:1421",
+        "localhost:1421",
+        "127.0.0.1",
+        "[::1]:1421",
+        "[::1]",
+    ] {
+        assert_eq!(from_host(&open, host).await, StatusCode::OK, "{host}");
+    }
+    for host in [
+        "rebind.example.com:1421",
+        "localhost.example.com",
+        "127.0.0.1.nip.io",
+        "[::2]:1421",
+        "",
+    ] {
+        assert_eq!(
+            from_host(&open, host).await,
+            StatusCode::FORBIDDEN,
+            "{host:?}"
+        );
+    }
+    // Accounts are authentication: an instance is reached by its public name.
+    let instance = build_router(test_state().await.with_accounts());
+    assert_eq!(
+        from_host(&instance, "rite.example.com").await,
+        StatusCode::OK
+    );
 }

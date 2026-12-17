@@ -70,7 +70,15 @@ async fn main() -> Result<()> {
     let addr = std::env::var("RITE_ADDR").unwrap_or_else(|_| "127.0.0.1:1421".to_string());
 
     let host = addr.rsplit_once(':').map_or(addr.as_str(), |(h, _)| h);
-    let is_loopback = matches!(host, "::1" | "localhost") || host.starts_with("127.");
+    let is_loopback = bind_is_loopback(&addr);
+
+    // Nothing in front of the API: no accounts and no token. That is a dev server, and on a
+    // reachable address it hands a shell and the vault to anyone who can connect.
+    if let Some(refusal) =
+        unauthenticated_bind_refusal(&addr, is_loopback, state.accounts, state.token.is_some())
+    {
+        anyhow::bail!(refusal);
+    }
 
     // RITE_TLS_CERT + RITE_TLS_KEY (PEM) enable built-in TLS (ADR 0010).
     let cert = std::env::var("RITE_TLS_CERT")
@@ -109,6 +117,35 @@ async fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Whether the bind address only listens on this machine. `[::1]:1421` and `::1` both
+/// count, as do `localhost` and all of 127/8.
+fn bind_is_loopback(addr: &str) -> bool {
+    let host = addr.rsplit_once(':').map_or(addr, |(h, _)| h);
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    matches!(host, "::1" | "localhost") || host.starts_with("127.")
+}
+
+/// Why a server with no authentication at all must not start on `addr`, or `None`.
+///
+/// A container's 127.0.0.1 is its own loopback, unreachable from outside, so the advice
+/// leads with accounts — what the compose files set — and offers loopback only for a native
+/// run on one's own machine.
+fn unauthenticated_bind_refusal(
+    addr: &str,
+    loopback: bool,
+    accounts: bool,
+    token: bool,
+) -> Option<String> {
+    if loopback || accounts || token {
+        return None;
+    }
+    Some(format!(
+        "refusing to serve {addr} with no authentication: anyone who reaches it gets a\n\
+         shell and the vault. Set RITE_ACCOUNTS=1 (as the compose files do), or, outside\n\
+         a container, listen on 127.0.0.1 for local use only (RITE_ADDR=127.0.0.1:1421)."
+    ))
 }
 
 /// Admin bootstrap credentials from the environment: `RITE_ADMIN_USER` plus
@@ -150,7 +187,46 @@ fn resolve_bootstrap_creds(
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_bootstrap_creds;
+    use super::{bind_is_loopback, resolve_bootstrap_creds, unauthenticated_bind_refusal};
+
+    /// H2. A server with neither accounts nor a token is a dev server: it starts on this
+    /// machine's loopback and nowhere else.
+    #[test]
+    fn an_unauthenticated_server_starts_on_loopback_only() {
+        for addr in [
+            "127.0.0.1:1421",
+            "127.8.0.1:9",
+            "localhost:1421",
+            "[::1]:1421",
+        ] {
+            assert!(bind_is_loopback(addr), "{addr}");
+            assert_eq!(unauthenticated_bind_refusal(addr, true, false, false), None);
+        }
+        for addr in [
+            "0.0.0.0:1421",
+            "[::]:1421",
+            "192.168.1.4:1421",
+            "localhost.evil:1",
+        ] {
+            assert!(!bind_is_loopback(addr), "{addr}");
+            let why = unauthenticated_bind_refusal(addr, false, false, false)
+                .unwrap_or_else(|| panic!("{addr} started with no authentication"));
+            assert!(
+                why.contains("RITE_ACCOUNTS=1"),
+                "the message says what to set: {why}"
+            );
+            assert!(why.contains(addr), "and names the address: {why}");
+        }
+        // Accounts or a launch token is authentication.
+        assert_eq!(
+            unauthenticated_bind_refusal("0.0.0.0:1421", false, true, false),
+            None
+        );
+        assert_eq!(
+            unauthenticated_bind_refusal("0.0.0.0:1421", false, false, true),
+            None
+        );
+    }
 
     /// The documented opt-out (`docs/SERVER.md`). Dropping the bootstrap override is the
     /// first way out; EMPTYING the file is the second, for a deployment that keeps the

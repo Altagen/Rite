@@ -34,8 +34,18 @@ pub fn set_shared_instance(on: bool) {
 /// `SSH_AUTH_SOCK` that would sign as the server. A member's shell gets a working shell's
 /// environment instead.
 const SHARED_INSTANCE_ENV: &[&str] = &[
-    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TZ", "TMPDIR", "TERM",
-    "COLORTERM", "HOSTNAME",
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "LANG",
+    "LANGUAGE",
+    "TZ",
+    "TMPDIR",
+    "TERM",
+    "COLORTERM",
+    "HOSTNAME",
 ];
 
 /// Whether a variable of the server's environment reaches a program it starts.
@@ -588,7 +598,11 @@ mod env_tests {
             "SSH_AUTH_SOCK",
             "AWS_SECRET_ACCESS_KEY",
         ] {
-            assert_eq!(shared.get_env(gone), None, "{gone} reached a member's shell");
+            assert_eq!(
+                shared.get_env(gone),
+                None,
+                "{gone} reached a member's shell"
+            );
         }
         assert_eq!(shared.get_env("PATH"), Some("/usr/bin:/bin".as_ref()));
         assert_eq!(shared.get_env("HOME"), Some("/home/rite".as_ref()));

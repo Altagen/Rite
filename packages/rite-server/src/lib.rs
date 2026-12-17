@@ -718,7 +718,10 @@ pub fn build_router(state: ServerState) -> Router {
         .route("/api/admin/default-shell", patch(set_default_shell))
         .route("/api/admin/shell-choice", patch(set_shell_choice))
         .route("/api/admin/instance-shell", patch(set_instance_shell))
-        .route("/api/admin/instance-preconnect", patch(set_instance_preconnect))
+        .route(
+            "/api/admin/instance-preconnect",
+            patch(set_instance_preconnect),
+        )
         .route("/api/admin/host-key-mode", patch(set_host_key_mode))
         .route("/api/admin/secret-storage", patch(set_secret_storage))
         .route("/api/admin/secret-reveal", patch(set_secret_reveal))
@@ -1145,6 +1148,13 @@ async fn guard(State(state): State<ServerState>, mut req: Request, next: Next) -
         }
     }
 
+    // No authentication at all (a dev server, `main` refuses to bind it anywhere but
+    // loopback): the Host still has to name loopback, or a DNS-rebound page on any site
+    // the user visits could drive this API from their browser.
+    if is_api && !state.accounts && state.token.is_none() && !host_is_loopback(&req) {
+        return (StatusCode::FORBIDDEN, "non-loopback host rejected").into_response();
+    }
+
     // Reject cross-site WebSocket upgrades in server mode (ADR 0012 §5 hardening;
     // the bearer token already gates it — this is defence in depth).
     if path == "/ws" && state.accounts && !ws_origin_same(&req) {
@@ -1555,9 +1565,16 @@ fn host_is_loopback(req: &Request) -> bool {
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())
         .unwrap_or("");
-    // strip a trailing :port (IPv4 / hostname); IPv6 literals bind 127.0.0.1 here
+    // An IPv6 literal is bracketed, with or without a port: `[::1]`, `[::1]:1421`.
+    if let Some(rest) = host.strip_prefix('[') {
+        return rest.split_once(']').is_some_and(|(ip, _)| ip == "::1");
+    }
+    // strip a trailing :port (IPv4 / hostname)
     let hostname = host.rsplit_once(':').map_or(host, |(h, _)| h);
-    matches!(hostname, "127.0.0.1" | "localhost")
+    hostname == "localhost"
+        || hostname
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 // --- read endpoints ---------------------------------------------------------
@@ -5898,7 +5915,11 @@ async fn run_preconnect(
     // A hook is a command line run as the server's own user, the same reach as a shell on
     // the instance — so it has a switch of its own, off by default. A desktop client runs
     // its hooks on its own machine (`served_locally`) and never reaches this.
-    if state.accounts && !state.setting_bool("allow_instance_preconnect", false).await? {
+    if state.accounts
+        && !state
+            .setting_bool("allow_instance_preconnect", false)
+            .await?
+    {
         return Ok(instance_switch_refusal(
             "a pre-connect hook on this server is turned off by its administrator \
              (allow_instance_preconnect)",
@@ -7896,7 +7917,12 @@ mod tests {
     async fn health_returns_ok() {
         let app = build_router(test_state().await);
         let res = app
-            .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::get("/api/health")
+                    .header("host", "127.0.0.1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
@@ -7908,6 +7934,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::get("/api/auth/first-run")
+                    .header("host", "127.0.0.1")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -8044,6 +8071,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::get("/api/capabilities")
+                    .header("host", "127.0.0.1")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -8134,7 +8162,12 @@ mod tests {
     async fn no_sessions_initially() {
         let app = build_router(test_state().await);
         let res = app
-            .oneshot(Request::get("/api/terminal").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::get("/api/terminal")
+                    .header("host", "127.0.0.1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);

@@ -8,7 +8,7 @@ single local vault. This guide covers self-hosting one.
 
 | `RITE_ACCOUNTS` | Behaviour |
 | --- | --- |
-| unset | Single-context dev/test server, no login. Not for exposure. |
+| unset | Single-context dev/test server, no login. Loopback only (see below). |
 | `1` | **Server mode**: real accounts, login, sessions, roles (admin/user). |
 
 In server mode a local vault's own routes answer `410 Gone` to everyone, administrators
@@ -37,6 +37,11 @@ sending — but **sessions and API traffic still need TLS** on a network. So:
 | Accounts + TLS (`RITE_TLS_*`) | ✅ allowed |
 | Accounts + non-loopback + no TLS + no opt-out | ❌ **refuses to start** |
 | …+ `RITE_ALLOW_INSECURE_HTTP=1` | ✅ allowed, with a warning |
+| No accounts + non-loopback (and no desktop launch token) | ❌ **refuses to start** |
+
+Without accounts nothing stands in front of the API, so such a server only listens on
+loopback, and only answers a request whose `Host` names loopback (a DNS-rebound name is
+refused). The server image sets `RITE_ACCOUNTS=1`, like the compose files.
 
 ## The server ships as a container
 

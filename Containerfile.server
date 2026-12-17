@@ -62,5 +62,8 @@ WORKDIR /home/rite
 # Bind all interfaces so the container is reachable; the vault lives under the
 # rite user's data dir (mount a volume at /home/rite/.local/share/rite to persist).
 ENV RITE_ADDR=0.0.0.0:1421
+# An image listening on every interface is a shared server, so it has accounts: without
+# them rite-server refuses a non-loopback address. The compose files set it too.
+ENV RITE_ACCOUNTS=1
 EXPOSE 1421
 ENTRYPOINT ["/usr/local/bin/rite-server"]
