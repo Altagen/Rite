@@ -501,7 +501,11 @@ jobs:
           want="$(sed -n '/^\[workspace.package\]/,/^\[/p' Cargo.toml \
                   | sed -n 's/^version *= *"\(.*\)"/\1/p' | head -1)"
           test -n "$want"
-          docker run -d --rm --name rite-ci -p 127.0.0.1:1421:1421 rite-server:ci
+          # The image runs with accounts, which refuse plaintext HTTP on 0.0.0.0 unless the
+          # operator says a proxy terminates TLS, as the compose files do. No `--rm`: a
+          # container that exits at start keeps its log for the error below.
+          docker run -d --name rite-ci -e RITE_ALLOW_INSECURE_HTTP=1 \
+            -p 127.0.0.1:1421:1421 rite-server:ci
           payload=''
           for _ in $(seq 1 60); do
             payload="$(curl -fsS http://127.0.0.1:1421/api/capabilities || true)"

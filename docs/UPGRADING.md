@@ -38,7 +38,9 @@
   ([SERVER.md](SERVER.md)). A desktop's own local terminal and hooks are not affected.
 - **No authentication means loopback only.** A server without accounts refuses to start on
   a non-loopback address. The image now sets `RITE_ACCOUNTS=1`; a server run in another
-  container needs `RITE_ACCOUNTS=1` too.
+  container needs `RITE_ACCOUNTS=1` too. With accounts, plaintext HTTP on `0.0.0.0` needs
+  TLS or `RITE_ALLOW_INSECURE_HTTP=1`: the compose files set it, a bare `docker run` of the
+  image has to.
 - **Caddy deployments: recreate the network once.** `compose.caddy.yml` now gives the
   network a fixed subnet and Caddy the address `172.16.142.10`, the only proxy trusted for
   `X-Forwarded-For`:
