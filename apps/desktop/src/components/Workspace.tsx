@@ -12,6 +12,8 @@ import { useShortcut } from '../shortcuts/useShortcut';
 import { askConfirm } from '../utils/confirmPrompt';
 import { createPortal } from 'react-dom';
 import { Backend } from '../utils/backend';
+import { RiteHttpError } from '../utils/httpError';
+import { isQuickSsh, keptLeaf, keptTree } from '../store/closedPanes';
 import { disposeAllPanes, paneKind } from '../panes/registry';
 import {
   planLayout,
@@ -166,12 +168,8 @@ type ClosedEntry =
 /** How many closes are remembered. A reflex, not a history. */
 const CLOSED_CAP = 20;
 
-/**
- * Can this pane come back? A Quick SSH session is a connection typed once and saved
- * nowhere, so there is nothing to reconnect to without asking for it all again.
- */
-const reopenable = (leaf: LeafPaneNode) =>
-  !('session' in leaf) || !leaf.session.connectionId.startsWith('quick-');
+/** Can this pane come back? Not a Quick SSH one (`store/closedPanes`). */
+const reopenable = (leaf: LeafPaneNode) => !isQuickSsh(leaf);
 const SIDEBAR_DEFAULT = 290;
 const clampSidebar = (w: number) => Math.round(Math.min(640, Math.max(220, w)));
 
@@ -575,17 +573,46 @@ export function Workspace({
   // Port forwarding: the connection whose forwards panel is open.
   const [forwardTarget, setForwardTarget] = useState<ConnectionInfo | null>(null);
 
+  // Toast notification state
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastType, setToastType] = useState<'success' | 'error'>('error');
+
   // Keyboard-interactive (2FA/PAM) challenge emitted by the backend during connect.
   const [kbdChallenge, setKbdChallenge] = useState<KbdChallenge | null>(null);
   const [kbdBusy, setKbdBusy] = useState(false);
+  // The challenge on screen, for the expiry listener, which outlives any one render.
+  const kbdShownRef = useRef<string | null>(null);
+  useEffect(() => {
+    kbdShownRef.current = kbdChallenge?.challengeId ?? null;
+  }, [kbdChallenge]);
+  // `t` is a new function on every render; the listener reads the latest through this.
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
   useEffect(() => {
     let unlisten: (() => void) | undefined;
+    let unlistenExpired: (() => void) | undefined;
     void (async () => {
       unlisten = await transport().listen<KbdChallenge>('ssh:kbd-interactive', (p) =>
         setKbdChallenge(p),
       );
+      // The server stopped waiting (two minutes): the dialog closes rather than take a
+      // code nothing waits for.
+      unlistenExpired = await transport().listen<{ challengeId: string }>(
+        'ssh:kbd-interactive-expired',
+        (p) => {
+          if (kbdShownRef.current !== p.challengeId) return; // answered or replaced
+          setKbdChallenge(null);
+          setToastType('error');
+          setToastMessage(tRef.current('kbd.expired'));
+        },
+      );
     })();
-    return () => unlisten?.();
+    return () => {
+      unlisten?.();
+      unlistenExpired?.();
+    };
   }, []);
   const handleKbdSubmit = useCallback(
     async (responses: string[]) => {
@@ -596,12 +623,17 @@ export function Workspace({
         await Backend.Ssh.kbdInteractiveRespond(ch.challengeId, responses);
       } catch (err) {
         console.error('[kbd-interactive] respond failed:', err);
+        // 410: the challenge had ended before the answer reached it.
+        if (err instanceof RiteHttpError && err.status === 410) {
+          setToastType('error');
+          setToastMessage(t('kbd.expired'));
+        }
       } finally {
         setKbdBusy(false);
         setKbdChallenge(null);
       }
     },
-    [kbdChallenge],
+    [kbdChallenge, t, setToastType, setToastMessage],
   );
   const handleKbdCancel = useCallback(async () => {
     const ch = kbdChallenge;
@@ -644,9 +676,6 @@ export function Workspace({
     };
   }, []);
 
-  // Toast notification state
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [toastType, setToastType] = useState<'success' | 'error'>('error');
   const [toastAction, setToastAction] = useState<
     { label: string; onClick: () => void } | undefined
   >(undefined);
@@ -1519,8 +1548,14 @@ export function Workspace({
     if (!hostKeyPrompt) return;
     setHostKeyBusy(true);
     try {
-      await Backend.Ssh.acceptHostKey(hostKeyPrompt.host, hostKeyPrompt.port);
       const { host, port } = hostKeyPrompt;
+      const other = await Backend.Ssh.acceptHostKey(host, port, hostKeyPrompt.fingerprint);
+      if (other) {
+        // Another key is on hold since the dialog opened: nothing was trusted, and the one
+        // on hold is shown in its place.
+        setHostKeyPrompt({ host, port, ...other, changed: false, moved: true });
+        return;
+      }
       setHostKeyPrompt(null);
       // Whatever was waiting on this key retries: a files pane listens for this (ADR 0034).
       window.dispatchEvent(new CustomEvent('rite-host-key-accepted', { detail: { host, port } }));
@@ -2094,7 +2129,7 @@ export function Workspace({
     if (closing && isLeaf(closing) && reopenable(closing)) {
       remember({
         kind: 'pane',
-        leaf: closing,
+        leaf: keptLeaf(closing),
         tabId: activeTab.id,
         tabName: activeTab.name,
         slot: paneSlot(activeTab.paneTree, paneId),
@@ -2228,10 +2263,18 @@ export function Workspace({
     const tree = tabToClose.paneTree;
     if (tree && isLeaf(tree)) {
       if (reopenable(tree)) {
-        remember({ kind: 'pane', leaf: tree, tabId, tabName: tabToClose.name, slot: null });
+        remember({
+          kind: 'pane',
+          leaf: keptLeaf(tree),
+          tabId,
+          tabName: tabToClose.name,
+          slot: null,
+        });
       }
     } else if (tree) {
-      remember({ kind: 'tab', name: tabToClose.name, tree });
+      // Its Quick SSH panes stay closed, as a pane alone does.
+      const kept = keptTree(tree);
+      if (kept) remember({ kind: 'tab', name: tabToClose.name, tree: kept });
     }
 
     // Remove the tab

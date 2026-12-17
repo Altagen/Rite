@@ -380,6 +380,8 @@ fn main() -> Result<()> {
         }
     }
 
+    keep_data_dir_private();
+
     // Single instance: two *processes* would fight over the one SQLite vault. Hold
     // the lock for the whole process lifetime (multi-window lives inside it).
     let _lock = match acquire_instance_lock() {
@@ -1452,7 +1454,11 @@ fn start_server(token: String, db_path: &Path) -> Result<(u16, oneshot::Sender<(
         rt.block_on(async move {
             let result = async {
                 if let Some(parent) = db_path.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+                    if parent == data_dir() {
+                        let _ = rite_core::private_fs::create_dir(parent);
+                    } else {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
                 }
                 let state = rite_server::ServerState::new(&db_path)
                     .await
@@ -1493,9 +1499,7 @@ fn start_server(token: String, db_path: &Path) -> Result<(u16, oneshot::Sender<(
 /// instance holds it, `Err` = the lock system itself failed.
 fn acquire_instance_lock() -> Result<Option<fslock::LockFile>> {
     let path = data_dir().join("rite.lock");
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+    rite_core::private_fs::create_dir(&data_dir())?;
     let mut lock = fslock::LockFile::open(&path)?;
     if lock.try_lock_with_pid()? {
         Ok(Some(lock))
@@ -1569,6 +1573,28 @@ fn app_id(
     format!("{}.d{:x}", install::APP_ID, hasher.finish())
 }
 
+/// The data directory and the files in it, the user's alone (Unix): 0700 and 0600. One an
+/// earlier version created under the umask (0755, 0644) is narrowed at launch; a vault is
+/// narrowed when it is opened, wherever it lives.
+fn keep_data_dir_private() {
+    use rite_core::private_fs;
+    let dir = data_dir();
+    if let Err(e) = private_fs::create_dir(&dir) {
+        tracing::warn!(
+            "[rite-desktop] could not make {} private: {e}",
+            dir.display()
+        );
+    }
+    for file in [device_prefs_path(), roster_path(), dir.join("rite.lock")] {
+        if let Err(e) = private_fs::narrow(&file, private_fs::FILE) {
+            tracing::warn!(
+                "[rite-desktop] could not make {} private: {e}",
+                file.display()
+            );
+        }
+    }
+}
+
 fn data_dir() -> std::path::PathBuf {
     dirs::data_dir()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
@@ -1621,11 +1647,11 @@ fn write_device_pref(key: &str, value: serde_json::Value) {
     }
     let path = device_prefs_path();
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        let _ = rite_core::private_fs::create_dir(parent);
     }
     match serde_json::to_string_pretty(&prefs) {
         Ok(text) => {
-            if let Err(e) = std::fs::write(&path, text) {
+            if let Err(e) = rite_core::private_fs::write(&path, text) {
                 tracing::warn!("[rite-desktop] could not save device preferences: {e}");
             }
         }

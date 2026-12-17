@@ -398,7 +398,12 @@ test('client-execute: a saved connection opens SSH locally and streams over the 
 
     // Trust is answered on the client, where the pending key is; proxied, the instance
     // had nothing to promote and the retry met the same prompt.
-    const accepted = await post('/api/ssh/host-key/accept', { host: 'localhost', port: 2222 });
+    // It names the fingerprint the prompt showed: Trust promotes that key or nothing.
+    const accepted = await post('/api/ssh/host-key/accept', {
+      host: 'localhost',
+      port: 2222,
+      fingerprint: prompt.payload.fingerprint,
+    });
     if (!accepted.ok) return `accept-${accepted.status}`;
     const trusted = (await (await fetch('/api/ssh/host-keys')).json()) as { host: string }[];
     if (!trusted.some((h) => h.host === 'localhost')) return 'not-listed-on-the-client';

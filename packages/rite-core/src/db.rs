@@ -31,6 +31,10 @@ impl Database {
 
         info!("Connecting to database at: {}", db_path.display());
 
+        // The vault is its owner's alone (Unix): created 0600, and one left broader by an
+        // earlier version is narrowed. SQLite gives its journal the vault's mode.
+        crate::private_fs::touch(db_path).context("Failed to create the vault file")?;
+
         // Opening a vault is serialized across processes by a lock file beside it.
         // Two things race otherwise, and both are real: several connections setting
         // `journal_mode = WAL` on a fresh file (one gets "database is locked" and the
@@ -74,6 +78,13 @@ impl Database {
             pool,
             db_path: db_path.to_path_buf(),
         };
+        // Those an earlier version left broader.
+        for beside in ["-wal", "-shm", ".lock"] {
+            let path = std::path::PathBuf::from(format!("{}{beside}", db_path.display()));
+            if let Err(e) = crate::private_fs::narrow(&path, crate::private_fs::FILE) {
+                warn!("Could not narrow {}: {e}", path.display());
+            }
+        }
 
         // Run migrations
         let migrated = db.run_migrations().await;
@@ -467,6 +478,9 @@ impl Database {
         // the path has to be quoted by hand. An apostrophe in it would otherwise end the
         // literal early and the backup would fail with a syntax error: doubling it is what
         // SQLite's own grammar asks for, and `/home/o'brien` is a real home directory.
+        // A copy of the vault is as private as the vault: `VACUUM INTO` accepts an empty file,
+        // so it writes into one created 0600 rather than one the umask chose.
+        crate::private_fs::touch(backup_path).context("Failed to create the backup file")?;
         let backup_path_str = backup_path.to_string_lossy().replace('\'', "''");
         let query = format!("VACUUM INTO '{backup_path_str}'");
 
@@ -936,6 +950,34 @@ mod tests {
         let db_path = temp_dir.path().join("test.db");
         let db = Database::new(&db_path).await.unwrap();
         (db, temp_dir)
+    }
+
+    /// The vault, its journal and its backups are their owner's alone, and a vault an
+    /// earlier version left readable to everyone is narrowed when it is opened.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_vault_and_its_copies_are_the_owners_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("vault.db");
+        let db = Database::new(&path).await.unwrap();
+        assert_eq!(mode(&path), 0o600);
+        let wal = dir.path().join("vault.db-wal");
+        if wal.exists() {
+            assert_eq!(mode(&wal), 0o600);
+        }
+        let copy = dir.path().join("copy.db");
+        db.create_backup(&copy).await.unwrap();
+        assert_eq!(mode(&copy), 0o600);
+        drop(db);
+
+        for file in [&path, &dir.path().join("vault.db.lock")] {
+            std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let _again = Database::new(&path).await.unwrap();
+        assert_eq!(mode(&path), 0o600, "an open vault was left readable");
+        assert_eq!(mode(&dir.path().join("vault.db.lock")), 0o600);
     }
 
     /// A backup destination with an apostrophe in it.

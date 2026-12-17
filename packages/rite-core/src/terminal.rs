@@ -217,6 +217,13 @@ impl HostKeyTrust {
     }
 }
 
+/// Another key was stored for the host between the check and the write (a concurrent
+/// attempt): this one is refused, never written over it.
+fn another_key_stored(host: &str, port: u16) -> russh::Error {
+    tracing::error!("[terminal.rs] {host}:{port} has another key stored since the check");
+    russh::Error::Disconnect
+}
+
 /// SSH Client Handler with host key verification
 pub(crate) struct SshClientHandler {
     db: Arc<SqlitePool>,
@@ -265,44 +272,32 @@ impl client::Handler for SshClientHandler {
             self.port
         );
 
-        // Quick SSH: force accept all host keys (similar to ssh -o StrictHostKeyChecking=no)
-        if self.trust.force_accept {
-            tracing::info!("[terminal.rs] Quick SSH mode: auto-accepting host key (TOFU)");
-
-            // Save the host key to known_hosts for future use
-            if let Err(e) = known_hosts::add_host_key(
-                &self.db,
-                &self.trust.owner,
-                &self.host,
-                self.port,
-                server_public_key,
+        // Quick SSH records an UNKNOWN host's key without asking (ADR 0021 §5), as accept
+        // mode does. It used to skip verification outright and overwrite the stored key,
+        // so a typed host answered by somebody else replaced the key a person had verified;
+        // a key that differs from the stored one is refused here as everywhere else.
+        let verification_mode = if self.trust.force_accept {
+            tracing::info!("[terminal.rs] Quick SSH: an unknown key is recorded (TOFU)");
+            "accept".to_string()
+        } else {
+            // What the table holds, which the declared mode outranks (ADR 0020 addendum).
+            let stored = match sqlx::query_scalar::<_, String>(
+                "SELECT value FROM settings WHERE key = 'host_key_verification_mode'",
             )
+            .fetch_optional(&*self.db)
             .await
             {
-                tracing::warn!("[terminal.rs] Failed to save host key for Quick SSH: {}", e);
-                // Don't fail the connection if we can't save the key
-            }
-
-            return Ok(true);
-        }
-
-        // What the table holds, which the declared mode outranks (ADR 0020 addendum).
-        let stored = match sqlx::query_scalar::<_, String>(
-            "SELECT value FROM settings WHERE key = 'host_key_verification_mode'",
-        )
-        .fetch_optional(&*self.db)
-        .await
-        {
-            Ok(mode) => mode,
-            Err(e) => {
-                tracing::error!(
-                    "[terminal.rs] Failed to read host_key_verification_mode: {}",
-                    e
-                );
-                None
-            }
+                Ok(mode) => mode,
+                Err(e) => {
+                    tracing::error!(
+                        "[terminal.rs] Failed to read host_key_verification_mode: {}",
+                        e
+                    );
+                    None
+                }
+            };
+            host_key_mode(stored)
         };
-        let verification_mode = host_key_mode(stored);
 
         tracing::info!(
             "[terminal.rs] Host key verification mode: {}",
@@ -369,7 +364,7 @@ impl client::Handler for SshClientHandler {
                         // Warn mode: Accept the key but notify the user
                         tracing::info!("[terminal.rs] Warn mode: Accepting key and notifying user");
 
-                        if let Err(e) = known_hosts::add_host_key(
+                        match known_hosts::add_host_key(
                             &self.db,
                             &self.trust.owner,
                             &host,
@@ -378,7 +373,11 @@ impl client::Handler for SshClientHandler {
                         )
                         .await
                         {
-                            tracing::error!("[terminal.rs] Failed to save host key: {}", e);
+                            Ok(true) => {}
+                            Ok(false) => return Err(another_key_stored(&host, port)),
+                            Err(e) => {
+                                tracing::error!("[terminal.rs] Failed to save host key: {}", e)
+                            }
                         }
 
                         self.events
@@ -392,7 +391,7 @@ impl client::Handler for SshClientHandler {
                             "[terminal.rs] Accept mode: Silently accepting and saving key (TOFU)"
                         );
 
-                        if let Err(e) = known_hosts::add_host_key(
+                        match known_hosts::add_host_key(
                             &self.db,
                             &self.trust.owner,
                             &host,
@@ -401,10 +400,13 @@ impl client::Handler for SshClientHandler {
                         )
                         .await
                         {
-                            tracing::error!("[terminal.rs] Failed to save host key: {}", e);
+                            Ok(true) => Ok(true),
+                            Ok(false) => Err(another_key_stored(&host, port)),
+                            Err(e) => {
+                                tracing::error!("[terminal.rs] Failed to save host key: {}", e);
+                                Ok(true)
+                            }
                         }
-
-                        Ok(true)
                     }
                 }
             }
@@ -2383,6 +2385,54 @@ mod host_key_tests {
             .is_ok_and(|r| !matches!(r, HostKeyVerificationResult::Accepted)),
             "the key inside the certificate must not have become a known host"
         );
+    }
+
+    /// Quick SSH records an unknown key, never one over a key already verified: a typed
+    /// host answered by another key is refused as a changed key, and the stored key stays.
+    #[tokio::test]
+    async fn quick_ssh_does_not_replace_a_verified_key() {
+        let (mut handler, db, _dir) = handler(true).await;
+        let verified = PublicKey::from_openssh(KEY_INSIDE_CERT).unwrap();
+        let other =
+            russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519)
+                .unwrap()
+                .public_key()
+                .clone();
+        let offer = |key: &PublicKey| PublicKeyOrCertificate::PublicKey {
+            key: key.clone(),
+            hash_alg: None,
+        };
+        known_hosts::add_host_key(
+            handler.db.as_ref(),
+            known_hosts::LOCAL_OWNER,
+            "testhost.example",
+            22,
+            &verified,
+        )
+        .await
+        .unwrap();
+
+        let verdict = handler.check_server_key(&offer(&other)).await;
+        assert!(verdict.is_err(), "a changed key passed: {verdict:?}");
+        let stored = known_hosts::list_host_keys(db.pool(), known_hosts::LOCAL_OWNER)
+            .await
+            .unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(
+            stored[0].fingerprint,
+            known_hosts::calculate_fingerprint(&verified),
+            "the verified key was replaced"
+        );
+        // The verified key itself still connects, and a host nobody trusts is recorded.
+        assert!(matches!(
+            handler.check_server_key(&offer(&verified)).await,
+            Ok(true)
+        ));
+        handler.host = "fresh.example".into();
+        assert!(matches!(
+            handler.check_server_key(&offer(&other)).await,
+            Ok(true)
+        ));
     }
 
     /// Quick SSH force-accepts before verification runs (ADR 0021, decision 5), which is

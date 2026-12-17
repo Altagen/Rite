@@ -11,6 +11,7 @@ use rite_core::events::{InteractiveAuth, KbdPrompt, SessionEvents};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, oneshot};
 
 pub struct WsSessionEvents {
@@ -121,8 +122,61 @@ pub struct KbdPending {
     pub tx: oneshot::Sender<Option<Vec<String>>>,
 }
 
-/// Pending keyboard-interactive challenges, keyed by a random challenge id.
-pub type KbdRegistry = Arc<Mutex<HashMap<String, KbdPending>>>;
+/// How long a challenge waits for its answer.
+const KBD_WAIT: Duration = Duration::from_secs(120);
+/// How long an ended challenge's id is remembered, and at most how many are.
+const KBD_ENDED_TTL: Duration = Duration::from_secs(3600);
+const KBD_ENDED_MAX: usize = 1024;
+
+/// Keyboard-interactive challenges, keyed by a random challenge id: those waiting, and those
+/// issued here that ended (answered, cancelled, timed out). An answer to an ended one is
+/// refused here rather than sent on to an attached instance, where an id unknown here would
+/// otherwise go: a code typed after the two minutes is nobody else's to receive.
+#[derive(Default)]
+pub struct KbdChallenges {
+    pending: HashMap<String, KbdPending>,
+    ended: HashMap<String, Instant>,
+}
+
+impl KbdChallenges {
+    pub fn insert(&mut self, id: String, pending: KbdPending) {
+        self.pending.insert(id, pending);
+    }
+
+    pub fn get(&self, id: &str) -> Option<&KbdPending> {
+        self.pending.get(id)
+    }
+
+    /// Take a waiting challenge out, remembering that its id was issued here.
+    pub fn remove(&mut self, id: &str) -> Option<KbdPending> {
+        let now = Instant::now();
+        self.ended
+            .retain(|_, at| now.duration_since(*at) < KBD_ENDED_TTL);
+        while self.ended.len() >= KBD_ENDED_MAX {
+            let oldest = self
+                .ended
+                .iter()
+                .min_by_key(|(_, at)| **at)
+                .map(|(k, _)| k.clone());
+            match oldest {
+                Some(k) => self.ended.remove(&k),
+                None => break,
+            };
+        }
+        self.ended.insert(id.to_string(), now);
+        self.pending.remove(id)
+    }
+
+    /// Whether `id` was issued here and has ended, within the last hour.
+    pub fn ended_here(&self, id: &str) -> bool {
+        self.ended
+            .get(id)
+            .is_some_and(|at| at.elapsed() < KBD_ENDED_TTL)
+    }
+}
+
+/// The challenges of one server.
+pub type KbdRegistry = Arc<Mutex<KbdChallenges>>;
 
 /// Bridges rite-core's keyboard-interactive prompts to the connecting client over
 /// the WebSocket: broadcast the challenge (with a random id), then await the
@@ -136,6 +190,7 @@ pub struct WsInteractiveAuth {
     /// showed its prompt to all of them, and on a desktop client attached to the instance
     /// it opened the dialog for somebody else's connection.
     announce_owner: bool,
+    wait: Duration,
 }
 
 impl WsInteractiveAuth {
@@ -150,7 +205,14 @@ impl WsInteractiveAuth {
             registry,
             owner,
             announce_owner,
+            wait: KBD_WAIT,
         }
+    }
+
+    #[cfg(test)]
+    fn waiting(mut self, wait: Duration) -> Self {
+        self.wait = wait;
+        self
     }
 }
 
@@ -192,12 +254,24 @@ impl InteractiveAuth for WsInteractiveAuth {
 
         // Await the client's answer; a lost or ignored challenge must not hang the
         // connect forever.
-        let result = tokio::time::timeout(std::time::Duration::from_secs(120), rx).await;
+        let result = tokio::time::timeout(self.wait, rx).await;
         // Drop any leftover entry (timeout, or the receiver went away).
         self.registry.lock().unwrap().remove(&challenge_id);
         match result {
             Ok(Ok(answers)) => answers, // Some(answers), or None if the user cancelled
-            _ => None,                  // timed out or the sender was dropped
+            _ => {
+                // Timed out: the dialog still open on the client is told, so it closes
+                // rather than take a code nothing waits for.
+                let mut payload = json!({ "challengeId": challenge_id });
+                if self.announce_owner
+                    && let Some(obj) = payload.as_object_mut()
+                {
+                    obj.insert("ownerId".into(), json!(self.owner));
+                }
+                let msg = json!({ "event": "ssh:kbd-interactive-expired", "payload": payload });
+                let _ = self.tx.send(msg.to_string());
+                None
+            }
         }
     }
 }
@@ -256,5 +330,40 @@ mod tests {
             let _ = pending.tx.send(None);
             assert_eq!(asking.await.unwrap(), None);
         }
+    }
+
+    /// A challenge nobody answers in time says so, to its member alone, and its id stays
+    /// known as one issued here.
+    #[tokio::test]
+    async fn an_unanswered_challenge_expires_aloud_and_is_remembered() {
+        let (tx, mut rx) = broadcast::channel(8);
+        let registry: KbdRegistry = Arc::default();
+        let auth = WsInteractiveAuth::new(tx, registry.clone(), "alice".into(), true)
+            .waiting(Duration::from_millis(50));
+        let answered = auth.keyboard_interactive("", "", &code_prompt()).await;
+        assert_eq!(answered, None);
+        let asked: serde_json::Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        let id = asked["payload"]["challengeId"].as_str().unwrap();
+        let expired = rx.try_recv().expect("no word that the challenge expired");
+        let expired: serde_json::Value = serde_json::from_str(&expired).unwrap();
+        assert_eq!(expired["event"], "ssh:kbd-interactive-expired");
+        assert_eq!(expired["payload"]["challengeId"], id);
+        assert_eq!(expired["payload"]["ownerId"], "alice");
+        let reg = registry.lock().unwrap();
+        assert!(reg.get(id).is_none());
+        assert!(reg.ended_here(id));
+        assert!(!reg.ended_here("never-issued"));
+    }
+
+    /// The memory of ended ids is bounded: the oldest goes first.
+    #[test]
+    fn ended_challenges_are_remembered_within_a_bound() {
+        let mut reg = KbdChallenges::default();
+        for i in 0..KBD_ENDED_MAX + 10 {
+            reg.remove(&format!("id-{i}"));
+        }
+        assert_eq!(reg.ended.len(), KBD_ENDED_MAX);
+        assert!(!reg.ended_here("id-0"), "the oldest was kept");
+        assert!(reg.ended_here(&format!("id-{}", KBD_ENDED_MAX + 9)));
     }
 }
