@@ -1519,8 +1519,14 @@ export function Workspace({
     if (!hostKeyPrompt) return;
     setHostKeyBusy(true);
     try {
-      await Backend.Ssh.acceptHostKey(hostKeyPrompt.host, hostKeyPrompt.port);
       const { host, port } = hostKeyPrompt;
+      const other = await Backend.Ssh.acceptHostKey(host, port, hostKeyPrompt.fingerprint);
+      if (other) {
+        // Another key is on hold since the dialog opened: nothing was trusted, and the one
+        // on hold is shown in its place.
+        setHostKeyPrompt({ host, port, ...other, changed: false, moved: true });
+        return;
+      }
       setHostKeyPrompt(null);
       // Whatever was waiting on this key retries: a files pane listens for this (ADR 0034).
       window.dispatchEvent(new CustomEvent('rite-host-key-accepted', { detail: { host, port } }));

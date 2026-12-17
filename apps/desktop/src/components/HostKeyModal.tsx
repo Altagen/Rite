@@ -18,6 +18,8 @@ export interface HostKeyPrompt {
   /** Set for a host-key-changed alert (previously trusted, key now differs). */
   changed?: boolean;
   oldFingerprint?: string;
+  /** Shown again: the key on hold is not the one a Trust click was for. */
+  moved?: boolean;
 }
 
 interface HostKeyModalProps {
@@ -50,6 +52,11 @@ export function HostKeyModal({ prompt, onAccept, onReject, busy }: HostKeyModalP
         <p className="mb-4 text-sm text-muted-foreground">
           {changed ? t('hostKey.changedWhy', { target }) : t('hostKey.unknownWhy', { target })}
         </p>
+        {prompt.moved && (
+          <p role="alert" className="mb-4 text-sm font-medium text-amber-500">
+            {t('hostKey.moved')}
+          </p>
+        )}
 
         <div className="mb-6 space-y-2 rounded-md bg-muted p-3 text-sm">
           {prompt.keyType && (

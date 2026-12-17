@@ -391,9 +391,16 @@ export type KnownHost = z.infer<typeof KnownHostSchema>;
 
 // SSH host-key confirmation
 export const BackendSsh = {
-  /** Trust a pending unknown host key so the next connection succeeds. */
-  acceptHostKey: (host: string, port: number) =>
-    invokeWithValidation('accept_host_key', z.null(), { host, port }),
+  /**
+   * Trust the pending host key whose fingerprint the dialog showed, so the next connection
+   * succeeds. `null` once trusted; another key on hold comes back instead, untrusted.
+   */
+  acceptHostKey: (host: string, port: number, fingerprint: string) =>
+    invokeWithValidation(
+      'accept_host_key',
+      z.object({ keyType: z.string(), fingerprint: z.string() }).nullable(),
+      { host, port, fingerprint },
+    ),
 
   /** Drop a pending unknown host key (user declined). */
   rejectHostKey: (host: string, port: number) =>

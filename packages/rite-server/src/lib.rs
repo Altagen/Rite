@@ -5279,6 +5279,10 @@ async fn clear_remote_session(state: &ServerState) {
 struct HostKeyReq {
     host: String,
     port: u16,
+    /// The fingerprint the dialog showed. Trust promotes that key or nothing; an answer
+    /// without one (a 0.3.2 client) is refused rather than trusting whatever is on hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fingerprint: Option<String>,
 }
 
 /// The same answer — to a host-key prompt or a keyboard-interactive challenge — sent on to
@@ -5315,16 +5319,43 @@ async fn accept_host_key(
     // member and wrote the one shared row, which is how one person's acceptance became
     // everybody's (ADR 0021, addendum).
     let owner = host_key_owner(as_user(&user));
-    let accepted = rite_core::known_hosts::accept_pending_host_key(
+    let Some(fingerprint) = req.fingerprint.as_deref().filter(|f| !f.is_empty()) else {
+        return Ok((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "trust names the fingerprint it was shown" })),
+        )
+            .into_response());
+    };
+    use rite_core::known_hosts::PendingAnswer;
+    match rite_core::known_hosts::accept_pending_host_key(
         state.db.pool(),
         &owner,
         &req.host,
         req.port,
+        fingerprint,
     )
-    .await?;
-    if !accepted && let Some(res) = answer_to_remote(&state, "/api/ssh/host-key/accept", &req).await
+    .await?
     {
-        return Ok(res);
+        PendingAnswer::Accepted => {}
+        PendingAnswer::Moved {
+            key_type,
+            fingerprint,
+        } => {
+            return Ok((
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error": "the key changed since it was shown",
+                    "keyType": key_type,
+                    "fingerprint": fingerprint,
+                })),
+            )
+                .into_response());
+        }
+        PendingAnswer::Nothing => {
+            if let Some(res) = answer_to_remote(&state, "/api/ssh/host-key/accept", &req).await {
+                return Ok(res);
+            }
+        }
     }
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -5335,11 +5366,18 @@ async fn reject_host_key(
     Json(req): Json<HostKeyReq>,
 ) -> Result<Response, AppError> {
     let owner = host_key_owner(as_user(&user));
-    rite_core::known_hosts::reject_pending_host_key(state.db.pool(), &owner, &req.host, req.port)
-        .await?;
-    // A key parked on the instance (a forward) is dropped there too; nothing pending is
-    // not an error on either side.
-    if let Some(res) = answer_to_remote(&state, "/api/ssh/host-key/reject", &req).await {
+    let dropped = rite_core::known_hosts::reject_pending_host_key(
+        state.db.pool(),
+        &owner,
+        &req.host,
+        req.port,
+    )
+    .await?;
+    // A key parked on the instance (a forward) is dropped there, and only when nothing was
+    // pending here: as with accept, an answer to this client's own prompt stays here.
+    // Nothing pending is not an error on either side.
+    if !dropped && let Some(res) = answer_to_remote(&state, "/api/ssh/host-key/reject", &req).await
+    {
         return Ok(res);
     }
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -7656,6 +7694,144 @@ mod tests {
         );
         assert_eq!(sent[0]["challengeId"], "raised-on-the-instance");
         assert_eq!(sent[0]["responses"], json!(["123456"]));
+    }
+
+    /// Trust promotes the key the dialog showed, or nothing (0.3.3). The pending row is
+    /// keyed by host and any later attempt replaces it, so a Trust click carried no say in
+    /// WHICH key it trusted. And an answer to a prompt this client holds stays here, for a
+    /// reject as for an accept: only an answer with nothing pending here goes on to the
+    /// instance, whose forwards park their keys there.
+    #[tokio::test]
+    async fn trust_promotes_the_key_shown_and_answers_stay_where_the_key_waits() {
+        use rite_core::known_hosts::{self, LOCAL_OWNER};
+        let hits: Arc<std::sync::Mutex<Vec<(String, Value)>>> = Arc::default();
+        let remote = {
+            let record = |path: &'static str| {
+                let hits = hits.clone();
+                post(move |Json(body): Json<Value>| {
+                    let hits = hits.clone();
+                    async move {
+                        hits.lock().unwrap().push((path.to_string(), body));
+                        StatusCode::NO_CONTENT
+                    }
+                })
+            };
+            Router::new()
+                .route("/api/ssh/host-key/accept", record("accept"))
+                .route("/api/ssh/host-key/reject", record("reject"))
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, remote).await });
+
+        let state = test_state().await;
+        *state.context.lock().unwrap() = ActiveContext::Remote(RemoteServer {
+            id: "team".into(),
+            url: format!("http://127.0.0.1:{port}"),
+            label: "Team".into(),
+            cert_fingerprint: None,
+            icon: None,
+        });
+        let key = |line: &str| russh::keys::PublicKey::from_openssh(line).unwrap();
+        let shown =
+            key("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIlNsBqq9KJVvLMSav/Zy3fIlKG+QYHvO/iir6tdKGti");
+        let later =
+            key("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID03I4SoCy8hqzwwiYayUeYiXnxk4gx9tJvq80of1ZGH");
+        let fp = known_hosts::calculate_fingerprint;
+        let hold = |k: russh::keys::PublicKey| {
+            let state = state.clone();
+            async move {
+                known_hosts::store_pending_host_key(state.db.pool(), LOCAL_OWNER, "h", 22, &k)
+                    .await
+                    .unwrap()
+            }
+        };
+        let answer = |route: &'static str, body: Value| {
+            let app = build_router(state.clone());
+            async move {
+                let res = app
+                    .oneshot(
+                        Request::builder()
+                            .method(Method::POST)
+                            .uri(format!("/api/ssh/host-key/{route}"))
+                            .header("host", "127.0.0.1")
+                            .header("content-type", "application/json")
+                            .body(Body::from(body.to_string()))
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                let status = res.status();
+                let bytes = axum::body::to_bytes(res.into_body(), 1 << 16)
+                    .await
+                    .unwrap();
+                (
+                    status,
+                    serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
+                )
+            }
+        };
+
+        // The dialog showed `shown`; a dashboard card's attempt then put `later` on hold.
+        hold(shown.clone()).await;
+        hold(later.clone()).await;
+        let (status, _) = answer("accept", json!({ "host": "h", "port": 22 })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "a Trust that names no key");
+        let (status, body) = answer(
+            "accept",
+            json!({ "host": "h", "port": 22, "fingerprint": fp(&shown) }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["fingerprint"], fp(&later), "the key to show instead");
+        assert!(matches!(
+            known_hosts::verify_host_key(state.db.pool(), LOCAL_OWNER, "h", 22, &later)
+                .await
+                .unwrap(),
+            known_hosts::HostKeyVerificationResult::Unknown { .. }
+        ));
+        assert!(hits.lock().unwrap().is_empty(), "a refusal here went on");
+
+        // Shown again, trusted.
+        let (status, _) = answer(
+            "accept",
+            json!({ "host": "h", "port": 22, "fingerprint": fp(&later) }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(matches!(
+            known_hosts::verify_host_key(state.db.pool(), LOCAL_OWNER, "h", 22, &later)
+                .await
+                .unwrap(),
+            known_hosts::HostKeyVerificationResult::Accepted
+        ));
+        assert!(
+            hits.lock().unwrap().is_empty(),
+            "an accept answered here went on"
+        );
+
+        // A reject of a key on hold here is answered here.
+        hold(shown.clone()).await;
+        let (status, _) = answer("reject", json!({ "host": "h", "port": 22 })).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(
+            hits.lock().unwrap().is_empty(),
+            "a reject answered here went on"
+        );
+
+        // Nothing on hold here: the instance's prompt, both ways, fingerprint included.
+        answer("reject", json!({ "host": "fwd", "port": 22 })).await;
+        answer(
+            "accept",
+            json!({ "host": "fwd", "port": 22, "fingerprint": "SHA256:abc" }),
+        )
+        .await;
+        let sent = hits.lock().unwrap().clone();
+        assert_eq!(
+            sent.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
+            ["reject", "accept"]
+        );
+        assert_eq!(sent[1].1["fingerprint"], "SHA256:abc");
     }
 
     fn code_prompt() -> [rite_core::events::KbdPrompt; 1] {

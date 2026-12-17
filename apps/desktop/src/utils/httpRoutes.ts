@@ -29,8 +29,10 @@ async function json<T = unknown>(path: string, init: RequestInit = {}): Promise<
   }
   if (!res.ok) {
     let detail = res.statusText;
+    let body: unknown;
     try {
-      detail = ((await res.json()) as { error?: string }).error ?? detail;
+      body = await res.json();
+      detail = (body as { error?: string }).error ?? detail;
     } catch {
       // response had no JSON body
     }
@@ -40,6 +42,7 @@ async function json<T = unknown>(path: string, init: RequestInit = {}): Promise<
       `rite-server ${path} failed: ${detail}`,
       res.status,
       kindFor(res.status),
+      body,
     );
   }
   if (res.status === 204) return null as T;
@@ -681,9 +684,22 @@ const routes: Record<string, Route> = {
     return null;
   },
 
+  // Trust names the key the dialog showed. A 409 means another key is on hold now: what
+  // comes back is that key, to show instead, and nothing was trusted.
   accept_host_key: async (a) => {
-    await json('/api/ssh/host-key/accept', post({ host: a.host, port: a.port }));
-    return null;
+    try {
+      await json(
+        '/api/ssh/host-key/accept',
+        post({ host: a.host, port: a.port, fingerprint: a.fingerprint }),
+      );
+      return null;
+    } catch (e) {
+      if (e instanceof RiteHttpError && e.status === 409) {
+        const b = e.body as { keyType?: string; fingerprint?: string } | undefined;
+        if (b?.fingerprint) return { keyType: b.keyType ?? '', fingerprint: b.fingerprint };
+      }
+      throw e;
+    }
   },
   reject_host_key: async (a) => {
     await json('/api/ssh/host-key/reject', post({ host: a.host, port: a.port }));

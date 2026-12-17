@@ -1649,7 +1649,8 @@
     "close": "Close",
     "cancel": "Cancel",
     "connecting": "Connecting…",
-    "trust": "Trust & connect"
+    "trust": "Trust & connect",
+    "moved": "Key changed since it was shown — fingerprint to check again"
   },
   "discover": {
     "title": "Discover",

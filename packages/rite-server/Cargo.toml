@@ -42,3 +42,5 @@ rust-embed = { version = "8", features = ["mime-guess"] }
 [dev-dependencies]
 tempfile = "3.27"
 tower = { version = "0.5", features = ["util"] }
+# A host key to hold pending in the trust-dialog route tests.
+russh = { workspace = true }

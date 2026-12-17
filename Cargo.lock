@@ -3818,6 +3818,7 @@ dependencies = [
  "reqwest",
  "rite-core",
  "rite-crypto",
+ "russh",
  "rust-embed",
  "rustls",
  "rustls-pki-types",

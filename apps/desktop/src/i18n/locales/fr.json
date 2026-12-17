@@ -1649,7 +1649,8 @@
     "close": "Fermer",
     "cancel": "Annuler",
     "connecting": "Connexion…",
-    "trust": "Approuver et connecter"
+    "trust": "Approuver et connecter",
+    "moved": "Clé modifiée depuis son affichage — empreinte à vérifier de nouveau"
   },
   "discover": {
     "title": "Découvrir",

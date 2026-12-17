@@ -1845,16 +1845,23 @@ async fn a_saved_machine_opened_from_a_server_context_verifies_the_host_key() {
     );
     assert!(*asked.lock().unwrap(), "and asks, through the dialog");
 
-    // The dialog's Trust promotes the pending key; the retry then connects.
-    assert!(
+    // The dialog's Trust promotes the pending key it showed; the retry then connects.
+    let (_, shown) =
+        known_hosts::pending_host_key(db.pool(), known_hosts::LOCAL_OWNER, "127.0.0.1", port)
+            .await
+            .unwrap()
+            .expect("the offered key is on hold");
+    assert_eq!(
         known_hosts::accept_pending_host_key(
             db.pool(),
             known_hosts::LOCAL_OWNER,
             "127.0.0.1",
-            port
+            port,
+            &shown
         )
         .await
-        .unwrap()
+        .unwrap(),
+        known_hosts::PendingAnswer::Accepted
     );
     open(HostKeyTrust::of(known_hosts::LOCAL_OWNER), events.clone())
         .await
