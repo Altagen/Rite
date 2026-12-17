@@ -378,7 +378,9 @@ jobs:
           context: .
           file: Containerfile.server
           platforms: linux/amd64,linux/arm64
-          push: true
+          # A prerelease (`0.3.3-rc.1`) builds the image and pushes nothing: a rehearsal
+          # leaves no version in the package to clean up.
+          push: ${{ !contains(github.ref_name, '-') }}
           tags: ${{ steps.img.outputs.tags }}
 
   # The client SBOM, read-only: `cargo install` compiles a tool and its dependencies, and
@@ -480,9 +482,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # Publish release (remove draft status)
+  # A prerelease tag stays a draft: seen by the repository's writers, by nobody else, and
+  # not by Ora. A rehearsal of the whole workflow publishes nothing.
   publish:
     name: 🚀 Publish Release
     needs: [create-release, finalize]
+    if: ${{ !contains(github.ref_name, '-') }}
     runs-on: ubuntu-26.04
     permissions:
       contents: write

@@ -555,6 +555,34 @@ check('no release job that builds can write the release', () => {
   assert.deepEqual(offenders, [], 'these jobs build with a token that can write the release');
 });
 
+// A prerelease tag (`0.3.3-rc.1`) is a rehearsal of the release workflow: it builds
+// everything, publishes nothing, and pushes no image, so it leaves nothing to clean up. A
+// plain version tag publishes and pushes. The test is the one `prerelease:` uses, so a
+// tag marked prerelease is exactly a tag kept as a draft.
+check('a prerelease tag stays a draft and pushes no image', () => {
+  const jobs = jobsOf(read(`${WORKFLOWS}/release.yml`));
+  const job = (id) => {
+    const found = jobs.find((j) => j.id === id);
+    assert.ok(found, `release.yml no longer has a ${id} job`);
+    return found.text;
+  };
+  const rc = /!\s*contains\(github\.ref_name,\s*'-'\)/;
+  const marked = job('create-release').match(
+    /^\s+prerelease:\s*\$\{\{\s*contains\(github\.ref_name,\s*'-'\)\s*\}\}\s*$/m,
+  );
+  assert.ok(marked, 'create-release no longer marks a tag with a dash as a prerelease');
+  const publishIf = job('publish').match(/^    if:\s*(.+)$/m);
+  assert.ok(
+    publishIf && rc.test(publishIf[1]),
+    'publish runs for a prerelease tag: a rehearsal would go public',
+  );
+  const push = job('build-server-image').match(/^\s+push:\s*(.+)$/m);
+  assert.ok(
+    push && rc.test(push[1]),
+    'the image is pushed for a prerelease tag: a rehearsal would leave a version in the package',
+  );
+});
+
 // `${{ }}` inside `run:` is pasted into the script before the shell parses it, so a value
 // that carries a quote becomes code. Every one goes through `env:` instead.
 check('no expression is spliced into a shell script', () => {
