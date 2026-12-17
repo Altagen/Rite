@@ -153,6 +153,53 @@ fn hash_auth(auth_hash: &str) -> Result<String> {
         .to_string())
 }
 
+/// At most this many Argon2 computations at once, process-wide: one per CPU. Each costs
+/// ~19 MiB and tens of milliseconds, and a login is a request anyone can send, so the
+/// bound is what keeps a burst of them from taking the machine's memory and every core.
+fn argon_permits() -> &'static tokio::sync::Semaphore {
+    static PERMITS: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    PERMITS.get_or_init(|| {
+        tokio::sync::Semaphore::new(
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(2),
+        )
+    })
+}
+
+/// Run one Argon2 computation off the async workers, behind [`argon_permits`]. Inline, a
+/// verify held a tokio worker for its whole duration, so a handful of concurrent logins
+/// stalled every other request on the server.
+async fn argon<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+    argon_under(argon_permits(), work).await
+}
+
+/// [`argon`], against the permits given rather than the process-wide ones.
+async fn argon_under<T: Send + 'static>(
+    permits: &tokio::sync::Semaphore,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T> {
+    let _permit = permits
+        .acquire()
+        .await
+        .map_err(|e| anyhow!("argon2 permits: {e}"))?;
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| anyhow!("argon2 task: {e}"))
+}
+
+/// [`hash_auth`], off the async workers.
+async fn hash_auth_blocking(auth_hash: &str) -> Result<String> {
+    let auth_hash = auth_hash.to_string();
+    argon(move || hash_auth(&auth_hash)).await?
+}
+
+/// [`verify_auth`], off the async workers.
+async fn verify_auth_blocking(auth_hash: &str, verifier: &str) -> Result<bool> {
+    let (auth_hash, verifier) = (auth_hash.to_string(), verifier.to_string());
+    argon(move || verify_auth(&auth_hash, &verifier)).await
+}
+
 fn verify_auth(auth_hash: &str, verifier: &str) -> bool {
     match PasswordHash::new(verifier) {
         Ok(parsed) => Argon2::default()
@@ -203,7 +250,7 @@ pub async fn create_user(
         anyhow::bail!("key derivation parameters below this server's floor");
     }
     let id = Uuid::new_v4().to_string();
-    let verifier = hash_auth(auth_hash)?;
+    let verifier = hash_auth_blocking(auth_hash).await?;
     let ts = now();
     sqlx::query(
         "INSERT INTO users (id, username, kdf_salt, kdf_mem, kdf_iter, kdf_par, auth_verifier, role, status, created_at, updated_at, kdf_master_salt, protected_user_key, public_key, protected_private_key, must_change_password)
@@ -255,7 +302,7 @@ pub async fn set_credentials(
     if !params.strong_enough() {
         anyhow::bail!("key derivation parameters below this server's floor");
     }
-    let verifier = hash_auth(auth_hash)?;
+    let verifier = hash_auth_blocking(auth_hash).await?;
     let n = sqlx::query(
         "UPDATE users SET kdf_salt = ?, kdf_mem = ?, kdf_iter = ?, kdf_par = ?, auth_verifier = ?,
                 kdf_master_salt = ?, protected_user_key = ?, public_key = ?, protected_private_key = ?,
@@ -300,12 +347,18 @@ pub fn derive_auth_hash(password: &str, salt: &[u8], params: KdfParams) -> Resul
 pub async fn bootstrap_admin(db: &SqlitePool, username: &str, password: &str) -> Result<()> {
     let salt = generate_salt();
     let params = KdfParams::recommended();
-    let auth_hash = derive_auth_hash(password, &salt, params)?;
+    let auth_hash = {
+        let (password, salt) = (password.to_string(), salt);
+        argon(move || derive_auth_hash(&password, &salt, params)).await??
+    };
     // The env bootstrap already has the plaintext password, so it can set up the
     // per-user vault key server-side (a random user key wrapped by the master key
     // derived from the password + a distinct salt), mirroring the client flow.
     let master_salt = generate_salt();
-    let master_key = rite_crypto::vault::derive_master_key(password, &master_salt)?;
+    let master_key = {
+        let password = password.to_string();
+        argon(move || rite_crypto::vault::derive_master_key(&password, &master_salt)).await??
+    };
     let user_key = rite_crypto::vault::generate_user_key();
     let protected_user_key = rite_crypto::vault::wrap_user_key(&master_key, &user_key)?;
     // Per-user keypair (ADR 0013): private key wrapped by the user key.
@@ -398,9 +451,15 @@ pub async fn prelogin(db: &SqlitePool, username: &str) -> Result<PreloginInfo> {
 
 /// A fixed verifier used to equalise login timing for unknown users (so response
 /// time can't reveal whether an account exists). Computed once.
-fn timing_equaliser() -> &'static str {
-    static DUMMY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    DUMMY.get_or_init(|| hash_auth("rite-timing-equaliser").unwrap_or_default())
+async fn timing_equaliser() -> &'static str {
+    static DUMMY: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
+    DUMMY
+        .get_or_init(|| async {
+            hash_auth_blocking("rite-timing-equaliser")
+                .await
+                .unwrap_or_default()
+        })
+        .await
 }
 
 /// Verify a login. Returns the user on success (active accounts only). Runs one
@@ -420,12 +479,12 @@ pub async fn verify_login(
 
     let Some((id, verifier, role, status, created_at, must_change)) = row else {
         // Unknown user: still spend a verify against a dummy, then fail.
-        verify_auth(auth_hash, timing_equaliser());
+        verify_auth_blocking(auth_hash, timing_equaliser().await).await?;
         return Ok(None);
     };
 
     // Always run verify (no short-circuit) so disabled users cost the same.
-    let ok = verify_auth(auth_hash, &verifier);
+    let ok = verify_auth_blocking(auth_hash, &verifier).await?;
     if status != "active" || !ok {
         return Ok(None);
     }
@@ -751,5 +810,52 @@ mod tests {
             assert_eq!(Role::parse(r.as_str()), r);
         }
         assert_eq!(Role::parse("weird"), Role::User); // unknown falls back
+    }
+
+    /// A verify runs off the async workers: on a single-threaded runtime, a ticker keeps
+    /// ticking while one is under way. Inline, the verify held the only worker and the
+    /// ticker stood still until it was done.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_argon2_verify_leaves_the_async_workers_free() {
+        let verifier = hash_auth("an-auth-hash").unwrap();
+        let ticks = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counter = ticks.clone();
+        let ticker = tokio::spawn(async move {
+            loop {
+                tokio::task::yield_now().await;
+                counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+        tokio::task::yield_now().await;
+        let before = ticks.load(std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            verify_auth_blocking("an-auth-hash", &verifier)
+                .await
+                .unwrap()
+        );
+        let during = ticks.load(std::sync::atomic::Ordering::Relaxed) - before;
+        ticker.abort();
+        assert!(
+            during > 10,
+            "the runtime was blocked during the verify ({during} ticks)"
+        );
+    }
+
+    /// No more Argon2 computations at once than the permits allow: with every permit
+    /// taken, the work waits; given one back, it runs. A private semaphore, so the tests
+    /// hashing in parallel cannot lend this one a permit.
+    #[tokio::test]
+    async fn argon2_work_waits_for_a_permit() {
+        let permits = tokio::sync::Semaphore::new(1);
+        let held = permits.acquire().await.unwrap();
+        let waiting = tokio::time::timeout(
+            std::time::Duration::from_millis(300),
+            argon_under(&permits, || ()),
+        )
+        .await;
+        assert!(waiting.is_err(), "work ran with no permit free");
+        drop(held);
+        argon_under(&permits, || ()).await.unwrap();
+        assert!(argon_permits().available_permits() >= 1);
     }
 }
