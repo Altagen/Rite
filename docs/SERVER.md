@@ -53,6 +53,10 @@ by convention rather than by whoever gets there first.
 
 ### Where a terminal on this server starts
 
+Only where the administrator allows one: a terminal on the instance is off by default
+(`allow_instance_shell`, see "Configuring the instance as code"), and the web UI then offers
+no local terminal.
+
 In `/home/rite`, the home of the unprivileged user the image runs as, and where the data
 volume mounts. It is the image's working directory and a terminal inherits it — nothing
 makes a shell go to `$HOME` on its own.
@@ -292,7 +296,7 @@ re-created and no certificate is requested again.
 
 ## Configuring the instance as code
 
-Eighteen settings govern how an instance behaves. Declare any of them in a TOML file,
+Twenty settings govern how an instance behaves. Declare any of them in a TOML file,
 point `RITE_CONFIG` at it, and they stop being something an administrator has to click:
 
 ```toml
@@ -305,6 +309,16 @@ default_shell     = "bash"
 # offers only the shells this server has installed; `allow_shell_choice` is off by
 # default, which makes `default_shell` the only shell.
 allow_shell_choice = false
+
+# Whether a terminal opened from the web UI may run ON this server, and whether a
+# machine's pre-connect hook may run here before the web UI connects. Both off by
+# default. Either one is a command run as the server's own user, on the machine that
+# holds every member's data, for members and administrators alike — turn it on knowingly.
+# What that process inherits is a working shell's environment (PATH, HOME, USER, LANG,
+# LC_*, ...) and none of the server's: no RITE_* variable, no SSH_AUTH_SOCK. A desktop
+# client runs its shells and its hooks on its own machine and is not governed by either.
+allow_instance_shell      = false
+allow_instance_preconnect = false
 
 # How an unknown SSH host key is treated — one policy for everyone, since every
 # connection runs here. `strict` refuses it; `warn` and `accept` do not.
@@ -348,7 +362,8 @@ clients = true            # so may an attached desktop client
 ```
 
 The full list: `instance_name`, `session_persistence`, `default_shell`,
-`allow_shell_choice`, `host_key_verification_mode`, `allow_quick_ssh`,
+`allow_shell_choice`, `allow_instance_shell`, `allow_instance_preconnect`,
+`host_key_verification_mode`, `allow_quick_ssh`,
 `allow_secret_storage`, `allow_secret_reveal`, `open_registration`,
 `allow_invitations`, `confirm_role_change`, `healthcheck_policy`, `collection_policy`,
 `dashboard_policy`, `agent_policy`, `layouts_policy`, `ssh_connect_timeout`, `trusted_proxies`. A key outside that list stops the server, named — a typo should be

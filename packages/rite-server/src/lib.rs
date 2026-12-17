@@ -509,6 +509,9 @@ impl ServerState {
 
     /// Enable server mode (accounts + sessions, ADR 0010).
     pub fn with_accounts(mut self) -> Self {
+        // Every program a shared instance starts inherits a working shell's environment
+        // and none of the server's (`local_terminal::inherited_var_kept`).
+        rite_core::local_terminal::set_shared_instance(true);
         self.accounts = true;
         self
     }
@@ -714,6 +717,8 @@ pub fn build_router(state: ServerState) -> Router {
         )
         .route("/api/admin/default-shell", patch(set_default_shell))
         .route("/api/admin/shell-choice", patch(set_shell_choice))
+        .route("/api/admin/instance-shell", patch(set_instance_shell))
+        .route("/api/admin/instance-preconnect", patch(set_instance_preconnect))
         .route("/api/admin/host-key-mode", patch(set_host_key_mode))
         .route("/api/admin/secret-storage", patch(set_secret_storage))
         .route("/api/admin/secret-reveal", patch(set_secret_reveal))
@@ -1388,7 +1393,9 @@ async fn served_locally(state: &ServerState, path: &str) -> bool {
         return false;
     };
     match rest {
-        "/ssh" | "/quick-ssh" | "/exec" | "/exec-quick" | "/local" => true,
+        // `preconnect` is the client's hook (ADR 0031): it prepares a connection that
+        // leaves from here, so it runs here.
+        "/ssh" | "/quick-ssh" | "/exec" | "/exec-quick" | "/local" | "/preconnect" => true,
         "" | "/" => false,
         _ => {
             let id = rest.trim_start_matches('/').split('/').next().unwrap_or("");
@@ -1765,6 +1772,13 @@ async fn server_mode(State(state): State<ServerState>) -> Result<Json<Value>, Ap
     // until they say otherwise, so an instance that upgrades and says nothing is unchanged.
     let shells = offered_shells().to_vec();
     let allow_shell_choice = state.setting_bool("allow_shell_choice", false).await?;
+    // Whether a member may open a shell ON this instance, and whether a pre-connect hook
+    // may run on it. Both off by default: either one is a command run as the server's own
+    // user. A desktop client ignores both for its own machine (ADR 0031).
+    let allow_instance_shell = state.setting_bool("allow_instance_shell", false).await?;
+    let allow_instance_preconnect = state
+        .setting_bool("allow_instance_preconnect", false)
+        .await?;
     // ADR 0024 §4. One switch over every secret a record can keep — an SSH password, a key
     // passphrase, a carried key — because it governed only the passphrase before, and
     // forbidding a stored passphrase while allowing a stored password is the appearance of
@@ -1807,6 +1821,8 @@ async fn server_mode(State(state): State<ServerState>) -> Result<Json<Value>, Ap
         "defaultShell": default_shell,
         "shells": shells,
         "allowShellChoice": allow_shell_choice,
+        "allowInstanceShell": allow_instance_shell,
+        "allowInstancePreconnect": allow_instance_preconnect,
         "allowSecretStorage": allow_secret_storage,
         "allowSecretReveal": allow_secret_reveal,
         "hostKeyVerification": host_key_verification,
@@ -2035,6 +2051,39 @@ async fn set_shell_choice(
         .set_setting("allow_shell_choice", if req.enabled { "1" } else { "0" })
         .await?;
     nudge_mode_changed(&state);
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Let accounts open a shell ON the instance (org-admin only). Off by default (ADR 0031): a
+/// shell there runs as the server's own user, on the machine that holds every member's
+/// sealed data, so it is the administrator's decision to make knowingly.
+async fn set_instance_shell(
+    State(state): State<ServerState>,
+    Json(req): Json<EnabledReq>,
+) -> Result<Response, AppError> {
+    set_switch(&state, "allow_instance_shell", req.enabled).await
+}
+
+/// Let a saved machine's pre-connect hook run ON the instance (org-admin only). Off by
+/// default, for the same reason as the instance shell: the hook is a command line, run as
+/// the server's own user.
+async fn set_instance_preconnect(
+    State(state): State<ServerState>,
+    Json(req): Json<EnabledReq>,
+) -> Result<Response, AppError> {
+    set_switch(&state, "allow_instance_preconnect", req.enabled).await
+}
+
+/// Write one boolean instance setting through the console route, unless it is declared.
+async fn set_switch(state: &ServerState, key: &str, enabled: bool) -> Result<Response, AppError> {
+    if let Some(refusal) = managed_refusal(state, key) {
+        return Ok(refusal);
+    }
+    state
+        .db
+        .set_setting(key, if enabled { "1" } else { "0" })
+        .await?;
+    nudge_mode_changed(state);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -4065,6 +4114,8 @@ async fn delete_collection_item_ep(
 /// instance obeys, so none of them is this route's to write.
 const ADMIN_ROUTE_SETTINGS: &[&str] = &[
     "agent_policy",
+    "allow_instance_preconnect",
+    "allow_instance_shell",
     "allow_invitations",
     "allow_quick_ssh",
     "allow_secret_reveal",
@@ -5628,7 +5679,14 @@ async fn create_local(
     State(state): State<ServerState>,
     user: Option<Extension<Arc<User>>>,
     Json(req): Json<LocalReq>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<Response, AppError> {
+    // A shell ON a shared instance runs as the server's own user, beside every member's
+    // sealed data: the administrator's decision (`allow_instance_shell`), off by default.
+    if state.accounts && !state.setting_bool("allow_instance_shell", false).await? {
+        return Ok(instance_switch_refusal(
+            "a shell on this server is turned off by its administrator (allow_instance_shell)",
+        ));
+    }
     // On a shared server the shell is the instance's choice, which is what the client is
     // told (`defaultShell` in /api/server/mode, shown read-only). The caller used to name
     // the program instead: any path that existed in the container was spawned in a PTY it
@@ -5682,7 +5740,12 @@ async fn create_local(
     state.record_session_owner(&id, as_user(&user));
     // The shell the session was given, so a client (and a test) can see that on a server
     // the answer is the instance's and not whatever was asked for.
-    Ok(Json(json!({ "sessionId": id, "shell": shell })))
+    Ok(Json(json!({ "sessionId": id, "shell": shell })).into_response())
+}
+
+/// The refusal of an instance switch that is off, worded after the setting to look for.
+fn instance_switch_refusal(why: &'static str) -> Response {
+    (StatusCode::FORBIDDEN, why).into_response()
 }
 
 #[derive(Deserialize)]
@@ -5831,13 +5894,22 @@ async fn run_preconnect(
     State(state): State<ServerState>,
     user: Option<Extension<Arc<User>>>,
     Json(req): Json<PreconnectReq>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<Response, AppError> {
+    // A hook is a command line run as the server's own user, the same reach as a shell on
+    // the instance — so it has a switch of its own, off by default. A desktop client runs
+    // its hooks on its own machine (`served_locally`) and never reaches this.
+    if state.accounts && !state.setting_bool("allow_instance_preconnect", false).await? {
+        return Ok(instance_switch_refusal(
+            "a pre-connect hook on this server is turned off by its administrator \
+             (allow_instance_preconnect)",
+        ));
+    }
     let id = state
         .sessions
         .run_preconnect(state.events_sink(), req.command)
         .await?;
     state.record_session_owner(&id, as_user(&user));
-    Ok(Json(json!({ "sessionId": id })))
+    Ok(Json(json!({ "sessionId": id })).into_response())
 }
 
 // --- Local-vault collections (ADR 0018) --------------------------------------------

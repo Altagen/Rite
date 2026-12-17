@@ -132,3 +132,110 @@ async fn the_local_vault_auth_routes_are_never_proxied() {
     assert!(!served_locally(&state, "/api/authority").await);
     assert!(!is_local_vault_auth("/api/authx/reset"));
 }
+
+/// C3. A shell on a shared instance, and a pre-connect hook run there, are each the
+/// administrator's switch, off by default — for members and administrators alike.
+#[tokio::test]
+async fn a_shell_and_a_hook_on_the_instance_wait_for_their_switches() {
+    let state = test_state().await.with_accounts();
+    let (_, member) = signed_in(&state, "member", Role::User).await;
+    let (_, admin) = signed_in(&state, "admin", Role::Admin).await;
+    let app = build_router(state.clone());
+    // `sh`, not the default: an interactive bash in a test PTY outlives the runtime.
+    let (status, _) = call(
+        &app,
+        Method::PATCH,
+        "/api/admin/default-shell",
+        Some(&admin),
+        r#"{"shell":"sh"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let routes = [
+        ("/api/terminal/local", "{}", "/api/admin/instance-shell", "allowInstanceShell"),
+        (
+            "/api/terminal/preconnect",
+            r#"{"command":"true"}"#,
+            "/api/admin/instance-preconnect",
+            "allowInstancePreconnect",
+        ),
+    ];
+    for (route, body, switch, key) in routes {
+        let (_, mode) = call(&app, Method::GET, "/api/server/mode", None, "").await;
+        let mode: Value = serde_json::from_str(&mode).unwrap();
+        assert_eq!(mode[key], json!(false), "{key} is published, and off");
+        for token in [&member, &admin] {
+            let (status, why) = call(&app, Method::POST, route, Some(token), body).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{route} while off");
+            assert!(why.contains("administrator"), "{route}: {why}");
+        }
+        // A member cannot turn it on.
+        let on = r#"{"enabled":true}"#;
+        let (status, _) = call(&app, Method::PATCH, switch, Some(&member), on).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = call(&app, Method::PATCH, switch, Some(&admin), on).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, mode) = call(&app, Method::GET, "/api/server/mode", None, "").await;
+        let mode: Value = serde_json::from_str(&mode).unwrap();
+        assert_eq!(mode[key], json!(true));
+        for token in [&member, &admin] {
+            let (status, body) = call(&app, Method::POST, route, Some(token), body).await;
+            assert_eq!(status, StatusCode::OK, "{route} once on: {body}");
+            let id: Value = serde_json::from_str(&body).unwrap();
+            let _ = state
+                .sessions
+                .close_session(id["sessionId"].as_str().unwrap())
+                .await;
+        }
+    }
+}
+
+/// A declared switch is the operator's: the console route refuses to move it.
+#[tokio::test]
+async fn the_instance_switches_can_be_declared_as_code() {
+    let cfg = config::InstanceConfig::load_from(
+        None,
+        &[
+            ("RITE__allow_instance_shell".to_string(), "true".to_string()),
+            (
+                "RITE__allow_instance_preconnect".to_string(),
+                "true".to_string(),
+            ),
+        ],
+    )
+    .unwrap();
+    let state = test_state().await.with_accounts().with_config(cfg);
+    let (_, admin) = signed_in(&state, "admin", Role::Admin).await;
+    let app = build_router(state);
+    let (_, mode) = call(&app, Method::GET, "/api/server/mode", None, "").await;
+    let mode: Value = serde_json::from_str(&mode).unwrap();
+    assert_eq!(mode["allowInstanceShell"], json!(true));
+    assert_eq!(mode["allowInstancePreconnect"], json!(true));
+    for switch in ["/api/admin/instance-shell", "/api/admin/instance-preconnect"] {
+        let off = r#"{"enabled":false}"#;
+        let (status, _) = call(&app, Method::PATCH, switch, Some(&admin), off).await;
+        assert_ne!(status, StatusCode::NO_CONTENT, "{switch} is declared");
+    }
+}
+
+/// A local vault is its owner's machine: no switch stands between them and a shell.
+#[tokio::test]
+async fn a_local_vault_opens_its_own_shell_and_hook() {
+    let state = test_state().await;
+    let app = build_router(state.clone());
+    for (route, body) in [
+        // `sh`, not the default: an interactive bash in a test PTY outlives the runtime.
+        ("/api/terminal/local", r#"{"shell":"/bin/sh"}"#),
+        ("/api/terminal/preconnect", r#"{"command":"true"}"#),
+    ] {
+        let (status, body) = call(&app, Method::POST, route, None, body).await;
+        assert_eq!(status, StatusCode::OK, "{route}: {body}");
+        let id: Value = serde_json::from_str(&body).unwrap();
+        let _ = state
+            .sessions
+            .close_session(id["sessionId"].as_str().unwrap())
+            .await;
+    }
+    // And the desktop in a server context runs its hook itself (ADR 0031).
+    assert!(served_locally(&state, "/api/terminal/preconnect").await);
+}

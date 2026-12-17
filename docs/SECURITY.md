@@ -205,6 +205,12 @@ ciphertext, no key is persisted server-side, and zero-knowledge is unaffected �
 *stored* becomes readable. What exists is a window during which the server handles plaintext it
 was handed in order to do the work it was asked to do.
 
+A shell on the instance itself, and a machine's pre-connect hook run there, are different: they
+run on the server's own machine, as its user. Both are refused unless the administrator turns them
+on (`allow_instance_shell`, `allow_instance_preconnect`, off by default), and once on they are open
+to every account. Whatever such a process starts inherits only a working shell's environment —
+the server's `RITE_*` configuration, the bootstrap password and `SSH_AUTH_SOCK` are stripped.
+
 A user who can open a shell on a host through the web UI can already run any command in it by
 hand. The dashboard's container and service cards therefore expose nothing new **in kind**; what
 they change is **volume and rhythm** — a terminal is one act, a dashboard refreshes.

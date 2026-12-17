@@ -93,6 +93,8 @@ export function InstanceSettingsPanel() {
   // clients and shown read-only there, with nowhere here to set it.
   const [hostKeyMode, setHostKeyMode] = useState<'strict' | 'warn' | 'accept'>('strict');
   const [quickSsh, setQuickSsh] = useState(false);
+  const [instanceShell, setInstanceShell] = useState(false);
+  const [instancePreconnect, setInstancePreconnect] = useState(false);
   const [openReg, setOpenReg] = useState(false);
   const [allowInv, setAllowInv] = useState(true);
   const [confirmRole, setConfirmRole] = useState(false);
@@ -121,6 +123,8 @@ export function InstanceSettingsPanel() {
       setSecretReveal(mode.allowSecretReveal !== false);
       setHostKeyMode((mode.hostKeyVerification as 'strict' | 'warn' | 'accept') ?? 'strict');
       setQuickSsh(mode.allowQuickSsh === true);
+      setInstanceShell(mode.allowInstanceShell === true);
+      setInstancePreconnect(mode.allowInstancePreconnect === true);
       setOpenReg(mode.openRegistration === true);
       setAllowInv(mode.allowInvitations !== false);
       setConfirmRole(mode.confirmRoleChange === true);
@@ -189,6 +193,28 @@ export function InstanceSettingsPanel() {
       await Backend.Admin.setDefaultShell(next);
     } catch (err) {
       setShell(prev);
+      setError(err instanceof Error ? err.message : t('admin.inst.errSave'));
+    }
+  };
+
+  const toggleInstanceShell = async () => {
+    const next = !instanceShell;
+    setInstanceShell(next);
+    try {
+      await Backend.Admin.setInstanceShell(next);
+    } catch (err) {
+      setInstanceShell(!next);
+      setError(err instanceof Error ? err.message : t('admin.inst.errSave'));
+    }
+  };
+
+  const toggleInstancePreconnect = async () => {
+    const next = !instancePreconnect;
+    setInstancePreconnect(next);
+    try {
+      await Backend.Admin.setInstancePreconnect(next);
+    } catch (err) {
+      setInstancePreconnect(!next);
       setError(err instanceof Error ? err.message : t('admin.inst.errSave'));
     }
   };
@@ -487,6 +513,42 @@ export function InstanceSettingsPanel() {
               </option>
             ))}
           </select>
+        </div>
+
+        <div className="flex items-start justify-between gap-4 border-b border-border p-4">
+          <div>
+            <div className="font-medium">{t('admin.inst.instanceShell')}</div>
+            <p className="mt-1 text-sm text-muted-foreground">
+              <b>{t('admin.inst.offByDefault')}</b> {t('admin.inst.instanceShellDesc')}
+            </p>
+            {managed.allow_instance_shell && <ManagedBy origin={managed.allow_instance_shell} />}
+          </div>
+          <Switch
+            checked={instanceShell}
+            label={t('admin.inst.instanceShell')}
+            onChange={toggleInstanceShell}
+            disabled={!!managed.allow_instance_shell}
+            testId="instance-allow-shell"
+          />
+        </div>
+
+        <div className="flex items-start justify-between gap-4 border-b border-border p-4">
+          <div>
+            <div className="font-medium">{t('admin.inst.instancePreconnect')}</div>
+            <p className="mt-1 text-sm text-muted-foreground">
+              <b>{t('admin.inst.offByDefault')}</b> {t('admin.inst.instancePreconnectDesc')}
+            </p>
+            {managed.allow_instance_preconnect && (
+              <ManagedBy origin={managed.allow_instance_preconnect} />
+            )}
+          </div>
+          <Switch
+            checked={instancePreconnect}
+            label={t('admin.inst.instancePreconnect')}
+            onChange={toggleInstancePreconnect}
+            disabled={!!managed.allow_instance_preconnect}
+            testId="instance-allow-preconnect"
+          />
         </div>
 
         <div className="flex items-start justify-between gap-4 border-b border-border p-4">

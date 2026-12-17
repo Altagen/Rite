@@ -354,6 +354,22 @@ const routes: Record<string, Route> = {
     });
     return null;
   },
+  admin_set_instance_shell: async (a) => {
+    await json('/api/admin/instance-shell', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: a.enabled }),
+    });
+    return null;
+  },
+  admin_set_instance_preconnect: async (a) => {
+    await json('/api/admin/instance-preconnect', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: a.enabled }),
+    });
+    return null;
+  },
   admin_set_quick_ssh: async (a) => {
     await json('/api/admin/quick-ssh', {
       method: 'PATCH',

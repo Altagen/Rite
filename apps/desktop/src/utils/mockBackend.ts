@@ -292,6 +292,9 @@ export async function mockInvoke(
         defaultShell: 'bash',
         shells: ['bash', 'sh'],
         allowShellChoice: false,
+        // On here so the harness keeps its Terminal button; a real instance ships both off.
+        allowInstanceShell: true,
+        allowInstancePreconnect: true,
         allowSecretStorage: true,
         allowSecretReveal: true,
         allowQuickSsh: false,
@@ -323,6 +326,8 @@ export async function mockInvoke(
     case 'admin_set_secret_storage':
     case 'admin_set_secret_reveal':
     case 'admin_set_quick_ssh':
+    case 'admin_set_instance_shell':
+    case 'admin_set_instance_preconnect':
     case 'admin_set_open_registration':
     case 'admin_set_allow_invitations':
     case 'admin_set_confirm_role_change':

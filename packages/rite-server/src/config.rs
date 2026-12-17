@@ -64,6 +64,8 @@ pub const SETTINGS: &[(&str, Shape)] = &[
     ("host_key_verification_mode", Shape::Text),
     ("allow_quick_ssh", Shape::Bool),
     ("allow_shell_choice", Shape::Bool),
+    ("allow_instance_shell", Shape::Bool),
+    ("allow_instance_preconnect", Shape::Bool),
     ("allow_secret_storage", Shape::Bool),
     ("allow_secret_reveal", Shape::Bool),
     ("open_registration", Shape::Bool),
@@ -402,6 +404,8 @@ pub fn validate(key: &str, value: &Value) -> Result<()> {
         "session_persistence"
         | "allow_quick_ssh"
         | "allow_shell_choice"
+        | "allow_instance_shell"
+        | "allow_instance_preconnect"
         | "allow_secret_storage"
         | "allow_secret_reveal"
         | "open_registration"

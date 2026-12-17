@@ -16,6 +16,70 @@ use crate::terminal::SessionCommand;
 
 pub type SessionId = String;
 
+/// Set once a process serves a shared instance: every program this module starts then
+/// inherits only [`SHARED_INSTANCE_ENV`] from the server's environment.
+static SHARED_INSTANCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Declare that this process serves a shared instance (accounts mode). Pushed once by the
+/// server, like the connection timeout, because the spawn has no request to read it from.
+pub fn set_shared_instance(on: bool) {
+    SHARED_INSTANCE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// What a program started on a shared instance inherits from the server, and nothing else.
+///
+/// portable-pty copies the whole environment of the process into the child, and the
+/// server's holds its own configuration: `RITE__*` declared settings and their `__FILE`
+/// paths, the bootstrap admin's `RITE_ADMIN_PASSWORD`, a TLS key path, and an
+/// `SSH_AUTH_SOCK` that would sign as the server. A member's shell gets a working shell's
+/// environment instead.
+const SHARED_INSTANCE_ENV: &[&str] = &[
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TZ", "TMPDIR", "TERM",
+    "COLORTERM", "HOSTNAME",
+];
+
+/// Whether a variable of the server's environment reaches a program it starts.
+///
+/// `RITE_*` never does, on any machine: it is Rite's own configuration and the desktop's
+/// launch token, not the user's. On a shared instance only the allowlist above (and the
+/// locale's `LC_*`) does.
+pub fn inherited_var_kept(name: &str, shared: bool) -> bool {
+    if name.starts_with("RITE_") {
+        return false;
+    }
+    !shared || name.starts_with("LC_") || SHARED_INSTANCE_ENV.contains(&name)
+}
+
+/// Remove from `cmd` every inherited variable [`inherited_var_kept`] refuses.
+fn scrub_env(cmd: &mut CommandBuilder, shared: bool) {
+    if shared {
+        // Cleared and rebuilt rather than filtered, so a variable whose name is not UTF-8
+        // (which the iterator below skips) cannot slip through either.
+        let kept: Vec<(String, String)> = cmd
+            .iter_full_env_as_str()
+            .filter(|(k, _)| inherited_var_kept(k, true))
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        cmd.env_clear();
+        for (k, v) in kept {
+            cmd.env(k, v);
+        }
+        return;
+    }
+    let refused: Vec<String> = cmd
+        .iter_full_env_as_str()
+        .map(|(k, _)| k.to_string())
+        .filter(|k| !inherited_var_kept(k, shared))
+        .collect();
+    for name in refused {
+        cmd.env_remove(name);
+    }
+}
+
+fn shared_instance() -> bool {
+    SHARED_INSTANCE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// What a local PTY runs.
 ///
 /// Three callers, three needs, and the difference is not cosmetic: it is whether a shell
@@ -108,7 +172,16 @@ impl LocalSession {
     /// hangs must not wedge the UI. A timeout kills the child rather than leaving it.
     pub async fn run_captured(command: String) -> Result<crate::terminal::RemoteCommandOutput> {
         use tokio::process::Command;
-        let child = Command::new("sh")
+        let mut cmd = Command::new("sh");
+        let shared = shared_instance();
+        for (name, _) in std::env::vars_os() {
+            if let Some(n) = name.to_str()
+                && !inherited_var_kept(n, shared)
+            {
+                cmd.env_remove(n);
+            }
+        }
+        let child = cmd
             .arg("-c")
             .arg(&command)
             .stdin(std::process::Stdio::null())
@@ -278,6 +351,9 @@ impl LocalSession {
         if let Some(dir) = cwd.as_ref().filter(|d| d.is_dir()) {
             cmd.cwd(dir);
         }
+
+        // Before anything is added: only what the server inherited is filtered.
+        scrub_env(&mut cmd, shared_instance());
 
         // Configure shell-specific environment variables
         if shell_name == Some("fish") {
@@ -479,6 +555,55 @@ impl LocalSession {
             .await
             .map_err(|_| anyhow!("Session already closed"))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod env_tests {
+    use super::*;
+
+    /// The server's own configuration never reaches a program it starts, and on a shared
+    /// instance nothing but a working shell's environment does.
+    #[test]
+    fn a_spawned_program_inherits_no_server_secret() {
+        let build = || {
+            let mut cmd = CommandBuilder::new("sh");
+            cmd.env("RITE_ADMIN_PASSWORD", "hunter2");
+            cmd.env("RITE__trusted_proxies__FILE", "/run/secrets/x");
+            cmd.env("RITE_TOKEN", "launch-token");
+            cmd.env("SSH_AUTH_SOCK", "/run/agent.sock");
+            cmd.env("AWS_SECRET_ACCESS_KEY", "k");
+            cmd.env("PATH", "/usr/bin:/bin");
+            cmd.env("HOME", "/home/rite");
+            cmd.env("LC_TIME", "fr_FR.UTF-8");
+            cmd
+        };
+
+        let mut shared = build();
+        scrub_env(&mut shared, true);
+        for gone in [
+            "RITE_ADMIN_PASSWORD",
+            "RITE__trusted_proxies__FILE",
+            "RITE_TOKEN",
+            "SSH_AUTH_SOCK",
+            "AWS_SECRET_ACCESS_KEY",
+        ] {
+            assert_eq!(shared.get_env(gone), None, "{gone} reached a member's shell");
+        }
+        assert_eq!(shared.get_env("PATH"), Some("/usr/bin:/bin".as_ref()));
+        assert_eq!(shared.get_env("HOME"), Some("/home/rite".as_ref()));
+        assert_eq!(shared.get_env("LC_TIME"), Some("fr_FR.UTF-8".as_ref()));
+
+        // The desktop's own shell keeps the person's environment, minus Rite's.
+        let mut desktop = build();
+        scrub_env(&mut desktop, false);
+        assert_eq!(desktop.get_env("RITE_TOKEN"), None);
+        assert_eq!(desktop.get_env("RITE_ADMIN_PASSWORD"), None);
+        assert_eq!(
+            desktop.get_env("SSH_AUTH_SOCK"),
+            Some("/run/agent.sock".as_ref())
+        );
+        assert_eq!(desktop.get_env("AWS_SECRET_ACCESS_KEY"), Some("k".as_ref()));
     }
 }
 
