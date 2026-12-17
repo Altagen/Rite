@@ -170,6 +170,10 @@ const keyFingerprint = () =>
   execFileSync('ssh-keygen', ['-lf', `${SSH.keyPlain}.pub`], { encoding: 'utf8' }).split(' ')[1];
 const CAROL_TEMP = 'CarolPass123!';
 const CAROL_NEW = 'CarolNew123!';
+// Held only for the length of the password-change test, which puts CAROL_NEW back.
+const CAROL_SWAP = 'CarolSwap123!';
+/** Where the web client keeps its session token (utils/session.ts). */
+const SESSION_KEY = 'rite.sessionToken';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -2435,4 +2439,76 @@ test("a disabled account's SFTP sessions are closed", async ({ request }) => {
     expect((await status('active')).status()).toBe(204);
     await quickSsh(false);
   }
+});
+
+/**
+ * A password changed from a second browser ends the first one's session, socket included
+ * (0.3.3): a session that knew the old password does not outlive it. The second browser is
+ * the API here, re-wrapping carol's own keys under the new password the way the client
+ * does, then putting the old password back for the tests after this one.
+ */
+test("a password change elsewhere closes this browser's socket", async ({ page, request }) => {
+  const closed: string[] = [];
+  page.on('websocket', (ws) => ws.on('close', () => closed.push(ws.url())));
+  await signInCarol(page);
+  const pageToken = await page.evaluate((key) => sessionStorage.getItem(key), SESSION_KEY);
+  expect(pageToken).toBeTruthy();
+
+  const second = await loginFull(request, 'carol', CAROL_NEW);
+  const rekey = async (token: string, from: Record<string, string>, password: string) => {
+    const keys = await unlockKeys(from === second.vault ? CAROL_NEW : CAROL_SWAP, from);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const masterSalt = crypto.getRandomValues(new Uint8Array(16));
+    const params = { mem: 19456, iter: 2, par: 1 };
+    const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
+    const authHash = await argon2id({
+      password,
+      salt,
+      parallelism: params.par,
+      iterations: params.iter,
+      memorySize: params.mem,
+      hashLength: 32,
+      outputType: 'hex',
+    });
+    const masterKey = await argon2id({
+      password,
+      salt: masterSalt,
+      parallelism: 1,
+      iterations: 2,
+      memorySize: 19456,
+      hashLength: 32,
+      outputType: 'binary',
+    });
+    const res = await request.post(`${BASE}/api/server/change-password`, {
+      headers: auth(token),
+      data: {
+        salt: hex(salt),
+        params,
+        authHash,
+        masterSalt: hex(masterSalt),
+        protectedUserKey: await aesGcmEncrypt(masterKey, keys.userKey),
+        publicKey: hex(keys.publicKey),
+        protectedPrivateKey: await aesGcmEncrypt(keys.userKey, keys.privateKey),
+      },
+    });
+    expect(res.status(), await res.text()).toBe(204);
+  };
+
+  await rekey(second.token, second.vault, CAROL_SWAP);
+  try {
+    await expect
+      .poll(() => closed.some((u) => new URL(u).pathname === '/ws'), {
+        message: "the first browser's socket closed",
+        timeout: 15_000,
+      })
+      .toBe(true);
+    const me = (token: string) =>
+      request.get(`${BASE}/api/server/me`, { headers: auth(token) }).then((r) => r.status());
+    expect(await me(second.token), 'the session that changed it carries on').toBe(200);
+    expect(await me(pageToken!), "the first browser's session is gone").toBe(401);
+  } finally {
+    const swapped = await loginFull(request, 'carol', CAROL_SWAP);
+    await rekey(swapped.token, swapped.vault, CAROL_NEW);
+  }
+  expect((await loginFull(request, 'carol', CAROL_NEW)).token).toBeTruthy();
 });

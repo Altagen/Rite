@@ -890,3 +890,69 @@ test("the desktop's host-key mode in a server context is this machine's", async 
   await pick('strict');
   await expect.poll(local, { timeout: 10_000 }).toBe('strict');
 });
+
+/**
+ * A keyboard-interactive answer that arrives after its challenge ended is refused here with
+ * 410, never sent on to the instance, and the dialog says the verification expired (0.3.3).
+ * The UI half fakes the 410 in flight, since a real expiry takes two minutes; the route
+ * half answers a challenge twice, and the second answer finds it ended.
+ */
+test('a late keyboard-interactive answer is refused, and the dialog says it expired', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await signInRemote(page);
+  const keyPath = resolve(__dirname, '../.keys/e2e_plain');
+
+  let challengeId = '';
+  await page.route('**/api/ssh/kbd-interactive/respond', async (route) => {
+    challengeId = (route.request().postDataJSON() as { challengeId: string }).challengeId;
+    await route.fulfill({ status: 410, body: 'this verification has ended' });
+  });
+  const connecting = page.evaluate(
+    (keyPath) =>
+      fetch('/api/terminal/quick-ssh', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          host: '127.0.0.1',
+          port: 2223,
+          username: 'riteuser',
+          authMethod: { type: 'publicKey', keyPath },
+          acceptAnyHostKey: true,
+        }),
+      }).then(async (r) => {
+        if (r.ok) {
+          const { sessionId } = (await r.json()) as { sessionId: string };
+          await fetch(`/api/terminal/${sessionId}`, { method: 'DELETE' });
+        }
+        return r.status;
+      }),
+    keyPath,
+  );
+
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Server verification' });
+  await expect(dialog).toBeVisible({ timeout: 20_000 });
+  await dialog.locator('input').first().fill('ritepass123');
+  await dialog.getByRole('button', { name: 'Verify', exact: true }).click();
+  await expect(page.getByText('Verification expired')).toBeVisible({ timeout: 10_000 });
+  await expect(dialog).toHaveCount(0);
+  expect(challengeId).toBeTruthy();
+  await page.unroute('**/api/ssh/kbd-interactive/respond');
+
+  // The real route: the challenge is still open, so the first answer connects; the same
+  // answer again finds it ended here and is refused, rather than handed to the instance.
+  const respond = () =>
+    page.evaluate(
+      (id) =>
+        fetch('/api/ssh/kbd-interactive/respond', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ challengeId: id, responses: ['ritepass123'] }),
+        }).then((r) => r.status),
+      challengeId,
+    );
+  expect(await respond()).toBe(200);
+  expect(await connecting).toBe(200);
+  expect(await respond(), 'an ended challenge refuses a late answer').toBe(410);
+});
