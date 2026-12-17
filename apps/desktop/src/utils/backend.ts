@@ -791,6 +791,10 @@ const ServerModeSchema = z.object({
   // Whether a member may deviate from `defaultShell` within `shells`. Off/absent ⇒ the
   // default is the only shell, which is how every server behaved before this existed.
   allowShellChoice: z.boolean().optional(),
+  // Whether a member may open a shell ON this instance, and whether a pre-connect hook may
+  // run there. Off/absent ⇒ refused: either is a command run as the server's own user.
+  allowInstanceShell: z.boolean().optional(),
+  allowInstancePreconnect: z.boolean().optional(),
   // ADR 0024 §4. Permissive when absent, which is also the server's default: forbidding a
   // stored passphrase while Rite stores passwords would be the appearance of hardening.
   allowSecretStorage: z.boolean().optional(),
@@ -1104,6 +1108,12 @@ export const BackendAdmin = {
   /** Let a member read a stored secret back (ADR 0024 §4-5). */
   setSecretReveal: (enabled: boolean) =>
     invokeWithValidation('admin_set_secret_reveal', z.null(), { enabled }),
+  /** Allow/forbid a shell on the instance itself (org-admin). */
+  setInstanceShell: (enabled: boolean) =>
+    invokeWithValidation('admin_set_instance_shell', z.null(), { enabled }),
+  /** Allow/forbid a pre-connect hook run on the instance itself (org-admin). */
+  setInstancePreconnect: (enabled: boolean) =>
+    invokeWithValidation('admin_set_instance_preconnect', z.null(), { enabled }),
   /** Allow/forbid ad-hoc Quick SSH from the toolbar (org-admin). */
   setQuickSsh: (enabled: boolean) =>
     invokeWithValidation('admin_set_quick_ssh', z.null(), { enabled }),

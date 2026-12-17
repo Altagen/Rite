@@ -99,3 +99,17 @@ export function shellControls(
     newTerminalMenu: !theirs || i.instanceOffers.length > 0,
   };
 }
+
+/**
+ * May this client open a terminal of its own kind at all?
+ *
+ * Always where the shell runs here (the desktop, whatever the context) or where there is
+ * no instance. In a browser against an instance the shell runs ON the instance, as the
+ * server's own user, which its administrator allows or not (`allowInstanceShell`, off by
+ * default) — so the buttons that would only meet a refusal are not drawn.
+ */
+export function localTerminalOffered(
+  i: Pick<ShellSourceInputs, 'runsHere' | 'serverContext'> & { instanceAllows?: boolean },
+): boolean {
+  return !instanceChoosesShell(i) || i.instanceAllows === true;
+}

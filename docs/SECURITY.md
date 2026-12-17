@@ -260,6 +260,12 @@ ciphertext, no key is persisted server-side, and zero-knowledge is unaffected �
 *stored* becomes readable. What exists is a window during which the server handles plaintext it
 was handed in order to do the work it was asked to do.
 
+A shell on the instance itself, and a machine's pre-connect hook run there, are different: they
+run on the server's own machine, as its user. Both are refused unless the administrator turns them
+on (`allow_instance_shell`, `allow_instance_preconnect`, off by default), and once on they are open
+to every account. Whatever such a process starts inherits only a working shell's environment —
+the server's `RITE_*` configuration, the bootstrap password and `SSH_AUTH_SOCK` are stripped.
+
 A user who can open a shell on a host through the web UI can already run any command in it by
 hand. The dashboard's container and service cards therefore expose nothing new **in kind**; what
 they change is **volume and rhythm** — a terminal is one act, a dashboard refreshes.
@@ -355,6 +361,10 @@ deployed instance the server is what opens the connection. `allow_quick_ssh` is 
 default; a saved target gets through by proving where it came from — the collection item
 it was decrypted from, checked against this caller's membership.
 
+The proof is membership, not provenance: a member who may create collections can make one,
+add any host to it and present that item. `allow_quick_ssh = false` is a boundary only on an
+instance where `collection_policy.allowCreate` is also false.
+
 Four routes take a host from the caller: a session, a one-shot command, an agent probe,
 and a port forward. The check lived in the first, and the other three were each written
 from the shape of one that did not have it — so an instance with the setting off still
@@ -412,7 +422,9 @@ desktop-only on that instance. The form is where that is enforced: the record is
 before it leaves, so the server cannot inspect it afterwards.
 
 - **Passphrases**: encrypted with the master key, or asked at each connection (ADR 0024 §4)
-- **Agent**: `SSH_AUTH_SOCK`, native shell only — no path, nothing stored, hardware keys
+- **Agent**: `SSH_AUTH_SOCK`, native shell only — no path, nothing stored, hardware keys.
+  A server with accounts refuses agent authentication (target and hops) for the same reason
+  it refuses a key path: its agent is the server's own, and would sign for any account.
 
 ## Sync Security (Phase 2+)
 
@@ -546,6 +558,15 @@ keeping them on disk where nothing shows them. Nothing is left to delete by hand
 
 A kept library this build does not read (damaged, or written by a later version) is left
 as it is: shown as unavailable, never written over, and nothing is merged into it.
+
+## Upgrading to 0.3.3: a saved server address is checked when it is used
+
+A desktop client accepts a server address over `https`, or over `http` on this machine's
+own loopback only. Before 0.3.2 the loopback test matched a prefix, so
+`http://localhost.example.com` passed; 0.3.2 fixed the test for new entries but kept the
+ones already saved. 0.3.3 checks an entry again when it is activated: one that no longer
+passes is refused, the window stays on the local vault, and the session token never travels
+to it. Edit the address to `https://…` (or remove the entry) to use it again.
 
 ## Future Security Enhancements
 

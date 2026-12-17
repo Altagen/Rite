@@ -72,6 +72,8 @@ const SWITCHES: { testId: string; key: string }[] = [
   { testId: 'instance-confirm-role-change', key: 'confirmRoleChange' },
   { testId: 'instance-quick-ssh', key: 'allowQuickSsh' },
   { testId: 'instance-shell-choice', key: 'allowShellChoice' },
+  { testId: 'instance-allow-shell', key: 'allowInstanceShell' },
+  { testId: 'instance-allow-preconnect', key: 'allowInstancePreconnect' },
   { testId: 'instance-secret-storage', key: 'allowSecretStorage' },
   { testId: 'instance-secret-reveal', key: 'allowSecretReveal' },
 ];

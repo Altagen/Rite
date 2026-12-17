@@ -83,7 +83,12 @@ import {
   onCreateVault,
   type NativeVault,
 } from '../utils/nativeShell';
-import { instanceChoosesShell, shellControls, shellToStart } from '../utils/localShellSource';
+import {
+  instanceChoosesShell,
+  localTerminalOffered,
+  shellControls,
+  shellToStart,
+} from '../utils/localShellSource';
 import { newTabCwdStart } from '../utils/newTabCwd';
 import { SHELL_CANDIDATES } from '../utils/shells';
 import { VaultRemoveDialog } from './VaultRemoveDialog';
@@ -453,6 +458,11 @@ export function Workspace({
     instanceOffers: serverShellChoiceList,
   };
   const theirShell = instanceChoosesShell(shellOwnership);
+  /** Whether a terminal of this client's own kind can be opened here at all. */
+  const terminalOffered = localTerminalOffered({
+    ...shellOwnership,
+    instanceAllows: serverKeys.mode?.allowInstanceShell,
+  });
   /** Which shell buttons may exist — the same answer their switches use in Settings. */
   const shellButtons = shellControls(shellOwnership);
   const serverShell = effectiveServerShell(serverKeys.mode, settings.defaultShell);
@@ -2700,19 +2710,22 @@ export function Workspace({
         <ContextPill />
         <span className="m-spacer" />
 
-        {/* New Terminal — server shell in a server context, the local pick otherwise */}
-        <button
-          onClick={() => handleNewLocalTerminal()}
-          className="m-btn m-btn-primary m-btn-sm"
-          title={
-            theirShell
-              ? `New server terminal (${serverShell})`
-              : `New Local Terminal (${settings.defaultShell.split('/').pop()})`
-          }
-        >
-          <IconTerminal className="h-4 w-4" />
-          <span className="hidden md:inline">{t('ws.terminal')}</span>
-        </button>
+        {/* New Terminal — server shell in a server context, the local pick otherwise;
+            absent where the instance does not allow a shell on itself. */}
+        {terminalOffered && (
+          <button
+            onClick={() => handleNewLocalTerminal()}
+            className="m-btn m-btn-primary m-btn-sm"
+            title={
+              theirShell
+                ? `New server terminal (${serverShell})`
+                : `New Local Terminal (${settings.defaultShell.split('/').pop()})`
+            }
+          >
+            <IconTerminal className="h-4 w-4" />
+            <span className="hidden md:inline">{t('ws.terminal')}</span>
+          </button>
+        )}
 
         {/* Local-shell selector — hidden in a server context (the server sets the
             shell), and hidden when this person took it out of their toolbar. */}
@@ -3321,7 +3334,7 @@ export function Workspace({
                 onReorganizePane={handleReorganizePane}
                 onToggleZoom={handleToggleZoom}
                 onSwapPanes={handleSwapPanes}
-                onNewLocalTerminal={handleNewLocalTerminal}
+                onNewLocalTerminal={terminalOffered ? handleNewLocalTerminal : undefined}
                 shellMenu={toolbarPrefs.newTerminalMenu ? newTerminalShells : undefined}
                 probeShells={!theirShell}
                 onSaveQuickSSH={handleSaveQuickSSH}

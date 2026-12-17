@@ -8,8 +8,15 @@ single local vault. This guide covers self-hosting one.
 
 | `RITE_ACCOUNTS` | Behaviour |
 | --- | --- |
-| unset | Single-context dev/test server, no login. Not for exposure. |
+| unset | Single-context dev/test server, no login. Loopback only (see below). |
 | `1` | **Server mode**: real accounts, login, sessions, roles (admin/user). |
+
+In server mode a local vault's own routes answer `410 Gone` to everyone, administrators
+included: `/api/local/*` (its collections) and `/api/auth/*` (its master password — set up,
+unlock, lock, change, and `reset`, which wipes the database). So do the two routes that read
+the machine the server runs on, which is no member's: `/api/ssh-config/parse` (an SSH config
+at a path the caller names) and `/api/ssh/agent-identities` (the server's own SSH agent). A
+desktop client reads its own SSH config and agent itself.
 
 Environment:
 
@@ -33,6 +40,11 @@ sending — but **sessions and API traffic still need TLS** on a network. So:
 | Accounts + TLS (`RITE_TLS_*`) | ✅ allowed |
 | Accounts + non-loopback + no TLS + no opt-out | ❌ **refuses to start** |
 | …+ `RITE_ALLOW_INSECURE_HTTP=1` | ✅ allowed, with a warning |
+| No accounts + non-loopback (and no desktop launch token) | ❌ **refuses to start** |
+
+Without accounts nothing stands in front of the API, so such a server only listens on
+loopback, and only answers a request whose `Host` names loopback (a DNS-rebound name is
+refused). The server image sets `RITE_ACCOUNTS=1`, like the compose files.
 
 ## The server ships as a container
 
@@ -48,6 +60,10 @@ secret rests anywhere. That screen asks for a password and nothing else: the acc
 by convention rather than by whoever gets there first.
 
 ### Where a terminal on this server starts
+
+Only where the administrator allows one: a terminal on the instance is off by default
+(`allow_instance_shell`, see "Configuring the instance as code"), and the web UI then offers
+no local terminal.
 
 In `/home/rite`, the home of the unprivileged user the image runs as, and where the data
 volume mounts. It is the image's working directory and a terminal inherits it — nothing
@@ -250,16 +266,17 @@ by TOFU instead.
 ### The client's address behind a proxy
 
 The sign-up cap (ten attempts per ten minutes, invitations included) counts per client
-address. Behind a proxy the connection comes from the proxy, and the client's address
+address: an IPv4 address, or an IPv6 /64, since one IPv6 subscriber is usually handed a
+whole /64. Behind a proxy the connection comes from the proxy, and the client's address
 arrives in `X-Forwarded-For` — a header any client can also write. So rite-server reads
 it only from a peer it was told to trust:
 
 ```toml
-trusted_proxies = ["172.16.0.0/12"]   # addresses or CIDR ranges
+trusted_proxies = ["127.0.0.1"]   # addresses or CIDR ranges: a proxy on the same host
 ```
 
 ```bash
-RITE__trusted_proxies=172.16.0.0/12,127.0.0.1
+RITE__trusted_proxies=172.16.142.0/24   # the network deploy/compose.caddy.yml declares
 ```
 
 With a trusted peer, the client is the right-most `X-Forwarded-For` entry that is not
@@ -270,7 +287,8 @@ an undeclared proxy shares the proxy's single budget.
 Declare the address the proxy connects FROM, and nothing wider than the network only the
 proxy can reach. A proxy on the same host is `127.0.0.1`. Caddy, and nginx with the line
 above, both put the address they saw at the right end of the header, which is what this
-reads. The setting takes effect at start-up.
+reads. The setting takes effect at start-up. An IPv4-mapped IPv6 range is accepted as the
+IPv4 range it maps: `::ffff:10.0.0.0/104` is `10.0.0.0/8`.
 
 `deploy/compose.caddy.yml` does this already: its network has the fixed subnet
 `172.16.142.0/24`, Caddy has the fixed address `172.16.142.10` on it, and
@@ -293,19 +311,35 @@ re-created and no certificate is requested again.
 
 ## Configuring the instance as code
 
-Eighteen settings govern how an instance behaves. Declare any of them in a TOML file,
+Twenty settings govern how an instance behaves. Declare any of them in a TOML file,
 point `RITE_CONFIG` at it, and they stop being something an administrator has to click:
 
 ```toml
 instance_name     = "Acme Corp"
 open_registration = false
-allow_quick_ssh   = false
 default_shell     = "bash"
+
+# Whether a member may connect to a host they type in (Quick SSH) rather than to a saved
+# machine of a collection they belong to. Off, a target has to prove it is a collection's
+# item — but a member who may create a collection can create one, add the host to it, and
+# present that as the proof. So `allow_quick_ssh = false` only holds together with
+# `[collection_policy] allowCreate = false` (collections made by the administrators).
+allow_quick_ssh   = false
 
 # What a terminal on this server opens, and whether a member may deviate. The console
 # offers only the shells this server has installed; `allow_shell_choice` is off by
 # default, which makes `default_shell` the only shell.
 allow_shell_choice = false
+
+# Whether a terminal opened from the web UI may run ON this server, and whether a
+# machine's pre-connect hook may run here before the web UI connects. Both off by
+# default. Either one is a command run as the server's own user, on the machine that
+# holds every member's data, for members and administrators alike — turn it on knowingly.
+# What that process inherits is a working shell's environment (PATH, HOME, USER, LANG,
+# LC_*, ...) and none of the server's: no RITE_* variable, no SSH_AUTH_SOCK. A desktop
+# client runs its shells and its hooks on its own machine and is not governed by either.
+allow_instance_shell      = false
+allow_instance_preconnect = false
 
 # How an unknown SSH host key is treated — one policy for everyone, since every
 # connection runs here. `strict` refuses it; `warn` and `accept` do not.
@@ -320,7 +354,7 @@ ssh_connect_timeout = 20
 # Which peers may name the client in X-Forwarded-For — see "The client's address
 # behind a proxy" above. Empty by default: nothing is trusted. Read at start-up.
 # Only behind a proxy, and only the network the proxy connects from.
-# trusted_proxies = ["172.16.0.0/12"]
+# trusted_proxies = ["127.0.0.1"]
 
 # What may rest in a member's own vault (ADR 0024). One switch over every secret a
 # record can keep — an SSH password, a key passphrase, a carried key — because
@@ -349,7 +383,8 @@ clients = true            # so may an attached desktop client
 ```
 
 The full list: `instance_name`, `session_persistence`, `default_shell`,
-`allow_shell_choice`, `host_key_verification_mode`, `allow_quick_ssh`,
+`allow_shell_choice`, `allow_instance_shell`, `allow_instance_preconnect`,
+`host_key_verification_mode`, `allow_quick_ssh`,
 `allow_secret_storage`, `allow_secret_reveal`, `open_registration`,
 `allow_invitations`, `confirm_role_change`, `healthcheck_policy`, `collection_policy`,
 `dashboard_policy`, `agent_policy`, `layouts_policy`, `ssh_connect_timeout`, `trusted_proxies`. A key outside that list stops the server, named — a typo should be
@@ -408,6 +443,26 @@ address, the served surfaces, accounts mode, and TLS material: `RITE_TLS_CERT` a
 `RITE_TLS_KEY` are read when the socket is bound, and no amount of re-reading a settings
 file swaps a certificate chain underneath it. Where a proxy terminates TLS, certificate
 renewal belongs to the proxy and never reaches rite-server at all.
+
+## Who sees a port forward
+
+A forward opened from the web UI listens on this server's loopback, so it is a standing
+tunnel from the server into a target. It is listed and stopped by:
+
+- the member who opened it;
+- the instance's administrators (managers have no oversight of connections);
+- when it was opened on a saved machine of a collection, that collection's owners and
+  editors. A viewer of the collection does not see it.
+
+A forward on an ad-hoc target (Quick SSH, or a machine whose collection was not proven) is
+its opener's and the administrators' only. Every other member sees none.
+
+## When a session ends
+
+- **A member changes their own password**: every other session of the account ends, with
+  its live connection; the one that made the change carries on.
+- **An administrator resets, disables or deletes an account**: every session ends, its live
+  connections close, and its terminals and port forwards on this server are stopped.
 
 ## First run
 

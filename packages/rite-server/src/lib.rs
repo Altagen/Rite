@@ -25,7 +25,6 @@ use rite_core::connection::{
 };
 use rite_core::connections_manager::ConnectionsManager;
 use rite_core::db::Database;
-use rite_core::ssh_config::SshConfigEntry;
 use rite_core::terminal::{HostKeyTrust, LocalStart, SessionManager};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -35,6 +34,8 @@ mod assets;
 mod client_addr;
 pub mod config;
 mod probe;
+#[cfg(test)]
+mod security_tests;
 mod sftp_api;
 mod tls_pin;
 pub use tls_pin::provider as crypto_provider;
@@ -84,6 +85,8 @@ pub struct ServerState {
     login_limiter: Arc<LoginLimiter>,
     /// Self-service signup rate limiter (anti-abuse on /api/server/register).
     register_limiter: Arc<RegisterLimiter>,
+    /// `trusted_proxies`, parsed once from the configuration rather than per request.
+    trusted_proxies: Arc<client_addr::TrustedProxies>,
     /// True when rite-server terminates TLS itself (adds HSTS). Behind a reverse
     /// proxy this stays false and the proxy owns HSTS.
     pub tls: bool,
@@ -112,6 +115,32 @@ pub struct ServerState {
     /// probe *requests* keeps the governed endpoint from being turned into a
     /// scanner; keyed by user id (or `"local"` off accounts mode).
     probe_throttle: Arc<std::sync::Mutex<HashMap<String, std::time::Instant>>>,
+    /// Port forward → who opened it, and the collection its machine came from (accounts
+    /// mode only). Read by `may_manage_forward`, which decides who lists and stops it.
+    forward_owners: Arc<std::sync::Mutex<HashMap<String, ForwardOwner>>>,
+    /// Accounts whose sessions were just revoked, so their live `/ws` sockets close too
+    /// (`revoke_live`). A socket is bound to a token the database no longer holds, and
+    /// nothing else would ever re-check it.
+    revocations: broadcast::Sender<Revocation>,
+}
+
+/// One account's sessions revoked, except the one whose token is `keep`.
+#[derive(Clone, Debug)]
+struct Revocation {
+    user_id: String,
+    keep: Option<String>,
+}
+
+/// The bearer token a request was authenticated with (accounts mode), so `/ws` knows which
+/// session it rides on.
+#[derive(Clone)]
+struct SessionToken(String);
+
+/// Who opened a forward, and from which collection's machine when it proved one.
+#[derive(Clone, Debug)]
+struct ForwardOwner {
+    user_id: String,
+    collection_id: Option<String>,
 }
 
 /// A saved remote server in the roster (ADR 0012). No token here — the remote
@@ -323,12 +352,31 @@ struct RegisterLimiter {
 impl RegisterLimiter {
     const MAX: u32 = 10;
     const WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
+    /// Above this many tracked client keys, a new one makes room (`check_and_record`).
+    const MAX_TRACKED: usize = 10_000;
 
     /// Records one attempt for `key`. Returns `Some(retry_after_secs)` if the key is already at the
     /// limit for the current window (the caller should 429), else `None`.
     fn check_and_record(&self, key: &str) -> Option<u64> {
         let now = std::time::Instant::now();
         let mut map = self.inner.lock().unwrap();
+        // A new key makes room first, like `LoginLimiter`: the keys are addresses off
+        // unauthenticated requests, so without this the map grows for as long as someone
+        // keeps sending from new ones. Expired windows go first; if that is not enough,
+        // the oldest window does, which is the one closest to expiring anyway.
+        if !map.contains_key(key) && map.len() >= Self::MAX_TRACKED {
+            map.retain(|_, (_, start)| now.duration_since(*start) <= Self::WINDOW);
+            while map.len() >= Self::MAX_TRACKED {
+                let Some(oldest) = map
+                    .iter()
+                    .min_by_key(|(_, (_, start))| *start)
+                    .map(|(k, _)| k.clone())
+                else {
+                    break;
+                };
+                map.remove(&oldest);
+            }
+        }
         let e = map.entry(key.to_string()).or_insert((0, now));
         if now.duration_since(e.1) > Self::WINDOW {
             *e = (0, now);
@@ -381,6 +429,9 @@ impl ServerState {
             .use_preconfigured_tls((*tls_config).clone())
             .build()
             .map_err(|e| anyhow::anyhow!("build http client: {e}"))?;
+        let loaded = config::InstanceConfig::load()?;
+        Self::apply_core_settings(&loaded);
+        let trusted_proxies = Arc::new(Self::trusted_proxies_of(&loaded));
         Ok(Self {
             db,
             auth,
@@ -390,16 +441,13 @@ impl ServerState {
             token: None,
             accounts: false,
             local_disk: false,
-            config: {
-                let loaded = config::InstanceConfig::load()?;
-                Self::apply_core_settings(&loaded);
-                Arc::new(loaded)
-            },
+            config: Arc::new(loaded),
             serve_admin: env_flag("RITE_SERVE_ADMIN", true),
             serve_webui: env_flag("RITE_SERVE_WEBUI", true),
             host_key: None,
             login_limiter: Arc::new(LoginLimiter::default()),
             register_limiter: Arc::new(RegisterLimiter::default()),
+            trusted_proxies,
             tls: false,
             context: Arc::new(std::sync::Mutex::new(ActiveContext::Local)),
             remote_token: Arc::new(std::sync::Mutex::new(None)),
@@ -409,6 +457,8 @@ impl ServerState {
             vault: Arc::new(std::sync::Mutex::new(VaultKeyHolder::new())),
             session_owners: Arc::new(std::sync::Mutex::new(HashMap::new())),
             probe_throttle: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            forward_owners: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            revocations: broadcast::channel(64).0,
             kbd_challenges: KbdRegistry::default(),
         })
     }
@@ -417,7 +467,13 @@ impl ServerState {
     pub fn with_config(mut self, config: config::InstanceConfig) -> Self {
         Self::apply_core_settings(&config);
         self.config = Arc::new(config);
+        self.trusted_proxies = Arc::new(Self::trusted_proxies_of(&self.config));
         self
+    }
+
+    /// The declared proxies, from a configuration the loader has already validated.
+    fn trusted_proxies_of(config: &config::InstanceConfig) -> client_addr::TrustedProxies {
+        client_addr::TrustedProxies::from_config(config.get("trusted_proxies"))
     }
 
     /// Settings `rite-core` reads without a request to hang them off.
@@ -507,6 +563,9 @@ impl ServerState {
 
     /// Enable server mode (accounts + sessions, ADR 0010).
     pub fn with_accounts(mut self) -> Self {
+        // Every program a shared instance starts inherits a working shell's environment
+        // and none of the server's (`local_terminal::inherited_var_kept`).
+        rite_core::local_terminal::set_shared_instance(true);
         self.accounts = true;
         self
     }
@@ -594,6 +653,62 @@ impl ServerState {
                 .unwrap()
                 .insert(session_id.to_string(), u.id.clone());
         }
+    }
+
+    /// Record who opened a forward, and the collection it was proved to come from
+    /// (accounts mode only, like `record_session_owner`).
+    fn record_forward(&self, id: &str, user: Option<&User>, collection_id: Option<String>) {
+        if let Some(u) = user {
+            self.forward_owners.lock().unwrap().insert(
+                id.to_string(),
+                ForwardOwner {
+                    user_id: u.id.clone(),
+                    collection_id,
+                },
+            );
+        }
+    }
+
+    /// Revoke an account's sessions in the database and everything live they opened:
+    /// its `/ws` sockets, its terminals and its forwards. `keep` is the caller's own token
+    /// on a self-service password change, whose socket and work stay.
+    ///
+    /// Terminals and forwards are the account's, not a session's, so they go only when
+    /// everything goes (`keep` is `None`): a disabled, deleted or reset account.
+    async fn revoke_live(&self, user_id: &str, keep: Option<&str>) -> Result<(), AppError> {
+        server_auth::revoke_user_sessions(self.db.pool(), user_id, keep).await?;
+        let _ = self.revocations.send(Revocation {
+            user_id: user_id.to_string(),
+            keep: keep.map(str::to_string),
+        });
+        if keep.is_some() {
+            return Ok(());
+        }
+        let terminals: Vec<String> = self
+            .session_owners
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, owner)| owner.as_str() == user_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in terminals {
+            let _ = self.sessions.close_session(&id).await;
+            self.forget_session(&id);
+        }
+        let forwards: Vec<String> = self
+            .forward_owners
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, owner)| owner.user_id == user_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in forwards {
+            let _ = self.sessions.stop_forward(&id).await;
+            self.forward_owners.lock().unwrap().remove(&id);
+        }
+        Ok(())
     }
 
     /// Drop a closed session's ownership record.
@@ -712,6 +827,11 @@ pub fn build_router(state: ServerState) -> Router {
         )
         .route("/api/admin/default-shell", patch(set_default_shell))
         .route("/api/admin/shell-choice", patch(set_shell_choice))
+        .route("/api/admin/instance-shell", patch(set_instance_shell))
+        .route(
+            "/api/admin/instance-preconnect",
+            patch(set_instance_preconnect),
+        )
         .route("/api/admin/host-key-mode", patch(set_host_key_mode))
         .route("/api/admin/secret-storage", patch(set_secret_storage))
         .route("/api/admin/secret-reveal", patch(set_secret_reveal))
@@ -1138,6 +1258,13 @@ async fn guard(State(state): State<ServerState>, mut req: Request, next: Next) -
         }
     }
 
+    // No authentication at all (a dev server, `main` refuses to bind it anywhere but
+    // loopback): the Host still has to name loopback, or a DNS-rebound page on any site
+    // the user visits could drive this API from their browser.
+    if is_api && !state.accounts && state.token.is_none() && !host_is_loopback(&req) {
+        return (StatusCode::FORBIDDEN, "non-loopback host rejected").into_response();
+    }
+
     // Reject cross-site WebSocket upgrades in server mode (ADR 0012 §5 hardening;
     // the bearer token already gates it — this is defence in depth).
     if path == "/ws" && state.accounts && !ws_origin_same(&req) {
@@ -1153,6 +1280,19 @@ async fn guard(State(state): State<ServerState>, mut req: Request, next: Next) -
         return (
             StatusCode::FORBIDDEN,
             "a deployed instance holds no remote context",
+        )
+            .into_response();
+    }
+
+    // `/api/auth/*` is a LOCAL vault's master-password control plane: set it up, unlock,
+    // lock, change it — and `reset`, which wipes the database. On a shared server none of
+    // it belongs to anyone: `reset` wiped every account, after which `/api/server/bootstrap`
+    // made whoever asked next the administrator. Refused for everybody, before the session
+    // check, because the answer does not depend on who asks.
+    if is_api && state.accounts && is_local_vault_auth(&path) {
+        return (
+            StatusCode::GONE,
+            "this is a shared server; /api/auth/* is a local vault's own control plane",
         )
             .into_response();
     }
@@ -1204,6 +1344,9 @@ async fn guard(State(state): State<ServerState>, mut req: Request, next: Next) -
                 .into_response();
         }
         req.extensions_mut().insert(Arc::new(user));
+        if let Some(token) = extract_token(&req) {
+            req.extensions_mut().insert(SessionToken(token));
+        }
     }
 
     // Multiplexer (ADR 0012): when a remote context is active, proxy /api/* to it
@@ -1263,6 +1406,12 @@ fn writes_the_multiplexer_control_plane(path: &str, method: &Method) -> bool {
     path.starts_with("/api/context") && method != Method::GET
 }
 
+/// The local vault's master-password routes (`/api/auth` and below). Segment-matched, so a
+/// route that merely begins like it is not swept in by accident.
+fn is_local_vault_auth(path: &str) -> bool {
+    path == "/api/auth" || path.starts_with("/api/auth/")
+}
+
 /// In a remote context, decide whether a `/api/terminal/*` request is handled by
 /// the LOCAL server (client-execute) rather than proxied (ADR 0011 §4):
 /// - `ssh` / `quick-ssh` creates open SSH locally from the client's network;
@@ -1306,6 +1455,17 @@ async fn served_locally(state: &ServerState, path: &str) -> bool {
     // `/api/admin/*` (see ADMIN_ROUTE_SETTINGS), which is where the console reads and
     // writes them, and a browser talks to its instance directly with no proxy in the path.
     if path == "/api/settings" || path.starts_with("/api/settings/") {
+        return true;
+    }
+    // The local vault's master password is THIS machine's. Proxied, an unlock or a reset
+    // meant for the desktop's own vault went to the instance — which refuses the whole
+    // family now, but a remote that predates that would have acted on it.
+    if is_local_vault_auth(path) {
+        return true;
+    }
+    // This machine's SSH config and SSH agent are read where they are: a shared server
+    // refuses both, and proxied, the desktop would have asked the instance about its own.
+    if path.starts_with("/api/ssh-config/") || path == "/api/ssh/agent-identities" {
         return true;
     }
     // Agent discovery is client-execute too (ADR 0011 §4): a desktop client probes from
@@ -1361,7 +1521,9 @@ async fn served_locally(state: &ServerState, path: &str) -> bool {
         return false;
     };
     match rest {
-        "/ssh" | "/quick-ssh" | "/exec" | "/exec-quick" | "/local" => true,
+        // `preconnect` is the client's hook (ADR 0031): it prepares a connection that
+        // leaves from here, so it runs here.
+        "/ssh" | "/quick-ssh" | "/exec" | "/exec-quick" | "/local" | "/preconnect" => true,
         "" | "/" => false,
         _ => {
             let id = rest.trim_start_matches('/').split('/').next().unwrap_or("");
@@ -1521,9 +1683,16 @@ fn host_is_loopback(req: &Request) -> bool {
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())
         .unwrap_or("");
-    // strip a trailing :port (IPv4 / hostname); IPv6 literals bind 127.0.0.1 here
+    // An IPv6 literal is bracketed, with or without a port: `[::1]`, `[::1]:1421`.
+    if let Some(rest) = host.strip_prefix('[') {
+        return rest.split_once(']').is_some_and(|(ip, _)| ip == "::1");
+    }
+    // strip a trailing :port (IPv4 / hostname)
     let hostname = host.rsplit_once(':').map_or(host, |(h, _)| h);
-    matches!(hostname, "127.0.0.1" | "localhost")
+    hostname == "localhost"
+        || hostname
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 // --- read endpoints ---------------------------------------------------------
@@ -1738,6 +1907,13 @@ async fn server_mode(State(state): State<ServerState>) -> Result<Json<Value>, Ap
     // until they say otherwise, so an instance that upgrades and says nothing is unchanged.
     let shells = offered_shells().to_vec();
     let allow_shell_choice = state.setting_bool("allow_shell_choice", false).await?;
+    // Whether a member may open a shell ON this instance, and whether a pre-connect hook
+    // may run on it. Both off by default: either one is a command run as the server's own
+    // user. A desktop client ignores both for its own machine (ADR 0031).
+    let allow_instance_shell = state.setting_bool("allow_instance_shell", false).await?;
+    let allow_instance_preconnect = state
+        .setting_bool("allow_instance_preconnect", false)
+        .await?;
     // ADR 0024 §4. One switch over every secret a record can keep — an SSH password, a key
     // passphrase, a carried key — because it governed only the passphrase before, and
     // forbidding a stored passphrase while allowing a stored password is the appearance of
@@ -1780,6 +1956,8 @@ async fn server_mode(State(state): State<ServerState>) -> Result<Json<Value>, Ap
         "defaultShell": default_shell,
         "shells": shells,
         "allowShellChoice": allow_shell_choice,
+        "allowInstanceShell": allow_instance_shell,
+        "allowInstancePreconnect": allow_instance_preconnect,
         "allowSecretStorage": allow_secret_storage,
         "allowSecretReveal": allow_secret_reveal,
         "hostKeyVerification": host_key_verification,
@@ -2008,6 +2186,39 @@ async fn set_shell_choice(
         .set_setting("allow_shell_choice", if req.enabled { "1" } else { "0" })
         .await?;
     nudge_mode_changed(&state);
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Let accounts open a shell ON the instance (org-admin only). Off by default (ADR 0031): a
+/// shell there runs as the server's own user, on the machine that holds every member's
+/// sealed data, so it is the administrator's decision to make knowingly.
+async fn set_instance_shell(
+    State(state): State<ServerState>,
+    Json(req): Json<EnabledReq>,
+) -> Result<Response, AppError> {
+    set_switch(&state, "allow_instance_shell", req.enabled).await
+}
+
+/// Let a saved machine's pre-connect hook run ON the instance (org-admin only). Off by
+/// default, for the same reason as the instance shell: the hook is a command line, run as
+/// the server's own user.
+async fn set_instance_preconnect(
+    State(state): State<ServerState>,
+    Json(req): Json<EnabledReq>,
+) -> Result<Response, AppError> {
+    set_switch(&state, "allow_instance_preconnect", req.enabled).await
+}
+
+/// Write one boolean instance setting through the console route, unless it is declared.
+async fn set_switch(state: &ServerState, key: &str, enabled: bool) -> Result<Response, AppError> {
+    if let Some(refusal) = managed_refusal(state, key) {
+        return Ok(refusal);
+    }
+    state
+        .db
+        .set_setting(key, if enabled { "1" } else { "0" })
+        .await?;
+    nudge_mode_changed(state);
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -2524,7 +2735,8 @@ async fn server_register(
     // Anti-abuse: cap self-service signups per client address — the peer, or the hop a declared
     // proxy forwarded (ADR 0026). Counts every attempt (incl. failed/duplicate) so it also blunts
     // enumeration probing.
-    let client = client_addr::TrustedProxies::from_config(state.config.get("trusted_proxies"))
+    let client = state
+        .trusted_proxies
         .client_key(peer_ip(&extensions), &headers);
     if let Some(retry) = state.register_limiter.check_and_record(&client) {
         return Ok((
@@ -2824,6 +3036,7 @@ struct ChangePasswordReq {
 async fn change_password(
     State(state): State<ServerState>,
     Extension(user): Extension<Arc<User>>,
+    token: Option<Extension<SessionToken>>,
     Json(req): Json<ChangePasswordReq>,
 ) -> Result<Response, AppError> {
     let salt = server_auth::parse_hex_salt(&req.salt)?;
@@ -2845,6 +3058,13 @@ async fn change_password(
         )
         .await?
         {
+            // A new password ends every OTHER session: one that knew the old password, or
+            // stole a token, does not outlive the change. The caller's own carries on.
+            let keep = token.map(|Extension(SessionToken(t))| t);
+            match keep {
+                Some(keep) => state.revoke_live(&user.id, Some(&keep)).await?,
+                None => state.revoke_live(&user.id, None).await?,
+            }
             StatusCode::NO_CONTENT.into_response()
         } else {
             StatusCode::NOT_FOUND.into_response()
@@ -3017,6 +3237,9 @@ async fn admin_set_status(
             .into_response());
     }
     let ok = server_auth::set_user_status(state.db.pool(), &id, &req.status).await?;
+    if ok && req.status != "active" {
+        state.revoke_live(&id, None).await?;
+    }
     Ok(if ok {
         StatusCode::NO_CONTENT.into_response()
     } else {
@@ -3142,6 +3365,9 @@ async fn admin_reset_user(
         return Ok((StatusCode::NOT_FOUND, "unknown user").into_response());
     }
     coll::wipe_user_sharing(state.db.pool(), &id).await?;
+    // The account's credentials are the admin's temporary ones now: nothing signed in
+    // under the old ones stays, live or stored.
+    state.revoke_live(&id, None).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -3168,6 +3394,9 @@ async fn admin_delete_user(
             .into_response());
     }
     let ok = server_auth::delete_user(state.db.pool(), &id).await?;
+    if ok {
+        state.revoke_live(&id, None).await?;
+    }
     Ok(if ok {
         StatusCode::NO_CONTENT.into_response()
     } else {
@@ -4038,6 +4267,8 @@ async fn delete_collection_item_ep(
 /// instance obeys, so none of them is this route's to write.
 const ADMIN_ROUTE_SETTINGS: &[&str] = &[
     "agent_policy",
+    "allow_instance_preconnect",
+    "allow_instance_shell",
     "allow_invitations",
     "allow_quick_ssh",
     "allow_secret_reveal",
@@ -4793,18 +5024,41 @@ struct ParseSshConfigReq {
 }
 
 async fn parse_ssh_config(
+    State(state): State<ServerState>,
     Json(req): Json<ParseSshConfigReq>,
-) -> Result<Json<Vec<SshConfigEntry>>, AppError> {
-    Ok(Json(rite_core::ssh_config::parse_ssh_config(
-        &req.config_path,
-    )?))
+) -> Result<Response, AppError> {
+    // The path is the caller's and the file is THIS machine's: on a shared server that was
+    // any member reading the server's files (or learning which exist) by naming them.
+    if state.accounts {
+        return Ok(not_this_machine("an SSH config"));
+    }
+    let entries = tokio::task::spawn_blocking(move || {
+        rite_core::ssh_config::parse_ssh_config(&req.config_path)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("ssh config read: {e}"))??;
+    Ok(Json(entries).into_response())
 }
 
 /// List the public identities held by the local SSH agent (for the connection
 /// form's identity picker). Local-only, read-only; agent auth is native-gated in
 /// the UI, so this reflects the machine running the client.
-async fn agent_identities() -> Result<Json<Vec<rite_core::terminal::AgentIdentityInfo>>, AppError> {
-    Ok(Json(rite_core::terminal::list_agent_identities().await?))
+async fn agent_identities(State(state): State<ServerState>) -> Result<Response, AppError> {
+    // On a shared server the agent is the server's own (`SSH_AUTH_SOCK`), not a member's.
+    if state.accounts {
+        return Ok(not_this_machine("an SSH agent"));
+    }
+    Ok(Json(rite_core::terminal::list_agent_identities().await?).into_response())
+}
+
+/// A shared server's refusal of a route that reads the machine the server runs on, which
+/// is no member's machine.
+fn not_this_machine(what: &str) -> Response {
+    (
+        StatusCode::GONE,
+        format!("this is a shared server; {what} is read on a member's own machine, with a desktop client"),
+    )
+        .into_response()
 }
 
 #[derive(Deserialize, Serialize)]
@@ -5136,6 +5390,14 @@ async fn set_active_context(
         .find(|s| s.id == req.server)
     {
         Some(s) => {
+            // The address was checked when it was saved — by the rule of that release. A
+            // roster entry from 0.3.2 can hold `http://localhost.example.com`, which the
+            // prefix match of the day let through, and activating it would carry the
+            // session token over plain http to whoever answers that name.
+            if let Err(reason) = check_remote_url(&s.url) {
+                *state.context.lock().unwrap() = ActiveContext::Local;
+                return Ok(remote_url_refusal(reason));
+            }
             // Point the pinned verifier at this remote's fingerprint (if any)
             // before any proxy connection is made (ADR 0012 §4).
             *state.cert_pin.lock().unwrap() = s.cert_fingerprint.clone();
@@ -5648,7 +5910,14 @@ async fn create_local(
     State(state): State<ServerState>,
     user: Option<Extension<Arc<User>>>,
     Json(req): Json<LocalReq>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<Response, AppError> {
+    // A shell ON a shared instance runs as the server's own user, beside every member's
+    // sealed data: the administrator's decision (`allow_instance_shell`), off by default.
+    if state.accounts && !state.setting_bool("allow_instance_shell", false).await? {
+        return Ok(instance_switch_refusal(
+            "a shell on this server is turned off by its administrator (allow_instance_shell)",
+        ));
+    }
     // On a shared server the shell is the instance's choice, which is what the client is
     // told (`defaultShell` in /api/server/mode, shown read-only). The caller used to name
     // the program instead: any path that existed in the container was spawned in a PTY it
@@ -5702,7 +5971,12 @@ async fn create_local(
     state.record_session_owner(&id, as_user(&user));
     // The shell the session was given, so a client (and a test) can see that on a server
     // the answer is the instance's and not whatever was asked for.
-    Ok(Json(json!({ "sessionId": id, "shell": shell })))
+    Ok(Json(json!({ "sessionId": id, "shell": shell })).into_response())
+}
+
+/// The refusal of an instance switch that is off, worded after the setting to look for.
+fn instance_switch_refusal(why: &'static str) -> Response {
+    (StatusCode::FORBIDDEN, why).into_response()
 }
 
 #[derive(Deserialize)]
@@ -5751,6 +6025,7 @@ async fn start_forward(
             &host_key_owner(as_user(&user)),
         )
         .await?;
+    state.record_forward(&info.id, as_user(&user), None);
     Ok(Json(info))
 }
 
@@ -5801,6 +6076,16 @@ async fn start_quick_forward(
         return Ok(ad_hoc_refusal());
     }
     let bind_host = forward_bind_host(state.accounts, req.bind_host.as_deref());
+    // The collection a forward is shared with, when the request PROVES its machine is one
+    // of that collection's items. `ad_hoc_target_allowed` checks the proof only while
+    // ad-hoc targets are refused, so it is checked here on its own.
+    let collection = proven_collection(
+        &state,
+        as_user(&user),
+        req.collection_id.as_deref(),
+        req.item_id.as_deref(),
+    )
+    .await?;
     let auth = match quick_auth(&state, req.auth_method) {
         Ok(auth) => auth,
         Err(refusal) => return Ok(refusal.into_response()),
@@ -5825,21 +6110,102 @@ async fn start_quick_forward(
             &host_key_owner(as_user(&user)),
         )
         .await?;
+    state.record_forward(&info.id, as_user(&user), collection);
     Ok(Json(info).into_response())
+}
+
+/// The collection `item` belongs to, when `user` is a member of it and the item is really
+/// one of its machines; `None` for anything else, an ad-hoc target included.
+async fn proven_collection(
+    state: &ServerState,
+    user: Option<&User>,
+    collection: Option<&str>,
+    item: Option<&str>,
+) -> Result<Option<String>, AppError> {
+    let (Some(user), Some(collection), Some(item)) = (user, collection, item) else {
+        return Ok(None);
+    };
+    let member = coll_role(state, user, collection).await?.is_some();
+    let holds = member
+        && coll::list_items(state.db.pool(), collection)
+            .await?
+            .iter()
+            .any(|i| i.id == item);
+    Ok(holds.then(|| collection.to_string()))
+}
+
+/// May `user` see and stop forward `id`?
+///
+/// A local vault is one person: yes. On a shared server a forward is a standing tunnel
+/// from the server's own network into a target, so it belongs to whoever opened it, to
+/// the instance's administrators (the oversight role; managers have none over
+/// connections, as they have none over collections), and — when its machine was proved
+/// to come from a collection — to that collection's owners and editors, who govern the
+/// machine. A viewer only connects. One function, so a later sharing rule lands here.
+async fn may_manage_forward(
+    state: &ServerState,
+    user: Option<&User>,
+    id: &str,
+) -> Result<bool, AppError> {
+    if !state.accounts {
+        return Ok(true);
+    }
+    let Some(user) = user else {
+        return Ok(false);
+    };
+    if user.role == Role::Admin {
+        return Ok(true);
+    }
+    let owner = state.forward_owners.lock().unwrap().get(id).cloned();
+    let Some(owner) = owner else {
+        return Ok(false);
+    };
+    if owner.user_id == user.id {
+        return Ok(true);
+    }
+    Ok(match owner.collection_id {
+        Some(collection) => matches!(
+            coll_role(state, user, &collection).await?,
+            Some(coll::CollectionRole::Owner | coll::CollectionRole::Editor)
+        ),
+        None => false,
+    })
 }
 
 async fn stop_forward(
     State(state): State<ServerState>,
+    user: Option<Extension<Arc<User>>>,
     Path(id): Path<String>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<Response, AppError> {
+    if !may_manage_forward(&state, as_user(&user), &id).await? {
+        return Ok((StatusCode::FORBIDDEN, "not your forward").into_response());
+    }
     state.sessions.stop_forward(&id).await?;
-    Ok(Json(json!({ "ok": true })))
+    state.forward_owners.lock().unwrap().remove(&id);
+    Ok(Json(json!({ "ok": true })).into_response())
 }
 
 async fn list_forwards(
     State(state): State<ServerState>,
+    user: Option<Extension<Arc<User>>>,
 ) -> Result<Json<Vec<rite_core::terminal::PortForwardInfo>>, AppError> {
-    Ok(Json(state.sessions.list_forwards().await))
+    let all = state.sessions.list_forwards().await;
+    Ok(Json(visible_forwards(&state, as_user(&user), all).await?))
+}
+
+/// The forwards of `all` that `user` may see (`may_manage_forward`).
+async fn visible_forwards(
+    state: &ServerState,
+    user: Option<&User>,
+    all: Vec<rite_core::terminal::PortForwardInfo>,
+) -> Result<Vec<rite_core::terminal::PortForwardInfo>, AppError> {
+    let mut out = Vec::with_capacity(all.len());
+    for f in all {
+        if may_manage_forward(state, user, &f.id).await? {
+            out.push(f);
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Deserialize)]
@@ -5851,13 +6217,26 @@ async fn run_preconnect(
     State(state): State<ServerState>,
     user: Option<Extension<Arc<User>>>,
     Json(req): Json<PreconnectReq>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<Response, AppError> {
+    // A hook is a command line run as the server's own user, the same reach as a shell on
+    // the instance — so it has a switch of its own, off by default. A desktop client runs
+    // its hooks on its own machine (`served_locally`) and never reaches this.
+    if state.accounts
+        && !state
+            .setting_bool("allow_instance_preconnect", false)
+            .await?
+    {
+        return Ok(instance_switch_refusal(
+            "a pre-connect hook on this server is turned off by its administrator \
+             (allow_instance_preconnect)",
+        ));
+    }
     let id = state
         .sessions
         .run_preconnect(state.events_sink(), req.command)
         .await?;
     state.record_session_owner(&id, as_user(&user));
-    Ok(Json(json!({ "sessionId": id })))
+    Ok(Json(json!({ "sessionId": id })).into_response())
 }
 
 // --- Local-vault collections (ADR 0018) --------------------------------------------
@@ -6286,21 +6665,37 @@ enum QuickAuthMethod {
 ///
 /// Every handler taking a `QuickAuthMethod` goes through here; `e2e/key-support-check.mjs`
 /// fails the build if one converts with `.into()` instead.
+///
+/// The agent is refused for the same reason: here it is the server's `SSH_AUTH_SOCK`, so
+/// any account would sign as the server — a credential nobody granted them.
 fn quick_auth(state: &ServerState, quick: QuickAuthMethod) -> Result<AuthMethod, KeyPathRefused> {
     if state.accounts && matches!(quick, QuickAuthMethod::PublicKey { .. }) {
-        return Err(KeyPathRefused);
+        return Err(KeyPathRefused::Path);
+    }
+    if state.accounts && matches!(quick, QuickAuthMethod::Agent { .. }) {
+        return Err(KeyPathRefused::Agent);
     }
     Ok(quick.into())
 }
 
-/// The refusal above, as a unit rather than as a `Response`: a response is 128 bytes, and an
-/// `Err` variant that wide widens every `Result` in the call chain (clippy's
-/// `result_large_err`, and it is right).
-struct KeyPathRefused;
+/// The refusal above, as a small enum rather than as a `Response`: a response is 128 bytes,
+/// and an `Err` variant that wide widens every `Result` in the call chain (clippy's
+/// `result_large_err`, and it is right). Named for its first case, the key path.
+enum KeyPathRefused {
+    Path,
+    Agent,
+}
 
 impl IntoResponse for KeyPathRefused {
     fn into_response(self) -> Response {
-        let why = "a key path is read on the machine that opens SSH — this one is a server, so the key has to travel with the record, or the machine needs a desktop client";
+        let why = match self {
+            Self::Path => {
+                "a key path is read on the machine that opens SSH — this one is a server, so the key has to travel with the record, or the machine needs a desktop client"
+            }
+            Self::Agent => {
+                "an SSH agent is the one on the machine that opens SSH — this one is a server, whose agent is not yours: carry the key with the record, or use a desktop client"
+            }
+        };
         (StatusCode::BAD_REQUEST, why).into_response()
     }
 }
@@ -6928,6 +7323,7 @@ async fn close(
 async fn ws_handler(
     State(state): State<ServerState>,
     user: Option<Extension<Arc<User>>>,
+    token: Option<Extension<SessionToken>>,
     ws: WebSocketUpgrade,
 ) -> Response {
     // Multiplexer (ADR 0012 / 0011 §4): when a remote context is active, merge the
@@ -6950,22 +7346,43 @@ async fn ws_handler(
     let accounts = state.accounts;
     let owners = state.session_owners.clone();
     let user_id = as_user(&user).map(|u| u.id.clone());
+    let token = token.map(|Extension(SessionToken(t))| t);
     let mut rx = state.events_tx.subscribe();
+    let mut revoked = state.revocations.subscribe();
     ws.on_upgrade(move |mut socket| async move {
         loop {
-            match rx.recv().await {
-                Ok(msg) => {
-                    if event_visible_to(accounts, &owners, user_id.as_deref(), &msg)
-                        && socket.send(Message::Text(msg.into())).await.is_err()
-                    {
+            tokio::select! {
+                event = rx.recv() => match event {
+                    Ok(msg) => {
+                        if event_visible_to(accounts, &owners, user_id.as_deref(), &msg)
+                            && socket.send(Message::Text(msg.into())).await.is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                },
+                // The session this socket rides on was revoked: close it, rather than keep
+                // streaming to a token the database no longer holds.
+                revocation = revoked.recv() => match revocation {
+                    Ok(r) if socket_revoked(&r, user_id.as_deref(), token.as_deref()) => {
+                        let _ = socket.send(Message::Close(None)).await;
                         break;
                     }
-                }
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(broadcast::error::RecvError::Closed) => break,
+                    Ok(_) => continue,
+                    // Missed revocations could include this one: close, and let the client
+                    // reconnect on a token that still validates — or fail to.
+                    Err(_) => break,
+                },
             }
         }
     })
+}
+
+/// Whether a revocation closes the socket of `user_id` signed in with `token`.
+fn socket_revoked(r: &Revocation, user_id: Option<&str>, token: Option<&str>) -> bool {
+    user_id == Some(r.user_id.as_str()) && (r.keep.is_none() || r.keep.as_deref() != token)
 }
 
 /// Build the remote's ws(s) URL for the proxy, carrying the session token in the
@@ -8058,7 +8475,12 @@ mod tests {
     async fn health_returns_ok() {
         let app = build_router(test_state().await);
         let res = app
-            .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::get("/api/health")
+                    .header("host", "127.0.0.1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
@@ -8070,6 +8492,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::get("/api/auth/first-run")
+                    .header("host", "127.0.0.1")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -8206,6 +8629,7 @@ mod tests {
         let res = app
             .oneshot(
                 Request::get("/api/capabilities")
+                    .header("host", "127.0.0.1")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -8296,7 +8720,12 @@ mod tests {
     async fn no_sessions_initially() {
         let app = build_router(test_state().await);
         let res = app
-            .oneshot(Request::get("/api/terminal").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::get("/api/terminal")
+                    .header("host", "127.0.0.1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
