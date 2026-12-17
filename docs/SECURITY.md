@@ -306,6 +306,10 @@ deployed instance the server is what opens the connection. `allow_quick_ssh` is 
 default; a saved target gets through by proving where it came from — the collection item
 it was decrypted from, checked against this caller's membership.
 
+The proof is membership, not provenance: a member who may create collections can make one,
+add any host to it and present that item. `allow_quick_ssh = false` is a boundary only on an
+instance where `collection_policy.allowCreate` is also false.
+
 Four routes take a host from the caller: a session, a one-shot command, an agent probe,
 and a port forward. The check lived in the first, and the other three were each written
 from the shape of one that did not have it — so an instance with the setting off still

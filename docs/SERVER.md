@@ -312,8 +312,14 @@ point `RITE_CONFIG` at it, and they stop being something an administrator has to
 ```toml
 instance_name     = "Acme Corp"
 open_registration = false
-allow_quick_ssh   = false
 default_shell     = "bash"
+
+# Whether a member may connect to a host they type in (Quick SSH) rather than to a saved
+# machine of a collection they belong to. Off, a target has to prove it is a collection's
+# item — but a member who may create a collection can create one, add the host to it, and
+# present that as the proof. So `allow_quick_ssh = false` only holds together with
+# `[collection_policy] allowCreate = false` (collections made by the administrators).
+allow_quick_ssh   = false
 
 # What a terminal on this server opens, and whether a member may deviate. The console
 # offers only the shells this server has installed; `allow_shell_choice` is off by
