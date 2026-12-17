@@ -35,6 +35,8 @@ mod assets;
 mod client_addr;
 pub mod config;
 mod probe;
+#[cfg(test)]
+mod security_tests;
 mod sftp_api;
 mod tls_pin;
 pub use tls_pin::provider as crypto_provider;
@@ -1157,6 +1159,19 @@ async fn guard(State(state): State<ServerState>, mut req: Request, next: Next) -
             .into_response();
     }
 
+    // `/api/auth/*` is a LOCAL vault's master-password control plane: set it up, unlock,
+    // lock, change it — and `reset`, which wipes the database. On a shared server none of
+    // it belongs to anyone: `reset` wiped every account, after which `/api/server/bootstrap`
+    // made whoever asked next the administrator. Refused for everybody, before the session
+    // check, because the answer does not depend on who asks.
+    if is_api && state.accounts && is_local_vault_auth(&path) {
+        return (
+            StatusCode::GONE,
+            "this is a shared server; /api/auth/* is a local vault's own control plane",
+        )
+            .into_response();
+    }
+
     // Shared server (ADR 0010): a valid session is required, except for the
     // public auth endpoints (prelogin/login/bootstrap/logout/mode) and health.
     if is_api && state.accounts && !is_public_server_path(&path) && !is_ticket_fetch(&path) {
@@ -1263,6 +1278,12 @@ fn writes_the_multiplexer_control_plane(path: &str, method: &Method) -> bool {
     path.starts_with("/api/context") && method != Method::GET
 }
 
+/// The local vault's master-password routes (`/api/auth` and below). Segment-matched, so a
+/// route that merely begins like it is not swept in by accident.
+fn is_local_vault_auth(path: &str) -> bool {
+    path == "/api/auth" || path.starts_with("/api/auth/")
+}
+
 /// In a remote context, decide whether a `/api/terminal/*` request is handled by
 /// the LOCAL server (client-execute) rather than proxied (ADR 0011 §4):
 /// - `ssh` / `quick-ssh` creates open SSH locally from the client's network;
@@ -1306,6 +1327,12 @@ async fn served_locally(state: &ServerState, path: &str) -> bool {
     // `/api/admin/*` (see ADMIN_ROUTE_SETTINGS), which is where the console reads and
     // writes them, and a browser talks to its instance directly with no proxy in the path.
     if path == "/api/settings" || path.starts_with("/api/settings/") {
+        return true;
+    }
+    // The local vault's master password is THIS machine's. Proxied, an unlock or a reset
+    // meant for the desktop's own vault went to the instance — which refuses the whole
+    // family now, but a remote that predates that would have acted on it.
+    if is_local_vault_auth(path) {
         return true;
     }
     // Agent discovery is client-execute too (ADR 0011 §4): a desktop client probes from

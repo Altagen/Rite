@@ -11,6 +11,10 @@ single local vault. This guide covers self-hosting one.
 | unset | Single-context dev/test server, no login. Not for exposure. |
 | `1` | **Server mode**: real accounts, login, sessions, roles (admin/user). |
 
+In server mode a local vault's own routes answer `410 Gone` to everyone, administrators
+included: `/api/local/*` (its collections) and `/api/auth/*` (its master password — set up,
+unlock, lock, change, and `reset`, which wipes the database).
+
 Environment:
 
 | Variable | Meaning |
