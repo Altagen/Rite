@@ -1151,20 +1151,11 @@ async fn security_headers(State(state): State<ServerState>, req: Request, next: 
     );
     h.insert("X-Frame-Options", HeaderValue::from_static("DENY"));
     h.insert("Referrer-Policy", HeaderValue::from_static("no-referrer"));
-    // Strict CSP — the frontend is fully self-contained (ADR 0012 §5 hardening).
-    // Skipped in local desktop mode (`token` set) where the wry shell injects its
-    // init script; applied for shared servers and the browser.
-    if state.token.is_none() {
-        h.insert(
-            "Content-Security-Policy",
-            HeaderValue::from_static(
-                "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
-                 style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
-                 font-src 'self' data:; connect-src 'self'; object-src 'none'; \
-                 base-uri 'self'; frame-ancestors 'none'",
-            ),
-        );
-    }
+    // Strict CSP — the frontend is fully self-contained (ADR 0012 §5 hardening). The
+    // desktop window (`token` set) gets the same policy: the wry shell's init script is a
+    // user script, which a page's CSP does not govern, and its socket is named outright
+    // since WebKitGTK has not always matched a `ws:` URL against 'self'.
+    h.insert("Content-Security-Policy", content_security_policy(state.token.is_some()));
     if state.tls {
         h.insert(
             "Strict-Transport-Security",
@@ -1172,6 +1163,21 @@ async fn security_headers(State(state): State<ServerState>, req: Request, next: 
         );
     }
     res
+}
+
+/// The page's Content-Security-Policy, for a browser or for the desktop window.
+fn content_security_policy(desktop: bool) -> HeaderValue {
+    HeaderValue::from_static(if desktop {
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
+         style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
+         font-src 'self' data:; connect-src 'self' ws://127.0.0.1:*; object-src 'none'; \
+         base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+    } else {
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
+         style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
+         font-src 'self' data:; connect-src 'self'; object-src 'none'; \
+         base-uri 'self'; frame-ancestors 'none'"
+    })
 }
 
 /// Bind `addr`, report the bound port (useful when `addr` uses port 0), then

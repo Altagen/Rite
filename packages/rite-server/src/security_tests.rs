@@ -864,3 +864,39 @@ async fn an_old_roster_entry_is_checked_again_when_activated() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert!(state.remote_context().is_some());
 }
+
+/// The desktop window gets a strict CSP like a browser does; it used to get none, so a
+/// script injected into the page could load from anywhere and talk to anything.
+#[tokio::test]
+async fn the_desktop_window_is_served_a_strict_csp() {
+    for state in [
+        test_state().await,
+        test_state().await.with_token("launch-token"),
+    ] {
+        let desktop = state.token.is_some();
+        let res = build_router(state)
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .header("host", "127.0.0.1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let csp = res
+            .headers()
+            .get("Content-Security-Policy")
+            .unwrap_or_else(|| panic!("desktop={desktop}: no CSP"))
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(csp.contains("default-src 'self'"), "{csp}");
+        assert!(
+            csp.contains("script-src 'self' 'wasm-unsafe-eval';"),
+            "{csp}"
+        );
+        assert!(csp.contains("object-src 'none'"), "{csp}");
+        assert_eq!(csp.contains("ws://127.0.0.1:*"), desktop, "{csp}");
+    }
+}
