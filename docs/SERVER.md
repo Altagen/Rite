@@ -4,6 +4,8 @@
 WebSocket + frontend as the desktop client, but with **accounts** instead of a
 single local vault. This guide covers self-hosting one.
 
+Upgrading an instance: [UPGRADING.md](UPGRADING.md).
+
 ## Modes
 
 | `RITE_ACCOUNTS` | Behaviour |

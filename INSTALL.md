@@ -1,7 +1,8 @@
 # Installing RITE
 
 What a release ships, and how to run it. Building from source is in the
-[README](./README.md); running an instance for a team is in [docs/SERVER.md](docs/SERVER.md).
+[README](./README.md); running an instance for a team is in [docs/SERVER.md](docs/SERVER.md);
+moving from an earlier release is in [docs/UPGRADING.md](docs/UPGRADING.md).
 
 ## What a release contains
 
