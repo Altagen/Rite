@@ -696,3 +696,96 @@ async fn a_reset_disabled_or_deleted_account_keeps_nothing_open() {
     }
     assert!(still_valid(&state, &admin).await);
 }
+
+/// The signup limiter's map has a ceiling: a new address sweeps every expired window,
+/// then evicts the oldest live one if it must, and the map never passes the cap.
+#[test]
+fn the_signup_limiter_stops_growing() {
+    let rl = RegisterLimiter::default();
+    let now = std::time::Instant::now();
+    {
+        let mut map = rl.inner.lock().unwrap();
+        let old = now - RegisterLimiter::WINDOW * 2;
+        map.insert("expired-1".into(), (1, old));
+        map.insert("expired-2".into(), (1, old));
+        for n in 0..RegisterLimiter::MAX_TRACKED - 2 {
+            map.insert(format!("live-{n}"), (1, now));
+        }
+    }
+    rl.check_and_record("newcomer");
+    {
+        let map = rl.inner.lock().unwrap();
+        assert!(!map.contains_key("expired-1") && !map.contains_key("expired-2"));
+        assert_eq!(
+            map.len(),
+            RegisterLimiter::MAX_TRACKED - 1,
+            "every expired window went, and no live one"
+        );
+    }
+    for n in 0..100 {
+        rl.check_and_record(&format!("flood-{n}"));
+        assert!(rl.inner.lock().unwrap().len() <= RegisterLimiter::MAX_TRACKED);
+    }
+}
+
+/// A signup from a fresh address in the same IPv6 /64 is the same client.
+#[tokio::test]
+async fn an_ipv6_64_shares_one_signup_budget() {
+    let app = build_router(test_state().await.with_accounts());
+    let signup = |peer: String| {
+        let app = app.clone();
+        async move {
+            let mut req = Request::builder()
+                .method(Method::POST)
+                .uri("/api/server/register")
+                .header("host", "127.0.0.1")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"username":"","salt":"","params":{"mem":1,"iter":1,"par":1},"authHash":"","masterSalt":"","protectedUserKey":"","publicKey":"","protectedPrivateKey":""}"#,
+                ))
+                .unwrap();
+            req.extensions_mut()
+                .insert(axum::extract::ConnectInfo::<std::net::SocketAddr>(
+                    format!("[{peer}]:40000").parse().unwrap(),
+                ));
+            app.oneshot(req).await.unwrap().status()
+        }
+    };
+    for n in 0..RegisterLimiter::MAX {
+        assert_ne!(
+            signup(format!("2001:db8:1:2::{n:x}")).await,
+            StatusCode::TOO_MANY_REQUESTS
+        );
+    }
+    assert_eq!(
+        signup("2001:db8:1:2:dead:beef:0:1".into()).await,
+        StatusCode::TOO_MANY_REQUESTS,
+        "a new address in the same /64 is the same budget"
+    );
+    assert_ne!(
+        signup("2001:db8:1:3::1".into()).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+}
+
+/// `trusted_proxies` is parsed once, when the configuration is applied.
+#[tokio::test]
+async fn the_trusted_proxies_are_parsed_once_at_start() {
+    let cfg = config::InstanceConfig::load_from(
+        None,
+        &[(
+            "RITE__trusted_proxies".to_string(),
+            "10.0.0.0/8".to_string(),
+        )],
+    )
+    .unwrap();
+    let state = test_state().await.with_config(cfg);
+    let mut h = HeaderMap::new();
+    h.insert("x-forwarded-for", "203.0.113.7".parse().unwrap());
+    assert_eq!(
+        state
+            .trusted_proxies
+            .client_key(Some("10.0.0.2".parse().unwrap()), &h),
+        "203.0.113.7"
+    );
+}

@@ -37,18 +37,32 @@ impl Range {
             Some((a, p)) => (a, Some(p)),
             None => (text, None),
         };
-        let Ok(addr) = addr.parse::<IpAddr>() else {
+        let Ok(written) = addr.parse::<IpAddr>() else {
             bail!("`{text}` is not an address or a range (e.g. 10.0.0.0/8, 127.0.0.1)");
         };
-        let addr = addr.to_canonical();
-        let max = if addr.is_ipv4() { 32 } else { 128 };
+        let addr = written.to_canonical();
+        // An IPv4-mapped IPv6 range (`::ffff:10.0.0.0/104`) is matched as the IPv4 range it
+        // maps, so its prefix counts from the 96 bits of the mapping. It used to be checked
+        // against 32 and refused with "0 to 32", a range no such prefix can be written in.
+        let mapped = written.is_ipv6() && addr.is_ipv4();
+        let (min, max) = if mapped {
+            (96, 128)
+        } else if addr.is_ipv4() {
+            (0, 32)
+        } else {
+            (0, 128)
+        };
         let prefix = match prefix {
             None => max,
             Some(p) => match p.parse::<u8>() {
-                Ok(n) if n <= max => n,
+                Ok(n) if (min..=max).contains(&n) => n,
+                _ if mapped => {
+                    bail!("`{text}`: an IPv4-mapped range takes a prefix of 96 to 128")
+                }
                 _ => bail!("`{text}`: the prefix must be 0 to {max}"),
             },
         };
+        let prefix = if mapped { prefix - 96 } else { prefix };
         Ok(Self { addr, prefix })
     }
 
@@ -141,12 +155,26 @@ impl TrustedProxies {
         Some(nearest)
     }
 
-    /// A rate-limit key for a request: the client's address, or one shared bucket when
-    /// there is no address to go on.
+    /// A rate-limit key for a request: the client's network ([`rate_key`]), or one shared
+    /// bucket when there is no address to go on.
     pub(crate) fn client_key(&self, peer: Option<IpAddr>, headers: &HeaderMap) -> String {
         self.client_ip(peer, headers)
-            .map(|ip| ip.to_string())
+            .map(rate_key)
             .unwrap_or_else(|| "global".to_string())
+    }
+}
+
+/// The unit a rate limit counts: an IPv4 address, or an IPv6 /64.
+///
+/// One IPv6 subscriber is routinely handed a whole /64, so keyed on the full address every
+/// request could come from a fresh one and never meet the cap.
+pub(crate) fn rate_key(ip: IpAddr) -> String {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => {
+            let net = u128::from(v6) & (u128::MAX << 64);
+            format!("{}/64", std::net::Ipv6Addr::from(net))
+        }
     }
 }
 
@@ -259,6 +287,34 @@ mod tests {
             let err = TrustedProxies::parse(&[bad.to_string()]).unwrap_err();
             assert!(err.to_string().contains(bad.trim()), "{bad}: {err}");
         }
+    }
+
+    #[test]
+    fn an_ipv6_client_is_counted_by_its_64() {
+        let none = TrustedProxies::default();
+        let key = |a: &str| none.client_key(ip(a), &HeaderMap::new());
+        assert_eq!(key("2001:db8:1:2::1"), "2001:db8:1:2::/64");
+        assert_eq!(key("2001:db8:1:2:ffff:ffff:ffff:ffff"), "2001:db8:1:2::/64");
+        assert_ne!(key("2001:db8:1:3::1"), key("2001:db8:1:2::1"));
+        assert_eq!(key("198.51.100.4"), "198.51.100.4");
+        assert_ne!(
+            key("198.51.100.5"),
+            key("198.51.100.4"),
+            "IPv4 is per address"
+        );
+        assert_eq!(key("::ffff:198.51.100.4"), "198.51.100.4");
+    }
+
+    #[test]
+    fn a_mapped_ipv6_range_is_its_ipv4_range() {
+        let p = proxies(&["::ffff:10.0.0.0/104"]);
+        assert!(p.trusts("10.9.9.9".parse().unwrap()));
+        assert!(!p.trusts("11.0.0.1".parse().unwrap()));
+        assert!(proxies(&["::ffff:127.0.0.1"]).trusts("127.0.0.1".parse().unwrap()));
+        let err = TrustedProxies::parse(&["::ffff:10.0.0.0/8".to_string()])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("96 to 128"), "{err}");
     }
 
     #[test]

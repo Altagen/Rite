@@ -262,16 +262,17 @@ by TOFU instead.
 ### The client's address behind a proxy
 
 The sign-up cap (ten attempts per ten minutes, invitations included) counts per client
-address. Behind a proxy the connection comes from the proxy, and the client's address
+address: an IPv4 address, or an IPv6 /64, since one IPv6 subscriber is usually handed a
+whole /64. Behind a proxy the connection comes from the proxy, and the client's address
 arrives in `X-Forwarded-For` — a header any client can also write. So rite-server reads
 it only from a peer it was told to trust:
 
 ```toml
-trusted_proxies = ["172.16.0.0/12"]   # addresses or CIDR ranges
+trusted_proxies = ["127.0.0.1"]   # addresses or CIDR ranges: a proxy on the same host
 ```
 
 ```bash
-RITE__trusted_proxies=172.16.0.0/12,127.0.0.1
+RITE__trusted_proxies=172.16.142.0/24   # the network deploy/compose.caddy.yml declares
 ```
 
 With a trusted peer, the client is the right-most `X-Forwarded-For` entry that is not
@@ -282,7 +283,8 @@ an undeclared proxy shares the proxy's single budget.
 Declare the address the proxy connects FROM, and nothing wider than the network only the
 proxy can reach. A proxy on the same host is `127.0.0.1`. Caddy, and nginx with the line
 above, both put the address they saw at the right end of the header, which is what this
-reads. The setting takes effect at start-up.
+reads. The setting takes effect at start-up. An IPv4-mapped IPv6 range is accepted as the
+IPv4 range it maps: `::ffff:10.0.0.0/104` is `10.0.0.0/8`.
 
 `deploy/compose.caddy.yml` does this already: its network has the fixed subnet
 `172.16.142.0/24`, only Caddy and rite-server are on it, and `RITE__trusted_proxies` is
@@ -341,7 +343,7 @@ ssh_connect_timeout = 20
 # Which peers may name the client in X-Forwarded-For — see "The client's address
 # behind a proxy" above. Empty by default: nothing is trusted. Read at start-up.
 # Only behind a proxy, and only the network the proxy connects from.
-# trusted_proxies = ["172.16.0.0/12"]
+# trusted_proxies = ["127.0.0.1"]
 
 # What may rest in a member's own vault (ADR 0024). One switch over every secret a
 # record can keep — an SSH password, a key passphrase, a carried key — because

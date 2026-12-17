@@ -85,6 +85,8 @@ pub struct ServerState {
     login_limiter: Arc<LoginLimiter>,
     /// Self-service signup rate limiter (anti-abuse on /api/server/register).
     register_limiter: Arc<RegisterLimiter>,
+    /// `trusted_proxies`, parsed once from the configuration rather than per request.
+    trusted_proxies: Arc<client_addr::TrustedProxies>,
     /// True when rite-server terminates TLS itself (adds HSTS). Behind a reverse
     /// proxy this stays false and the proxy owns HSTS.
     pub tls: bool,
@@ -350,12 +352,31 @@ struct RegisterLimiter {
 impl RegisterLimiter {
     const MAX: u32 = 10;
     const WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
+    /// Above this many tracked client keys, a new one makes room (`check_and_record`).
+    const MAX_TRACKED: usize = 10_000;
 
     /// Records one attempt for `key`. Returns `Some(retry_after_secs)` if the key is already at the
     /// limit for the current window (the caller should 429), else `None`.
     fn check_and_record(&self, key: &str) -> Option<u64> {
         let now = std::time::Instant::now();
         let mut map = self.inner.lock().unwrap();
+        // A new key makes room first, like `LoginLimiter`: the keys are addresses off
+        // unauthenticated requests, so without this the map grows for as long as someone
+        // keeps sending from new ones. Expired windows go first; if that is not enough,
+        // the oldest window does, which is the one closest to expiring anyway.
+        if !map.contains_key(key) && map.len() >= Self::MAX_TRACKED {
+            map.retain(|_, (_, start)| now.duration_since(*start) <= Self::WINDOW);
+            while map.len() >= Self::MAX_TRACKED {
+                let Some(oldest) = map
+                    .iter()
+                    .min_by_key(|(_, (_, start))| *start)
+                    .map(|(k, _)| k.clone())
+                else {
+                    break;
+                };
+                map.remove(&oldest);
+            }
+        }
         let e = map.entry(key.to_string()).or_insert((0, now));
         if now.duration_since(e.1) > Self::WINDOW {
             *e = (0, now);
@@ -408,6 +429,9 @@ impl ServerState {
             .use_preconfigured_tls((*tls_config).clone())
             .build()
             .map_err(|e| anyhow::anyhow!("build http client: {e}"))?;
+        let loaded = config::InstanceConfig::load()?;
+        Self::apply_core_settings(&loaded);
+        let trusted_proxies = Arc::new(Self::trusted_proxies_of(&loaded));
         Ok(Self {
             db,
             auth,
@@ -417,16 +441,13 @@ impl ServerState {
             token: None,
             accounts: false,
             local_disk: false,
-            config: {
-                let loaded = config::InstanceConfig::load()?;
-                Self::apply_core_settings(&loaded);
-                Arc::new(loaded)
-            },
+            config: Arc::new(loaded),
             serve_admin: env_flag("RITE_SERVE_ADMIN", true),
             serve_webui: env_flag("RITE_SERVE_WEBUI", true),
             host_key: None,
             login_limiter: Arc::new(LoginLimiter::default()),
             register_limiter: Arc::new(RegisterLimiter::default()),
+            trusted_proxies,
             tls: false,
             context: Arc::new(std::sync::Mutex::new(ActiveContext::Local)),
             remote_token: Arc::new(std::sync::Mutex::new(None)),
@@ -446,7 +467,13 @@ impl ServerState {
     pub fn with_config(mut self, config: config::InstanceConfig) -> Self {
         Self::apply_core_settings(&config);
         self.config = Arc::new(config);
+        self.trusted_proxies = Arc::new(Self::trusted_proxies_of(&self.config));
         self
+    }
+
+    /// The declared proxies, from a configuration the loader has already validated.
+    fn trusted_proxies_of(config: &config::InstanceConfig) -> client_addr::TrustedProxies {
+        client_addr::TrustedProxies::from_config(config.get("trusted_proxies"))
     }
 
     /// Settings `rite-core` reads without a request to hang them off.
@@ -2708,7 +2735,8 @@ async fn server_register(
     // Anti-abuse: cap self-service signups per client address — the peer, or the hop a declared
     // proxy forwarded (ADR 0026). Counts every attempt (incl. failed/duplicate) so it also blunts
     // enumeration probing.
-    let client = client_addr::TrustedProxies::from_config(state.config.get("trusted_proxies"))
+    let client = state
+        .trusted_proxies
         .client_key(peer_ip(&extensions), &headers);
     if let Some(retry) = state.register_limiter.check_and_record(&client) {
         return Ok((
