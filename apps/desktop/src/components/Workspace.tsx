@@ -1713,14 +1713,19 @@ export function Workspace({
      */
     inheritCwdFrom?: string,
   ): Promise<TerminalSession> => {
-    // In a server context the shell is the instance's (`defaultShell`), so ask for
-    // nothing and let the server use it: sending one made the administrator's choice
-    // advisory, and the server would spawn whatever path it was handed.
-    const shellToUse = isServerCtx ? serverShell : settings.defaultShell;
-    const sessionId = await Backend.Terminal.connectLocalTerminal(
-      isServerCtx ? (serverShellChoiceList.length > 0 ? serverShell : undefined) : shellToUse,
-      { inheritCwdFrom },
-    );
+    // The same rule as the "+" (`handleNewLocalTerminal`): a browser on an instance names
+    // what the instance offers, anything else runs here and names this machine's shell.
+    // Keyed on the context alone, a desktop in a server context sent the instance's
+    // `defaultShell` to its own `/api/terminal/local`, which spawned that path here.
+    const sent = shellToStart({
+      runsHere: isNativeShell(),
+      serverContext: isServerCtx,
+      localDefault: settings.defaultShell,
+      instanceDefault: serverShell,
+      instanceOffers: serverShellChoiceList,
+    });
+    const shellToUse = sent ?? serverShell ?? settings.defaultShell;
+    const sessionId = await Backend.Terminal.connectLocalTerminal(sent, { inheritCwdFrom });
     const shellName = shellToUse.split('/').pop() || 'shell';
     return {
       id: sessionId,

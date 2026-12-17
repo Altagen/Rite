@@ -1463,6 +1463,14 @@ async fn served_locally(state: &ServerState, path: &str) -> bool {
     if is_local_vault_auth(path) {
         return true;
     }
+    // The layouts file, the marks and the snippets of `/api/{layouts,marks,snippets}` are
+    // this machine's: its file, its vault. An account keeps its own at `/api/user/*`,
+    // which stays proxied. Proxied, a remote answering `accounts: false` in its mode
+    // supplied the "file" the client then opened at start-up, each pane's command run in a
+    // terminal on this machine.
+    if path == "/api/layouts" || path == "/api/marks" || path == "/api/snippets" {
+        return true;
+    }
     // This machine's SSH config and SSH agent are read where they are: a shared server
     // refuses both, and proxied, the desktop would have asked the instance about its own.
     if path.starts_with("/api/ssh-config/") || path == "/api/ssh/agent-identities" {
@@ -5728,6 +5736,21 @@ const KNOWN_SHELL_PATHS: &[&str] = &[
     "/usr/local/bin/zsh",
 ];
 
+/// Whether a local server (no accounts) runs `asked` as a terminal's shell: one of the
+/// paths it offers, or a line of `etc_shells` (the text of `/etc/shells`). An absolute path
+/// either way, so a name cannot be resolved against whatever `PATH` the server inherited.
+fn local_shell_admitted(asked: &str, etc_shells: &str) -> bool {
+    if !asked.starts_with('/') {
+        return false;
+    }
+    KNOWN_SHELL_PATHS.contains(&asked)
+        || etc_shells
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with('#'))
+            .any(|l| l == asked)
+}
+
 async fn installed_shells(Json(req): Json<ShellsReq>) -> Json<Vec<String>> {
     Json(
         req.shells
@@ -5926,7 +5949,25 @@ async fn create_local(
     let shell = if state.accounts {
         Some(chosen_shell_path(&state, req.shell.as_deref()).await?)
     } else {
-        req.shell
+        // This machine's own shell, but a shell: one this server offers or one the system
+        // lists as a login shell. A desktop in a server context used to forward the
+        // instance's `defaultShell` here, and any program that existed was spawned.
+        match req.shell {
+            Some(asked) => {
+                let listed = tokio::fs::read_to_string("/etc/shells")
+                    .await
+                    .unwrap_or_default();
+                if !local_shell_admitted(&asked, &listed) {
+                    return Ok((
+                        StatusCode::BAD_REQUEST,
+                        format!("{asked} is not a shell on this machine (see /etc/shells)"),
+                    )
+                        .into_response());
+                }
+                Some(asked)
+            }
+            None => None,
+        }
     };
     // Only a session the caller owns may be inherited from. Without this check, any
     // member of a shared instance could open a shell in another member's directory —
@@ -8030,6 +8071,17 @@ mod tests {
         // Not a prefix match on the word: a different route that merely starts with it
         // stays whatever it was.
         assert!(!local("/api/settings-of-the-instance").await);
+
+        // This machine's layouts file, marks and snippets: a remote must not supply the
+        // workspace whose pane commands run here. An account's own stay the instance's.
+        assert!(
+            local("/api/layouts").await,
+            "the layouts file is this machine's"
+        );
+        assert!(local("/api/marks").await);
+        assert!(local("/api/snippets").await);
+        assert!(!local("/api/user/layouts").await);
+        assert!(!local("/api/user/snippets").await);
     }
 
     /// A keyboard-interactive challenge raised by a connection this client opened in a

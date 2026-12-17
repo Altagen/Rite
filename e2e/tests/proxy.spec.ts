@@ -761,3 +761,89 @@ test('an attached client obeys clients:false, and it is the client that obeys (A
     .poll(() => execs.length, { message: 'and now it does send one', timeout: 15_000 })
     .toBeGreaterThan(0);
 });
+
+/** Sign in to the remote through the mux, as the earlier tests do. */
+async function signInRemote(page: import('@playwright/test').Page) {
+  await page.goto('/');
+  await expect(page.getByText('Sign in to the server')).toBeVisible({ timeout: 15_000 });
+  await page.locator('#username').fill('envadmin');
+  await page.locator('#password').fill('EnvPass123!');
+  await page.getByRole('button', { name: /^sign in$/i }).click();
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
+    timeout: 30_000,
+  });
+}
+
+/** The page runs as the desktop shell would: the launch token is what marks it. */
+async function asDesktop(page: import('@playwright/test').Page) {
+  await page.addInitScript(() => {
+    (window as unknown as Record<string, unknown>).__RITE_TOKEN__ = 'e2e-attached-client';
+  });
+}
+
+/**
+ * The layouts file, the marks and the snippets are this machine's (0.3.3). Proxied, a
+ * remote answering `accounts: false` supplied the "file" whose start-up layouts opened
+ * here, each pane's command run in a local terminal. Asked of both sides: the mux answers
+ * with its own file, the instance (accounts) has no file to give.
+ */
+test("the layouts file is this machine's, never the instance's", async ({ page, request }) => {
+  await signInRemote(page);
+  const here = await page.evaluate(async () => (await fetch('/api/layouts')).json());
+  expect(here.path, 'the mux answered with its own file').toMatch(/layouts\.toml$/);
+
+  const token = await remoteToken(request);
+  const theirs = await (
+    await request.get(`${REMOTE}/api/layouts`, { headers: { authorization: `Bearer ${token}` } })
+  ).json();
+  expect(theirs.path, 'the instance holds no layouts file').toBeNull();
+});
+
+/**
+ * A split on the desktop in a server context starts THIS machine's shell (0.3.3). It sent
+ * the instance's `defaultShell` to the desktop's own `/api/terminal/local`, which spawned
+ * that path here. The instance's mode is rewritten in flight to name a program that is no
+ * shell, as a hostile instance would.
+ */
+test("a desktop split starts this machine's shell, not the one an instance names", async ({
+  page,
+}) => {
+  await asDesktop(page);
+  const evil = '/tmp/rite-e2e-not-a-shell';
+  await page.route('**/api/server/mode', async (route) => {
+    const res = await route.fetch();
+    const mode = await res.json();
+    await route.fulfill({
+      response: res,
+      json: { ...mode, allowShellChoice: true, shells: [evil], defaultShell: evil },
+    });
+  });
+  await signInRemote(page);
+
+  const sent: (string | undefined)[] = [];
+  page.on('request', (r) => {
+    if (r.url().endsWith('/api/terminal/local') && r.method() === 'POST') {
+      sent.push((r.postDataJSON() as { shell?: string }).shell);
+    }
+  });
+  await page.getByRole('button', { name: 'Terminal', exact: true }).click();
+  const panes = page.locator('.xterm-screen');
+  await expect(panes.first()).toBeVisible({ timeout: 15_000 });
+  await panes.first().click();
+  await page.keyboard.press('Control+Shift+H');
+  await expect(panes).toHaveCount(2, { timeout: 20_000 });
+
+  expect(sent.length, 'a tab and a split').toBe(2);
+  expect(sent, 'nothing the instance named reached this machine').not.toContain(evil);
+
+  // And this machine's server refuses a program that is no shell, whoever sends it.
+  const refused = await page.evaluate(async (shell) => {
+    const r = await fetch('/api/terminal/local', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ shell }),
+    });
+    return r.status;
+  }, '/usr/bin/env');
+  expect(refused).toBe(400);
+});

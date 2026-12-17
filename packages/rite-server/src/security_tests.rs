@@ -256,6 +256,34 @@ async fn a_local_vault_opens_its_own_shell_and_hook() {
     assert!(served_locally(&state, "/api/terminal/preconnect").await);
 }
 
+/// A local server's terminal runs a shell, not any program a caller names: a desktop in a
+/// server context forwarded the instance's `defaultShell` to its own `/api/terminal/local`.
+#[tokio::test]
+async fn a_local_terminal_runs_a_shell_and_nothing_else() {
+    let etc = "# comment\n/bin/sh\n/opt/custom/bin/myshell\n";
+    assert!(local_shell_admitted("/bin/sh", etc));
+    assert!(local_shell_admitted("/usr/bin/zsh", ""), "an offered path");
+    assert!(
+        local_shell_admitted("/opt/custom/bin/myshell", etc),
+        "a listed login shell"
+    );
+    assert!(!local_shell_admitted("/usr/bin/env", etc));
+    assert!(!local_shell_admitted("/tmp/evil", etc));
+    assert!(!local_shell_admitted("# comment", etc));
+    assert!(
+        !local_shell_admitted("sh", "sh\n"),
+        "a name is resolved by no PATH"
+    );
+
+    let app = build_router(test_state().await);
+    for asked in ["/usr/bin/env", "/tmp/evil", "env"] {
+        let body = json!({ "shell": asked }).to_string();
+        let (status, why) = call(&app, Method::POST, "/api/terminal/local", None, &body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{asked}: {why}");
+        assert!(why.contains("/etc/shells"), "{why}");
+    }
+}
+
 /// One request from `host`, with no session.
 async fn from_host(app: &Router, host: &str) -> StatusCode {
     let req = Request::builder()
