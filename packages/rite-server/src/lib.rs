@@ -116,7 +116,23 @@ pub struct ServerState {
     /// Port forward → who opened it, and the collection its machine came from (accounts
     /// mode only). Read by `may_manage_forward`, which decides who lists and stops it.
     forward_owners: Arc<std::sync::Mutex<HashMap<String, ForwardOwner>>>,
+    /// Accounts whose sessions were just revoked, so their live `/ws` sockets close too
+    /// (`revoke_live`). A socket is bound to a token the database no longer holds, and
+    /// nothing else would ever re-check it.
+    revocations: broadcast::Sender<Revocation>,
 }
+
+/// One account's sessions revoked, except the one whose token is `keep`.
+#[derive(Clone, Debug)]
+struct Revocation {
+    user_id: String,
+    keep: Option<String>,
+}
+
+/// The bearer token a request was authenticated with (accounts mode), so `/ws` knows which
+/// session it rides on.
+#[derive(Clone)]
+struct SessionToken(String);
 
 /// Who opened a forward, and from which collection's machine when it proved one.
 #[derive(Clone, Debug)]
@@ -421,6 +437,7 @@ impl ServerState {
             session_owners: Arc::new(std::sync::Mutex::new(HashMap::new())),
             probe_throttle: Arc::new(std::sync::Mutex::new(HashMap::new())),
             forward_owners: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            revocations: broadcast::channel(64).0,
             kbd_challenges: Arc::new(std::sync::Mutex::new(HashMap::new())),
         })
     }
@@ -623,6 +640,48 @@ impl ServerState {
                 },
             );
         }
+    }
+
+    /// Revoke an account's sessions in the database and everything live they opened:
+    /// its `/ws` sockets, its terminals and its forwards. `keep` is the caller's own token
+    /// on a self-service password change, whose socket and work stay.
+    ///
+    /// Terminals and forwards are the account's, not a session's, so they go only when
+    /// everything goes (`keep` is `None`): a disabled, deleted or reset account.
+    async fn revoke_live(&self, user_id: &str, keep: Option<&str>) -> Result<(), AppError> {
+        server_auth::revoke_user_sessions(self.db.pool(), user_id, keep).await?;
+        let _ = self.revocations.send(Revocation {
+            user_id: user_id.to_string(),
+            keep: keep.map(str::to_string),
+        });
+        if keep.is_some() {
+            return Ok(());
+        }
+        let terminals: Vec<String> = self
+            .session_owners
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, owner)| owner.as_str() == user_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in terminals {
+            let _ = self.sessions.close_session(&id).await;
+            self.forget_session(&id);
+        }
+        let forwards: Vec<String> = self
+            .forward_owners
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, owner)| owner.user_id == user_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in forwards {
+            let _ = self.sessions.stop_forward(&id).await;
+            self.forward_owners.lock().unwrap().remove(&id);
+        }
+        Ok(())
     }
 
     /// Drop a closed session's ownership record.
@@ -1258,6 +1317,9 @@ async fn guard(State(state): State<ServerState>, mut req: Request, next: Next) -
                 .into_response();
         }
         req.extensions_mut().insert(Arc::new(user));
+        if let Some(token) = extract_token(&req) {
+            req.extensions_mut().insert(SessionToken(token));
+        }
     }
 
     // Multiplexer (ADR 0012): when a remote context is active, proxy /api/* to it
@@ -2946,6 +3008,7 @@ struct ChangePasswordReq {
 async fn change_password(
     State(state): State<ServerState>,
     Extension(user): Extension<Arc<User>>,
+    token: Option<Extension<SessionToken>>,
     Json(req): Json<ChangePasswordReq>,
 ) -> Result<Response, AppError> {
     let salt = server_auth::parse_hex_salt(&req.salt)?;
@@ -2967,6 +3030,13 @@ async fn change_password(
         )
         .await?
         {
+            // A new password ends every OTHER session: one that knew the old password, or
+            // stole a token, does not outlive the change. The caller's own carries on.
+            let keep = token.map(|Extension(SessionToken(t))| t);
+            match keep {
+                Some(keep) => state.revoke_live(&user.id, Some(&keep)).await?,
+                None => state.revoke_live(&user.id, None).await?,
+            }
             StatusCode::NO_CONTENT.into_response()
         } else {
             StatusCode::NOT_FOUND.into_response()
@@ -3139,6 +3209,9 @@ async fn admin_set_status(
             .into_response());
     }
     let ok = server_auth::set_user_status(state.db.pool(), &id, &req.status).await?;
+    if ok && req.status != "active" {
+        state.revoke_live(&id, None).await?;
+    }
     Ok(if ok {
         StatusCode::NO_CONTENT.into_response()
     } else {
@@ -3264,6 +3337,9 @@ async fn admin_reset_user(
         return Ok((StatusCode::NOT_FOUND, "unknown user").into_response());
     }
     coll::wipe_user_sharing(state.db.pool(), &id).await?;
+    // The account's credentials are the admin's temporary ones now: nothing signed in
+    // under the old ones stays, live or stored.
+    state.revoke_live(&id, None).await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -3290,6 +3366,9 @@ async fn admin_delete_user(
             .into_response());
     }
     let ok = server_auth::delete_user(state.db.pool(), &id).await?;
+    if ok {
+        state.revoke_live(&id, None).await?;
+    }
     Ok(if ok {
         StatusCode::NO_CONTENT.into_response()
     } else {
@@ -7147,6 +7226,7 @@ async fn close(
 async fn ws_handler(
     State(state): State<ServerState>,
     user: Option<Extension<Arc<User>>>,
+    token: Option<Extension<SessionToken>>,
     ws: WebSocketUpgrade,
 ) -> Response {
     // Multiplexer (ADR 0012 / 0011 §4): when a remote context is active, merge the
@@ -7169,22 +7249,43 @@ async fn ws_handler(
     let accounts = state.accounts;
     let owners = state.session_owners.clone();
     let user_id = as_user(&user).map(|u| u.id.clone());
+    let token = token.map(|Extension(SessionToken(t))| t);
     let mut rx = state.events_tx.subscribe();
+    let mut revoked = state.revocations.subscribe();
     ws.on_upgrade(move |mut socket| async move {
         loop {
-            match rx.recv().await {
-                Ok(msg) => {
-                    if event_visible_to(accounts, &owners, user_id.as_deref(), &msg)
-                        && socket.send(Message::Text(msg.into())).await.is_err()
-                    {
+            tokio::select! {
+                event = rx.recv() => match event {
+                    Ok(msg) => {
+                        if event_visible_to(accounts, &owners, user_id.as_deref(), &msg)
+                            && socket.send(Message::Text(msg.into())).await.is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                },
+                // The session this socket rides on was revoked: close it, rather than keep
+                // streaming to a token the database no longer holds.
+                revocation = revoked.recv() => match revocation {
+                    Ok(r) if socket_revoked(&r, user_id.as_deref(), token.as_deref()) => {
+                        let _ = socket.send(Message::Close(None)).await;
                         break;
                     }
-                }
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(broadcast::error::RecvError::Closed) => break,
+                    Ok(_) => continue,
+                    // Missed revocations could include this one: close, and let the client
+                    // reconnect on a token that still validates — or fail to.
+                    Err(_) => break,
+                },
             }
         }
     })
+}
+
+/// Whether a revocation closes the socket of `user_id` signed in with `token`.
+fn socket_revoked(r: &Revocation, user_id: Option<&str>, token: Option<&str>) -> bool {
+    user_id == Some(r.user_id.as_str()) && (r.keep.is_none() || r.keep.as_deref() != token)
 }
 
 /// Build the remote's ws(s) URL for the proxy, carrying the session token in the

@@ -561,3 +561,138 @@ async fn a_shared_server_lends_nobody_its_ssh_agent() {
         assert!(why.contains("agent"), "{why}");
     }
 }
+
+/// A password body the server accepts: fresh credentials, client-derived.
+fn new_credentials() -> String {
+    json!({
+        "salt": "01".repeat(16),
+        "params": { "mem": 19456, "iter": 2, "par": 1 },
+        "authHash": "new-hash",
+        "masterSalt": "02".repeat(16),
+        "protectedUserKey": "v1.iv.ct",
+        "publicKey": "00",
+        "protectedPrivateKey": "v1.iv.ct",
+    })
+    .to_string()
+}
+
+async fn still_valid(state: &ServerState, token: &str) -> bool {
+    server_auth::validate_session(state.db.pool(), token)
+        .await
+        .unwrap()
+        .is_some()
+}
+
+/// A second session for an existing account.
+async fn another_session(state: &ServerState, user: &User) -> String {
+    server_auth::create_session(state.db.pool(), &user.id)
+        .await
+        .unwrap()
+}
+
+/// Changing one's own password ends every OTHER session of the account; the caller's own
+/// carries on, and no other account is touched.
+#[tokio::test]
+async fn a_new_password_ends_the_other_sessions() {
+    let state = test_state().await.with_accounts();
+    let (alice, here) = signed_in(&state, "alice", Role::User).await;
+    let elsewhere = another_session(&state, &alice).await;
+    let (_, bob) = signed_in(&state, "bob", Role::User).await;
+    let mut revoked = state.revocations.subscribe();
+    let app = build_router(state.clone());
+
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/server/change-password",
+        Some(&here),
+        &new_credentials(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(
+        still_valid(&state, &here).await,
+        "the caller's own session stays"
+    );
+    assert!(!still_valid(&state, &elsewhere).await, "another one ends");
+    assert!(
+        still_valid(&state, &bob).await,
+        "another account is untouched"
+    );
+
+    // The live sockets follow: the other session's closes, the caller's does not.
+    let r = revoked.try_recv().expect("a revocation is announced");
+    assert!(socket_revoked(&r, Some(&alice.id), Some(&elsewhere)));
+    assert!(!socket_revoked(&r, Some(&alice.id), Some(&here)));
+    assert!(!socket_revoked(&r, Some("bob-id"), Some(&elsewhere)));
+}
+
+/// An administrator's reset, a disabled account and a deleted one end everything the
+/// account had open: sessions, sockets, terminals, forwards.
+#[tokio::test]
+async fn a_reset_disabled_or_deleted_account_keeps_nothing_open() {
+    let state = test_state().await.with_accounts();
+    let (_, admin) = signed_in(&state, "admin", Role::Admin).await;
+    let app = build_router(state.clone());
+
+    for action in ["reset", "disable", "delete"] {
+        let (user, token) = signed_in(&state, &format!("member-{action}"), Role::User).await;
+        let other = another_session(&state, &user).await;
+        let terminal = state
+            .sessions
+            .create_local_session(
+                state.events_sink(),
+                Some("/bin/sh".into()),
+                LocalStart::Wherever,
+            )
+            .await
+            .unwrap();
+        state.record_session_owner(&terminal, Some(&user));
+        state.record_forward(&format!("fwd-{action}"), Some(&user), None);
+        let mut revoked = state.revocations.subscribe();
+
+        let (method, path, body) = match action {
+            "reset" => (
+                Method::POST,
+                format!("/api/admin/users/{}/reset", user.id),
+                new_credentials(),
+            ),
+            "disable" => (
+                Method::PATCH,
+                format!("/api/admin/users/{}/status", user.id),
+                r#"{"status":"disabled"}"#.to_string(),
+            ),
+            _ => (
+                Method::DELETE,
+                format!("/api/admin/users/{}", user.id),
+                String::new(),
+            ),
+        };
+        let (status, body) = call(&app, method, &path, Some(&admin), &body).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{action}: {body}");
+
+        assert!(!still_valid(&state, &token).await, "{action}: session");
+        assert!(
+            !still_valid(&state, &other).await,
+            "{action}: every session"
+        );
+        let r = revoked.try_recv().expect("a revocation is announced");
+        assert!(
+            socket_revoked(&r, Some(&user.id), Some(&token)),
+            "{action}: socket"
+        );
+        assert!(
+            !state.sessions.has_session(&terminal).await,
+            "{action}: the terminal is closed"
+        );
+        assert!(
+            !state
+                .forward_owners
+                .lock()
+                .unwrap()
+                .contains_key(&format!("fwd-{action}")),
+            "{action}: the forward is stopped"
+        );
+    }
+    assert!(still_valid(&state, &admin).await);
+}

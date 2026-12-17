@@ -595,6 +595,24 @@ pub async fn delete_user(db: &SqlitePool, user_id: &str) -> Result<bool> {
     Ok(affected > 0)
 }
 
+/// Revoke every session of `user_id`, except the one whose token is `keep` (the caller's
+/// own, on a self-service password change). Returns how many were revoked.
+pub async fn revoke_user_sessions(
+    db: &SqlitePool,
+    user_id: &str,
+    keep: Option<&str>,
+) -> Result<u64> {
+    let keep = keep.map(token_hash).unwrap_or_default();
+    Ok(
+        sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?")
+            .bind(user_id)
+            .bind(keep)
+            .execute(db)
+            .await?
+            .rows_affected(),
+    )
+}
+
 pub fn parse_hex_salt(s: &str) -> Result<Vec<u8>> {
     from_hex(s)
 }

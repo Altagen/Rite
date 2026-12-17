@@ -444,6 +444,13 @@ tunnel from the server into a target. It is listed and stopped by:
 A forward on an ad-hoc target (Quick SSH, or a machine whose collection was not proven) is
 its opener's and the administrators' only. Every other member sees none.
 
+## When a session ends
+
+- **A member changes their own password**: every other session of the account ends, with
+  its live connection; the one that made the change carries on.
+- **An administrator resets, disables or deletes an account**: every session ends, its live
+  connections close, and its terminals and port forwards on this server are stopped.
+
 ## First run
 
 On first launch with no accounts, open the server in a browser: it shows
