@@ -300,3 +300,157 @@ async fn an_unauthenticated_server_answers_only_a_loopback_host() {
         StatusCode::OK
     );
 }
+
+fn forward(id: &str) -> rite_core::terminal::PortForwardInfo {
+    rite_core::terminal::PortForwardInfo {
+        id: id.to_string(),
+        connection_id: "c".into(),
+        bind_host: "127.0.0.1".into(),
+        local_port: 1,
+        remote_host: "h".into(),
+        remote_port: 2,
+    }
+}
+
+/// A forward is its opener's, the administrators', and — when its machine came from a
+/// collection — that collection's owners' and editors'. Nobody else lists or stops it.
+#[tokio::test]
+async fn a_forward_is_managed_by_its_owner_admins_and_its_collection_editors() {
+    let state = test_state().await.with_accounts();
+    let db = state.db.pool().clone();
+    let (alice, alice_t) = signed_in(&state, "alice", Role::User).await;
+    let (bob, bob_t) = signed_in(&state, "bob", Role::User).await;
+    let (carol, carol_t) = signed_in(&state, "carol", Role::User).await;
+    let (dave, dave_t) = signed_in(&state, "dave", Role::User).await;
+    let (manager, manager_t) = signed_in(&state, "mgr", Role::Manager).await;
+    let (admin, admin_t) = signed_in(&state, "root", Role::Admin).await;
+    let shared = coll::create_collection(&db, "n", &alice.id, "m", "i")
+        .await
+        .unwrap();
+    coll::add_member(
+        &db,
+        &shared,
+        &bob.id,
+        coll::CollectionRole::Editor,
+        "m",
+        "i",
+    )
+    .await
+    .unwrap();
+    coll::add_member(
+        &db,
+        &shared,
+        &carol.id,
+        coll::CollectionRole::Viewer,
+        "m",
+        "i",
+    )
+    .await
+    .unwrap();
+
+    state.record_forward("from-collection", Some(&alice), Some(shared.clone()));
+    state.record_forward("ad-hoc", Some(&alice), None);
+    let all = || {
+        vec![
+            forward("from-collection"),
+            forward("ad-hoc"),
+            forward("unknown"),
+        ]
+    };
+    let seen = |ids: Vec<rite_core::terminal::PortForwardInfo>| {
+        ids.into_iter().map(|f| f.id).collect::<Vec<_>>()
+    };
+
+    let expect: [(&User, &[&str]); 6] = [
+        (&alice, &["from-collection", "ad-hoc"]),
+        (&bob, &["from-collection"]),
+        (&carol, &[]),
+        (&dave, &[]),
+        (&manager, &[]),
+        (&admin, &["from-collection", "ad-hoc", "unknown"]),
+    ];
+    for (user, ids) in expect {
+        assert_eq!(
+            seen(
+                visible_forwards(&state, Some(user), all())
+                    .await
+                    .ok()
+                    .unwrap()
+            ),
+            ids.to_vec(),
+            "{} lists",
+            user.username
+        );
+    }
+
+    let app = build_router(state.clone());
+    let stop = |id: &'static str, t: String| {
+        let app = app.clone();
+        async move {
+            call(
+                &app,
+                Method::DELETE,
+                &format!("/api/forwards/{id}"),
+                Some(&t),
+                "",
+            )
+            .await
+            .0
+        }
+    };
+    for t in [&carol_t, &dave_t, &manager_t] {
+        assert_eq!(
+            stop("from-collection", t.clone()).await,
+            StatusCode::FORBIDDEN
+        );
+    }
+    for t in [&bob_t, &carol_t, &dave_t, &manager_t] {
+        assert_eq!(stop("ad-hoc", t.clone()).await, StatusCode::FORBIDDEN);
+    }
+    assert_eq!(stop("from-collection", bob_t).await, StatusCode::OK);
+    assert_eq!(stop("ad-hoc", alice_t).await, StatusCode::OK);
+    assert_eq!(stop("unknown", admin_t).await, StatusCode::OK);
+
+    // A local vault is one person.
+    let local = test_state().await;
+    assert_eq!(
+        seen(visible_forwards(&local, None, all()).await.ok().unwrap()).len(),
+        3
+    );
+}
+
+/// A forward is shared with a collection only on proof: a member naming one of its items.
+#[tokio::test]
+async fn a_forward_names_its_collection_only_on_proof() {
+    let state = test_state().await.with_accounts();
+    let db = state.db.pool().clone();
+    let (alice, _) = signed_in(&state, "alice", Role::User).await;
+    let (dave, _) = signed_in(&state, "dave", Role::User).await;
+    let shared = coll::create_collection(&db, "n", &alice.id, "m", "i")
+        .await
+        .unwrap();
+    let item = coll::create_item(&db, &shared, "blob").await.unwrap().id;
+    let proof = |u, c: &str, i: &str| {
+        let (s, c, i) = (state.clone(), c.to_string(), i.to_string());
+        async move {
+            proven_collection(&s, Some(u), Some(&c), Some(&i))
+                .await
+                .ok()
+                .unwrap()
+        }
+    };
+    assert_eq!(proof(&alice, &shared, &item).await, Some(shared.clone()));
+    assert_eq!(proof(&alice, &shared, "not-an-item").await, None);
+    assert_eq!(
+        proof(&dave, &shared, &item).await,
+        None,
+        "dave is no member"
+    );
+    assert_eq!(
+        proven_collection(&state, Some(&alice), None, None)
+            .await
+            .ok()
+            .unwrap(),
+        None
+    );
+}

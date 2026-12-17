@@ -428,6 +428,19 @@ address, the served surfaces, accounts mode, and TLS material: `RITE_TLS_CERT` a
 file swaps a certificate chain underneath it. Where a proxy terminates TLS, certificate
 renewal belongs to the proxy and never reaches rite-server at all.
 
+## Who sees a port forward
+
+A forward opened from the web UI listens on this server's loopback, so it is a standing
+tunnel from the server into a target. It is listed and stopped by:
+
+- the member who opened it;
+- the instance's administrators (managers have no oversight of connections);
+- when it was opened on a saved machine of a collection, that collection's owners and
+  editors. A viewer of the collection does not see it.
+
+A forward on an ad-hoc target (Quick SSH, or a machine whose collection was not proven) is
+its opener's and the administrators' only. Every other member sees none.
+
 ## First run
 
 On first launch with no accounts, open the server in a browser: it shows

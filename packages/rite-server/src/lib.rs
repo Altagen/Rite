@@ -114,6 +114,16 @@ pub struct ServerState {
     /// probe *requests* keeps the governed endpoint from being turned into a
     /// scanner; keyed by user id (or `"local"` off accounts mode).
     probe_throttle: Arc<std::sync::Mutex<HashMap<String, std::time::Instant>>>,
+    /// Port forward → who opened it, and the collection its machine came from (accounts
+    /// mode only). Read by `may_manage_forward`, which decides who lists and stops it.
+    forward_owners: Arc<std::sync::Mutex<HashMap<String, ForwardOwner>>>,
+}
+
+/// Who opened a forward, and from which collection's machine when it proved one.
+#[derive(Clone, Debug)]
+struct ForwardOwner {
+    user_id: String,
+    collection_id: Option<String>,
 }
 
 /// A saved remote server in the roster (ADR 0012). No token here — the remote
@@ -411,6 +421,7 @@ impl ServerState {
             vault: Arc::new(std::sync::Mutex::new(VaultKeyHolder::new())),
             session_owners: Arc::new(std::sync::Mutex::new(HashMap::new())),
             probe_throttle: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            forward_owners: Arc::new(std::sync::Mutex::new(HashMap::new())),
             kbd_challenges: Arc::new(std::sync::Mutex::new(HashMap::new())),
         })
     }
@@ -598,6 +609,20 @@ impl ServerState {
                 .lock()
                 .unwrap()
                 .insert(session_id.to_string(), u.id.clone());
+        }
+    }
+
+    /// Record who opened a forward, and the collection it was proved to come from
+    /// (accounts mode only, like `record_session_owner`).
+    fn record_forward(&self, id: &str, user: Option<&User>, collection_id: Option<String>) {
+        if let Some(u) = user {
+            self.forward_owners.lock().unwrap().insert(
+                id.to_string(),
+                ForwardOwner {
+                    user_id: u.id.clone(),
+                    collection_id,
+                },
+            );
         }
     }
 
@@ -5811,6 +5836,7 @@ async fn start_forward(
             &host_key_owner(as_user(&user)),
         )
         .await?;
+    state.record_forward(&info.id, as_user(&user), None);
     Ok(Json(info))
 }
 
@@ -5861,6 +5887,16 @@ async fn start_quick_forward(
         return Ok(ad_hoc_refusal());
     }
     let bind_host = forward_bind_host(state.accounts, req.bind_host.as_deref());
+    // The collection a forward is shared with, when the request PROVES its machine is one
+    // of that collection's items. `ad_hoc_target_allowed` checks the proof only while
+    // ad-hoc targets are refused, so it is checked here on its own.
+    let collection = proven_collection(
+        &state,
+        as_user(&user),
+        req.collection_id.as_deref(),
+        req.item_id.as_deref(),
+    )
+    .await?;
     let auth = match quick_auth(&state, req.auth_method) {
         Ok(auth) => auth,
         Err(refusal) => return Ok(refusal.into_response()),
@@ -5885,21 +5921,102 @@ async fn start_quick_forward(
             &host_key_owner(as_user(&user)),
         )
         .await?;
+    state.record_forward(&info.id, as_user(&user), collection);
     Ok(Json(info).into_response())
+}
+
+/// The collection `item` belongs to, when `user` is a member of it and the item is really
+/// one of its machines; `None` for anything else, an ad-hoc target included.
+async fn proven_collection(
+    state: &ServerState,
+    user: Option<&User>,
+    collection: Option<&str>,
+    item: Option<&str>,
+) -> Result<Option<String>, AppError> {
+    let (Some(user), Some(collection), Some(item)) = (user, collection, item) else {
+        return Ok(None);
+    };
+    let member = coll_role(state, user, collection).await?.is_some();
+    let holds = member
+        && coll::list_items(state.db.pool(), collection)
+            .await?
+            .iter()
+            .any(|i| i.id == item);
+    Ok(holds.then(|| collection.to_string()))
+}
+
+/// May `user` see and stop forward `id`?
+///
+/// A local vault is one person: yes. On a shared server a forward is a standing tunnel
+/// from the server's own network into a target, so it belongs to whoever opened it, to
+/// the instance's administrators (the oversight role; managers have none over
+/// connections, as they have none over collections), and — when its machine was proved
+/// to come from a collection — to that collection's owners and editors, who govern the
+/// machine. A viewer only connects. One function, so a later sharing rule lands here.
+async fn may_manage_forward(
+    state: &ServerState,
+    user: Option<&User>,
+    id: &str,
+) -> Result<bool, AppError> {
+    if !state.accounts {
+        return Ok(true);
+    }
+    let Some(user) = user else {
+        return Ok(false);
+    };
+    if user.role == Role::Admin {
+        return Ok(true);
+    }
+    let owner = state.forward_owners.lock().unwrap().get(id).cloned();
+    let Some(owner) = owner else {
+        return Ok(false);
+    };
+    if owner.user_id == user.id {
+        return Ok(true);
+    }
+    Ok(match owner.collection_id {
+        Some(collection) => matches!(
+            coll_role(state, user, &collection).await?,
+            Some(coll::CollectionRole::Owner | coll::CollectionRole::Editor)
+        ),
+        None => false,
+    })
 }
 
 async fn stop_forward(
     State(state): State<ServerState>,
+    user: Option<Extension<Arc<User>>>,
     Path(id): Path<String>,
-) -> Result<Json<Value>, AppError> {
+) -> Result<Response, AppError> {
+    if !may_manage_forward(&state, as_user(&user), &id).await? {
+        return Ok((StatusCode::FORBIDDEN, "not your forward").into_response());
+    }
     state.sessions.stop_forward(&id).await?;
-    Ok(Json(json!({ "ok": true })))
+    state.forward_owners.lock().unwrap().remove(&id);
+    Ok(Json(json!({ "ok": true })).into_response())
 }
 
 async fn list_forwards(
     State(state): State<ServerState>,
+    user: Option<Extension<Arc<User>>>,
 ) -> Result<Json<Vec<rite_core::terminal::PortForwardInfo>>, AppError> {
-    Ok(Json(state.sessions.list_forwards().await))
+    let all = state.sessions.list_forwards().await;
+    Ok(Json(visible_forwards(&state, as_user(&user), all).await?))
+}
+
+/// The forwards of `all` that `user` may see (`may_manage_forward`).
+async fn visible_forwards(
+    state: &ServerState,
+    user: Option<&User>,
+    all: Vec<rite_core::terminal::PortForwardInfo>,
+) -> Result<Vec<rite_core::terminal::PortForwardInfo>, AppError> {
+    let mut out = Vec::with_capacity(all.len());
+    for f in all {
+        if may_manage_forward(state, user, &f.id).await? {
+            out.push(f);
+        }
+    }
+    Ok(out)
 }
 
 #[derive(Deserialize)]
