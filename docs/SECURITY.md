@@ -500,6 +500,15 @@ keeping them on disk where nothing shows them. Nothing is left to delete by hand
 A kept library this build does not read (damaged, or written by a later version) is left
 as it is: shown as unavailable, never written over, and nothing is merged into it.
 
+## Upgrading to 0.3.3: a saved server address is checked when it is used
+
+A desktop client accepts a server address over `https`, or over `http` on this machine's
+own loopback only. Before 0.3.2 the loopback test matched a prefix, so
+`http://localhost.example.com` passed; 0.3.2 fixed the test for new entries but kept the
+ones already saved. 0.3.3 checks an entry again when it is activated: one that no longer
+passes is refused, the window stays on the local vault, and the session token never travels
+to it. Edit the address to `https://…` (or remove the entry) to use it again.
+
 ## Future Security Enhancements
 
 - [ ] Full database encryption (alternative to field-level)

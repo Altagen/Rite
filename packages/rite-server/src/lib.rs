@@ -5381,6 +5381,14 @@ async fn set_active_context(
         .find(|s| s.id == req.server)
     {
         Some(s) => {
+            // The address was checked when it was saved — by the rule of that release. A
+            // roster entry from 0.3.2 can hold `http://localhost.example.com`, which the
+            // prefix match of the day let through, and activating it would carry the
+            // session token over plain http to whoever answers that name.
+            if let Err(reason) = check_remote_url(&s.url) {
+                *state.context.lock().unwrap() = ActiveContext::Local;
+                return Ok(remote_url_refusal(reason));
+            }
             // Point the pinned verifier at this remote's fingerprint (if any)
             // before any proxy connection is made (ADR 0012 §4).
             *state.cert_pin.lock().unwrap() = s.cert_fingerprint.clone();

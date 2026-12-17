@@ -789,3 +789,50 @@ async fn the_trusted_proxies_are_parsed_once_at_start() {
         "203.0.113.7"
     );
 }
+
+/// A roster entry saved under an older rule is checked again when it is activated: an
+/// `http://` address that only begins like loopback is refused, and the context stays
+/// local, so the session token never travels to it.
+#[tokio::test]
+async fn an_old_roster_entry_is_checked_again_when_activated() {
+    let state = test_state().await;
+    let entry = |id: &str, url: &str| RemoteServer {
+        id: id.into(),
+        url: url.into(),
+        label: id.into(),
+        cert_fingerprint: None,
+        icon: None,
+    };
+    save_roster(
+        &state,
+        &[
+            entry("old", "http://localhost.example.com"),
+            entry("good", "https://rite.example.com"),
+        ],
+    )
+    .await
+    .ok()
+    .unwrap();
+    let app = build_router(state.clone());
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/context/active",
+        None,
+        r#"{"server":"old"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(state.remote_context().is_none(), "the context stays local");
+
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/context/active",
+        None,
+        r#"{"server":"good"}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(state.remote_context().is_some());
+}
