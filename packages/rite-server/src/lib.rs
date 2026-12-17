@@ -670,11 +670,11 @@ impl ServerState {
     }
 
     /// Revoke an account's sessions in the database and everything live they opened:
-    /// its `/ws` sockets, its terminals and its forwards. `keep` is the caller's own token
-    /// on a self-service password change, whose socket and work stay.
+    /// its `/ws` sockets, its terminals, SFTP sessions and forwards. `keep` is the caller's
+    /// own token on a self-service password change, whose socket and work stay.
     ///
-    /// Terminals and forwards are the account's, not a session's, so they go only when
-    /// everything goes (`keep` is `None`): a disabled, deleted or reset account.
+    /// Terminals, SFTP sessions and forwards are the account's, not a session's, so they go
+    /// only when everything goes (`keep` is `None`): a disabled, deleted or reset account.
     async fn revoke_live(&self, user_id: &str, keep: Option<&str>) -> Result<(), AppError> {
         server_auth::revoke_user_sessions(self.db.pool(), user_id, keep).await?;
         let _ = self.revocations.send(Revocation {
@@ -692,8 +692,12 @@ impl ServerState {
             .filter(|(_, owner)| owner.as_str() == user_id)
             .map(|(id, _)| id.clone())
             .collect();
+        // The owner map holds SFTP sessions too (`sftp_api`), which `close_session` does
+        // not know: an id it refuses is closed as one.
         for id in terminals {
-            let _ = self.sessions.close_session(&id).await;
+            if self.sessions.close_session(&id).await.is_err() {
+                self.sessions.close_sftp(&id).await;
+            }
             self.forget_session(&id);
         }
         let forwards: Vec<String> = self

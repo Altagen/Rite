@@ -2374,3 +2374,65 @@ test('a pre-connect hook in the web UI waits for the instance switch', async ({ 
     });
   }
 });
+
+/** The harness's live SFTP servers: one per open SFTP session, zombies left out. */
+function liveSftpServers(): number {
+  const out = execFileSync('podman', ['exec', 'rite-sshd', 'ps', '-eo', 'stat=,comm='], {
+    encoding: 'utf8',
+  });
+  return out
+    .split('\n')
+    .map((l) => l.trim().split(/\s+/))
+    .filter(([stat, comm]) => comm === 'sftp-server' && !stat.startsWith('Z')).length;
+}
+
+/**
+ * Disabling an account closes its SFTP sessions as well as its terminals (0.3.3). The
+ * owner map held them, but revocation closed only terminals, so a disabled member's
+ * connection to the machine stayed open on the instance.
+ */
+test("a disabled account's SFTP sessions are closed", async ({ request }) => {
+  const admin = await login(request, 'admin', ADMIN.password);
+  const carol = await login(request, 'carol', CAROL_NEW);
+  const target = {
+    host: SSH.hostname,
+    port: SSH.port,
+    username: SSH.username,
+    authMethod: { type: 'password', password: SSH.password },
+  };
+  const quickSsh = (enabled: boolean) =>
+    request.patch(`${BASE}/api/admin/quick-ssh`, { headers: auth(admin), data: { enabled } });
+  expect((await quickSsh(true)).ok()).toBeTruthy();
+  const users = (await (
+    await request.get(`${BASE}/api/admin/users`, { headers: auth(admin) })
+  ).json()) as { id: string; username: string }[];
+  const carolId = users.find((u) => u.username === 'carol')!.id;
+  const status = (value: string) =>
+    request.patch(`${BASE}/api/admin/users/${carolId}/status`, {
+      headers: auth(admin),
+      data: { status: value },
+    });
+  try {
+    // Quick SSH records the harness key for carol; the SFTP session is then verified.
+    const shell = await request.post(`${BASE}/api/terminal/quick-ssh`, {
+      headers: auth(carol),
+      data: { ...target, acceptAnyHostKey: true },
+    });
+    expect(shell.ok(), await shell.text()).toBeTruthy();
+    const opened = await request.post(`${BASE}/api/sftp/open-quick`, {
+      headers: auth(carol),
+      data: target,
+    });
+    expect(opened.ok(), await opened.text()).toBeTruthy();
+    await expect.poll(liveSftpServers, { timeout: 10_000 }).toBeGreaterThan(0);
+    const before = liveSftpServers();
+
+    expect((await status('disabled')).status()).toBe(204);
+    await expect
+      .poll(liveSftpServers, { message: 'her SFTP sessions closed', timeout: 15_000 })
+      .toBeLessThan(before);
+  } finally {
+    expect((await status('active')).status()).toBe(204);
+    await quickSsh(false);
+  }
+});
