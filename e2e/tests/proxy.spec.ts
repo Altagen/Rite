@@ -847,3 +847,46 @@ test("a desktop split starts this machine's shell, not the one an instance names
   }, '/usr/bin/env');
   expect(refused).toBe(400);
 });
+
+/**
+ * The desktop in a server context opens SSH itself, under this machine's host-key mode, so
+ * Settings shows and writes that one, not the instance's (0.3.3).
+ */
+test("the desktop's host-key mode in a server context is this machine's", async ({
+  page,
+  request,
+}) => {
+  await asDesktop(page);
+  await signInRemote(page);
+  const local = async () =>
+    page.evaluate(
+      async () =>
+        ((await (await fetch('/api/settings')).json()) as Record<string, string>)
+          .host_key_verification_mode ?? 'strict',
+    );
+  expect(await local()).toBe('strict');
+
+  await page.getByTestId('profile-pastille').click();
+  await page.getByRole('button', { name: /^settings$/i }).click();
+  await page.getByTestId('settings-nav-ssh').click();
+  await expect(page.getByTestId('server-host-key')).toHaveCount(0);
+  const mode = page.getByTestId('host-key-mode');
+  const pick = async (value: string) => {
+    await mode.click();
+    await page.getByTestId(`host-key-mode-${value}`).click();
+  };
+  await expect(mode).toBeVisible();
+  await pick('warn');
+  await expect.poll(local, { timeout: 10_000 }).toBe('warn');
+
+  const token = await remoteToken(request);
+  const theirs = await (
+    await request.get(`${REMOTE}/api/server/mode`, {
+      headers: { authorization: `Bearer ${token}` },
+    })
+  ).json();
+  expect(theirs.hostKeyVerification, 'the instance policy is untouched').toBe('strict');
+
+  await pick('strict');
+  await expect.poll(local, { timeout: 10_000 }).toBe('strict');
+});
