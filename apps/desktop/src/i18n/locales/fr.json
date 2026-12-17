@@ -571,6 +571,7 @@
     "copy": "Copier la commande",
     "copied": "Copié",
     "openLink": "Ouvrir le lien",
+    "linkRefused": "Liens http:// et https:// uniquement",
     "liveEmpty": "Aucune donnée — rafraîchi depuis une machine connectée.",
     "liveHint": "Rafraîchi depuis une machine connectée.",
     "phActionLabel": "Redémarrer"

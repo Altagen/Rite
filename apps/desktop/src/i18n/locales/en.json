@@ -571,6 +571,7 @@
     "copy": "Copy command",
     "copied": "Copied",
     "openLink": "Open link",
+    "linkRefused": "Only http:// and https:// links",
     "liveEmpty": "No data yet — refreshes from a connected machine.",
     "liveHint": "Refreshes from a connected machine.",
     "phActionLabel": "Restart"
