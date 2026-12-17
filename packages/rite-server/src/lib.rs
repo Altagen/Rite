@@ -1155,7 +1155,10 @@ async fn security_headers(State(state): State<ServerState>, req: Request, next: 
     // desktop window (`token` set) gets the same policy: the wry shell's init script is a
     // user script, which a page's CSP does not govern, and its socket is named outright
     // since WebKitGTK has not always matched a `ws:` URL against 'self'.
-    h.insert("Content-Security-Policy", content_security_policy(state.token.is_some()));
+    h.insert(
+        "Content-Security-Policy",
+        content_security_policy(state.token.is_some(), bench_evaluates()),
+    );
     if state.tls {
         h.insert(
             "Strict-Transport-Security",
@@ -1165,9 +1168,23 @@ async fn security_headers(State(state): State<ServerState>, req: Request, next: 
     res
 }
 
-/// The page's Content-Security-Policy, for a browser or for the desktop window.
-fn content_security_policy(desktop: bool) -> HeaderValue {
-    HeaderValue::from_static(if desktop {
+/// `RITE_E2E_ALLOW_EVAL=1`: the desktop bench (`e2e/desktop-bench`) drives the real window
+/// by evaluating expressions in the page, which only `'unsafe-eval'` permits. Read once;
+/// set by nothing but the bench.
+fn bench_evaluates() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("RITE_E2E_ALLOW_EVAL").is_ok_and(|v| v == "1"))
+}
+
+/// The page's Content-Security-Policy, for a browser or for the desktop window, the latter
+/// with `'unsafe-eval'` under the desktop bench alone.
+fn content_security_policy(desktop: bool, bench: bool) -> HeaderValue {
+    HeaderValue::from_static(if desktop && bench {
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; \
+         style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
+         font-src 'self' data:; connect-src 'self' ws://127.0.0.1:*; object-src 'none'; \
+         base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+    } else if desktop {
         "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
          style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
          font-src 'self' data:; connect-src 'self' ws://127.0.0.1:*; object-src 'none'; \

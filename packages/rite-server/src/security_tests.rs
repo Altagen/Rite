@@ -898,5 +898,11 @@ async fn the_desktop_window_is_served_a_strict_csp() {
         );
         assert!(csp.contains("object-src 'none'"), "{csp}");
         assert_eq!(csp.contains("ws://127.0.0.1:*"), desktop, "{csp}");
+        assert!(!csp.contains("'unsafe-eval'"), "{csp}");
     }
+    // Only the desktop bench, which evaluates its driver's expressions, gets eval.
+    let bench = content_security_policy(true, true);
+    assert!(bench.to_str().unwrap().contains("'unsafe-eval'"));
+    let browser = content_security_policy(false, true);
+    assert!(!browser.to_str().unwrap().contains("'unsafe-eval'"));
 }

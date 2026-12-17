@@ -63,6 +63,8 @@ mkdir -p "$BENCH/.home" "$BENCH/out"
   && cp -r "$RITE_BENCH_SEED_DATA/rite" "$BENCH/.home/.local/share/rite" \
   && rm -f "$BENCH/.home/.local/share/rite/rite.lock"
 
+# The agent evaluates the driver's expressions, which the window's CSP refuses unless
+# RITE_E2E_ALLOW_EVAL=1 adds 'unsafe-eval' to it; the rest of the policy stands.
 # RITE_BENCH_NET=host shares the host's network, so the window reaches the SSH harness
 # on 127.0.0.1:2222 (`sh e2e/harness-up.sh`) — what the `files` scenario connects to.
 exec podman run --rm ${RITE_BENCH_NET:+--network="$RITE_BENCH_NET"} \
@@ -77,6 +79,7 @@ exec podman run --rm ${RITE_BENCH_NET:+--network="$RITE_BENCH_NET"} \
   -e XDG_CONFIG_HOME=/bench/.config \
   -e RITE_WEB_DIR=/dist \
   -e RITE_TRACE_INPUT=1 \
+  -e RITE_E2E_ALLOW_EVAL=1 \
   -e RUST_LOG="${RITE_BENCH_LOG:-info}" \
   -e RITE_APP_ID=io.github.altagen.rite.bench \
   -e GTK_IM_MODULE=gtk-im-context-simple \
