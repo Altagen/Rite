@@ -19,16 +19,16 @@ jobs:
       release_id: ${{ steps.create_release.outputs.id }}
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Get version from tag
         id: version
-        run: echo "version=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+        run: echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
 
       - name: Generate changelog
-        uses: orhun/git-cliff-action@v4
+        uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff # v4.9.1
         with:
           config: cliff.toml
           args: --latest --strip header
@@ -39,10 +39,13 @@ jobs:
       # GHCR, which is not a release asset and so appears nowhere on this page
       # unless we say so, and the checksums are worth nothing if nobody is told
       # how to use them. Prepended, so it survives however the changelog turns out.
+      # Values that come from the tag reach shell through `env:`, never spliced into the
+      # script: a `${{ }}` inside `run:` is pasted in before bash parses it.
       - name: Prepend the install header to the notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          IMAGE="ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/rite-server"
+          IMAGE="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/rite-server"
           {
             echo "## Install"
             echo
@@ -75,7 +78,7 @@ jobs:
 
       - name: Create draft release
         id: create_release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ github.ref_name }}
           name: RITE ${{ steps.version.outputs.version }}
@@ -85,12 +88,16 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Build the wry desktop client (raw binary + embedded frontend) per platform
+  # Build the wry desktop client (raw binary + embedded frontend) per platform.
+  #
+  # READ-ONLY. This job runs `pnpm install` and `cargo build`, so every build script and
+  # postinstall in the tree runs with its token. It hands the tarballs over as artifacts and
+  # `finalize` attaches them, so the write token lives only in jobs that run no dependency.
   build-client:
     name: 🔨 Client (${{ matrix.platform.name }})
     needs: create-release
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -128,15 +135,15 @@ jobs:
 
     runs-on: ${{ matrix.platform.os }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.node-version'
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       # The cross-compilation target has to land on the toolchain that will actually
       # build, which is the one rust-toolchain.toml pins — rustup switches to it the
@@ -148,13 +155,13 @@ jobs:
         run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-10-20
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-12-10
         with:
           toolchain: ${{ steps.rust-pin.outputs.channel }}
           targets: ${{ matrix.platform.targets }}
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.platform.slug }}
 
@@ -188,9 +195,10 @@ jobs:
         shell: bash
         env:
           RITE_COMMIT: ${{ github.sha }}
+          TARGETS: ${{ matrix.platform.targets }}
         run: |
           set -eu
-          for target in $(echo '${{ matrix.platform.targets }}' | tr ',' ' '); do
+          for target in $(echo "$TARGETS" | tr ',' ' '); do
             echo "::group::cargo build --target $target"
             cargo build --release -p rite-desktop --target "$target"
             echo "::endgroup::"
@@ -202,11 +210,13 @@ jobs:
       # release since 0.1.0 has carried.
       - name: Package artifacts
         shell: bash
+        env:
+          VERSION: ${{ needs.create-release.outputs.version }}
+          TARGETS: ${{ matrix.platform.targets }}
         run: |
           set -eu
-          VERSION="${{ needs.create-release.outputs.version }}"
           mkdir -p dist
-          for target in $(echo '${{ matrix.platform.targets }}' | tr ',' ' '); do
+          for target in $(echo "$TARGETS" | tr ',' ' '); do
             ARCH="${target%%-*}"
             case "$target" in
               *-apple-darwin) PLATFORM=macos ;;
@@ -220,31 +230,26 @@ jobs:
 
       - name: Generate checksums
         shell: bash
+        env:
+          SLUG: ${{ matrix.platform.slug }}
         run: |
           cd dist
           for file in *; do
-            [ -f "$file" ] && sha256sum "$file" >> "../checksums-${{ matrix.platform.slug }}.txt"
+            [ -f "$file" ] && sha256sum "$file" >> "../checksums-${SLUG}.txt"
           done
 
       - name: Upload checksums as artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: checksums-${{ matrix.platform.slug }}
           path: checksums-${{ matrix.platform.slug }}.txt
 
-      # draft: true or this step republishes the release as public the moment the
-      # first platform finishes. That is how 0.2.0 went out while its Finalize job
-      # was still to fail — published, with no SBOM and no checksums, and the
-      # publish job skipped behind the failure. The release stays a draft until
-      # the publish job says otherwise.
-      - name: Upload artifacts to release
-        uses: softprops/action-gh-release@v3
+      - name: Upload the tarballs as artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          tag_name: ${{ github.ref_name }}
-          files: dist/*
-          draft: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          name: client-${{ matrix.platform.slug }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
 
   # THE SERVER BINARY, BUILT WHERE IT RUNS.
   #
@@ -283,7 +288,7 @@ jobs:
             os: ubuntu-22.04-arm
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # How the binary is built lives in one place, because CI builds it the same way to
       # prove the image starts. Two copies would drift, and the drift would only show up
@@ -293,7 +298,7 @@ jobs:
           cache-key: server-${{ matrix.arch }}
 
       - name: Upload it
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server-binary-${{ matrix.arch }}
           path: target/release/rite-server
@@ -315,12 +320,12 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Compute image name and tags
         id: img
         run: |
-          image="ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/rite-server"
+          image="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/rite-server"
           version="${GITHUB_REF#refs/tags/}"
           echo "image=$image" >> "$GITHUB_OUTPUT"
           {
@@ -338,7 +343,7 @@ jobs:
       # its own directory named after the artifact, so the names are rearranged once, here,
       # rather than encoded in two places that can disagree.
       - name: Collect the binaries
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: server-binary-*
           path: artifacts
@@ -356,10 +361,10 @@ jobs:
           ls -l dist/amd64/rite-server dist/arm64/rite-server
 
       - name: Set up Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -368,7 +373,7 @@ jobs:
       # No build-args and no cache: there is nothing to parameterise and nothing to cache.
       # The base comes from the registry and the only other layer is a 19 MB file.
       - name: Build and push
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Containerfile.server
@@ -376,22 +381,23 @@ jobs:
           push: true
           tags: ${{ steps.img.outputs.tags }}
 
-  # Generate SBOM and consolidated checksums
-  finalize:
-    name: 📦 Finalize Release
-    needs: [create-release, build-client, build-server-image]
+  # The client SBOM, read-only: `cargo install` compiles a tool and its dependencies, and
+  # none of that needs a token that can write the release.
+  sbom:
+    name: 📋 Client SBOM
+    needs: create-release
     runs-on: ubuntu-26.04
     permissions:
-      contents: write
+      contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Read the pinned Rust version
         id: rust-pin
         run: echo "channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-10-20
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-12-10
         with:
           toolchain: ${{ steps.rust-pin.outputs.channel }}
 
@@ -406,28 +412,67 @@ jobs:
         run: cargo cyclonedx --format json --manifest-path apps/desktop/shell/Cargo.toml
 
       - name: Rename SBOM
+        env:
+          VERSION: ${{ needs.create-release.outputs.version }}
         run: |
-          VERSION="${{ needs.create-release.outputs.version }}"
           mv "$(find . -name 'rite-desktop*.cdx.json' | head -1)" "sbom-${VERSION}.json"
 
+      - name: Upload it
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom-${{ needs.create-release.outputs.version }}.json
+          if-no-files-found: error
+
+  # Attach everything the read-only jobs built, and the consolidated checksums. This job
+  # and `create-release` and `publish` are the only ones holding `contents: write`, and
+  # none of them installs or builds anything.
+  finalize:
+    name: 📦 Finalize Release
+    needs: [create-release, build-client, sbom, build-server-image]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download the SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: .
+
       - name: Download checksum artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: checksums-*
           path: checksums
           merge-multiple: true
 
+      # The tarballs `build-client` built, read-only, and handed over. Their names are the
+      # ones the checksum files list, so attaching them here changes no asset name.
+      - name: Download the client tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: client-*
+          path: dist
+          merge-multiple: true
+
       - name: Create consolidated checksums file
+        env:
+          VERSION: ${{ needs.create-release.outputs.version }}
         run: |
-          VERSION="${{ needs.create-release.outputs.version }}"
           cat checksums/*.txt > "rite-${VERSION}-checksums.txt"
           cat "rite-${VERSION}-checksums.txt"
 
-      - name: Upload SBOM and checksums
-        uses: softprops/action-gh-release@v3
+      # draft: true or this step republishes the release as public. That is how 0.2.0
+      # went out while its Finalize job was still to fail — published, with no SBOM and
+      # no checksums, and the publish job skipped behind the failure. The release stays
+      # a draft until the publish job says otherwise.
+      - name: Upload the tarballs, SBOM and checksums
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: ${{ github.ref_name }}
           files: |
+            dist/*.tar.gz
             sbom-${{ needs.create-release.outputs.version }}.json
             rite-${{ needs.create-release.outputs.version }}-checksums.txt
           draft: true
@@ -443,7 +488,7 @@ jobs:
       contents: write
     steps:
       - name: Publish release
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             await github.rest.repos.updateRelease({

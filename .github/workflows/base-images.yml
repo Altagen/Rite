@@ -73,7 +73,7 @@ jobs:
       # main would open a pull request whose own `ci-image-check` fails: the pin names one
       # hash, develop's files hash to another. A dispatch keeps the branch it was asked
       # from; a push is already restricted to develop.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'schedule' && 'develop' || github.ref }}
 
@@ -102,21 +102,21 @@ jobs:
           hash="$( { cat Containerfile rust-toolchain.toml .node-version; \
                      sed -n 's/.*"packageManager" *: *"\([^"]*\)".*/\1/p' package.json; } \
                    | sha256sum | cut -c1-12 )"
-          image="ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/rite-ci"
+          image="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/rite-ci"
           echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "hash=$hash" >> "$GITHUB_OUTPUT"
           echo "ref=$image:$hash-$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
           echo "moving=$image:$hash" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # A scheduled run REBUILDS even when the tag exists: that is the whole point of the
       # schedule — same recipe, newer packages, new digest. A push that changed nothing
@@ -147,7 +147,7 @@ jobs:
       - name: Build and push
         id: build
         if: steps.known.outputs.already == ''
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Containerfile
@@ -169,7 +169,7 @@ jobs:
       # downloads its own database, and an outage there must not stop the image from being
       # published. A step that cannot fail anything should not be able to fail the job.
       - name: Scan it
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         continue-on-error: true
         with:
           image-ref: ${{ steps.tag.outputs.ref }}
@@ -232,7 +232,7 @@ jobs:
       # main would open a pull request whose own `ci-image-check` fails: the pin names one
       # hash, develop's files hash to another. A dispatch keeps the branch it was asked
       # from; a push is already restricted to develop.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'schedule' && 'develop' || github.ref }}
 
@@ -243,23 +243,23 @@ jobs:
           # Dated, immutable, never reused — see the toolchain job above for what
           # reusing a tag cost.
           hash="$(sha256sum Containerfile.runtime | cut -c1-12)"
-          image="ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/rite-runtime"
+          image="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')/rite-runtime"
           echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "ref=$image:$hash-$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
           echo "moving=$image:$hash" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # A TAG IS NEVER REPUBLISHED, and two runs can legitimately land on the same one:
       # the Monday rebuild publishes `<hash>-<today>`, and a push to develop hours later
@@ -287,7 +287,7 @@ jobs:
       - name: Build and push
         id: build
         if: steps.known.outputs.already == ''
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Containerfile.runtime
@@ -301,7 +301,7 @@ jobs:
             ${{ steps.tag.outputs.moving }}
 
       - name: Scan it
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         continue-on-error: true
         with:
           image-ref: ${{ steps.tag.outputs.ref }}
@@ -371,7 +371,7 @@ jobs:
     steps:
       # develop, not the ref this run was triggered on: the pull request targets develop,
       # so its branch has to start there or the diff carries whatever else main has.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: develop
 
