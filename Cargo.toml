@@ -62,6 +62,14 @@ anyhow = "1.0"
 uuid = { version = "1.23", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 
+# The local vault's KDF is Argon2id at 64 MiB and 3 passes: unoptimised, every test that
+# sets up or unlocks a vault would spend seconds in it. Only these crates are optimised.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
 [profile.release]
 opt-level = 3
 lto = true

@@ -14,22 +14,50 @@ This document outlines the security architecture, threat model, and best practic
 
 ### Key Derivation
 
+#### Local vault
+
+- **Algorithm**: Argon2id v1.3 (RFC 9106)
+- **Parameters**: 64 MiB, 3 passes, 4 lanes (RFC 9106's second recommended option)
+- **Salt**: 128-bit (16 bytes), random, renewed at every re-key
+- **Output**: 512 bits, split in two halves:
+  - the first 32 bytes are the master key, which never leaves memory;
+  - the last 32 bytes are the verifier key, of which only the SHA-256 is stored, compared
+    in constant time at unlock.
+
+The two halves are independent outputs of the KDF, so what is stored says nothing about the
+key: a copy of `vault.db` has to be attacked through Argon2id, guess by guess. The stored
+value reads `rite-kdf2$m=65536,t=3,p=4$<digest>`, with the salt in its own column.
+
+**Fixed in 0.3.3.** Up to 0.3.2 the vault stored the PHC string of `Argon2::default()`
+(19 MiB, t=2, p=1) over the master password and its salt, and derived the master key from
+the same computation: the hash in the file WAS the key, so anyone holding a copy of the file
+could decrypt everything in it without the password. This document also claimed 64 MiB / t=3
+/ p=4 at the time; the code used the defaults.
+
+A vault in that format is re-keyed on its next successful unlock: every connection, every
+local collection key and every vault document is re-sealed under the new key, with the new
+verifier and salt, in one SQLite transaction, then the WAL is checkpointed so the old
+verifier leaves the files. If the re-key fails, the transaction rolls back, the unlock still
+succeeds with the old key, and the next unlock tries again. Each vault file migrates on its
+own unlock. A copy of the file taken before the re-key stays as exposed as it was: change the
+master password, and the secrets it holds, if such a copy may exist.
+
+**Downgrade.** Once re-keyed, a vault no longer opens in Rite 0.3.2 or older. The stored
+value is deliberately not a PHC string: those versions fail to parse it and report an
+unreadable hash, not a wrong password, and neither their unlock nor their password change
+writes anything to the vault. A vault written by a format newer than the running Rite is
+refused the same way.
+
+#### Server accounts
+
 **The client decides the minimum cost** (ADR 0029). `prelogin` hands back the account's
 salt and Argon2 parameters, and those parameters are an instruction coming from the party
 this design distrusts: a compromised server answering `mem: 8, iter: 1` would receive an
 auth hash it could brute-force back to the password offline. So the client refuses anything
-below the OWASP baseline it registers with, says so instead of reporting a bad password,
-and sends nothing. A server asking for MORE is honoured. The server also refuses to store
-weak parameters, which protects a client that has no floor of its own rather than the
-attack above.
-
-- **Algorithm**: Argon2id (RFC 9106)
-- **Parameters**:
-  - Memory: 64 MiB (default)
-  - Iterations: 3
-  - Parallelism: 4
-  - Salt: 128-bit (16 bytes), unique per user
-  - Output: 256-bit (32 bytes) master key
+below the OWASP baseline it registers with (19 MiB, t=2, p=1), says so instead of reporting
+a bad password, and sends nothing. A server asking for MORE is honoured. The server also
+refuses to store weak parameters, which protects a client that has no floor of its own
+rather than the attack above.
 
 **Rationale**: Argon2id is the winner of the Password Hashing Competition and provides excellent resistance against both GPU and side-channel attacks.
 
@@ -100,8 +128,8 @@ attack above.
 **Threat**: Attacker attempts to brute force master password
 
 **Mitigations**:
-- Argon2id with high memory cost (64 MiB+)
-- Configurable KDF parameters for stronger protection
+- Argon2id at 64 MiB, 3 passes, 4 lanes for the local vault
+- Nothing stored that lets a guess be checked faster than one Argon2id run
 - Password strength indicator and requirements
 - No password recovery (by design)
 

@@ -699,9 +699,9 @@ impl Database {
     }
 
     /// Atomically re-key the vault (ADR 0014): replace each connection's re-encrypted credentials
-    /// AND the master-password hash/salt in ONE transaction, so a mid-way failure can never leave a
-    /// mixed-key vault (some connections under the old key, some the new).
-    /// Apply a master-password change atomically.
+    /// AND the master-password verifier/salt in ONE transaction, so a mid-way failure can never
+    /// leave a mixed-key vault (some connections under the old key, some the new). Serves a
+    /// password change and the migration of a 0.3.2 vault on its next unlock.
     ///
     /// `conns` are legacy credential blobs re-encrypted with the new key, and
     /// `collection_keys` are `(collection_id, protected_meta_key,
@@ -763,6 +763,13 @@ impl Database {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        // The WAL keeps older page images until a checkpoint, and in a 0.3.2 vault one of them
+        // holds the old verifier, which IS the old key: without this, a copy of the files
+        // still opens what was sealed before the re-key. Best effort: a reader in another
+        // process can hold it back, and the next checkpoint finishes the job.
+        let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+            .execute(&self.pool)
+            .await;
         Ok(())
     }
 

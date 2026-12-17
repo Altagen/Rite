@@ -12,6 +12,8 @@ chacha20poly1305 = { workspace = true, features = ["alloc", "getrandom"] }
 aes-gcm = "0.11"
 base64 = "0.23"
 dryoc = "2.0"
+sha2 = "0.11"
+subtle = "2.6"
 zeroize = { workspace = true }
 serde = { workspace = true }
 # No `serde_json` and no `thiserror`: declared when this crate was created in 2025-12 and
