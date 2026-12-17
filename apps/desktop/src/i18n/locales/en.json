@@ -1851,7 +1851,8 @@
     "notStoredBold": "nothing is stored by Rite",
     "cancel": "Cancel",
     "verifying": "Verifying…",
-    "verify": "Verify"
+    "verify": "Verify",
+    "expired": "Verification expired"
   },
   "status": {
     "checking": "Checking status…",

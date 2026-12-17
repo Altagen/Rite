@@ -1851,7 +1851,8 @@
     "notStoredBold": "Rite n’enregistre rien",
     "cancel": "Annuler",
     "verifying": "Vérification…",
-    "verify": "Vérifier"
+    "verify": "Vérifier",
+    "expired": "Vérification expirée"
   },
   "status": {
     "checking": "Vérification du statut…",

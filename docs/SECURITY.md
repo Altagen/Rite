@@ -88,6 +88,9 @@ attack above.
   matches, nothing is trusted and the dialog shows the key that is on hold now. An answer
   to a prompt this client holds is never sent on to an attached instance, a refusal no
   more than a Trust
+- A keyboard-interactive answer (a 2FA code, a PAM password) reaches the challenge that
+  asked for it and nothing else. A challenge waits two minutes; its dialog then closes, and
+  a late answer to it is refused here, never sent on to an attached instance
 - OpenSSH host **certificates are refused**: Rite recognises a host by its key and
   holds no certificate authority to validate a signature against, so accepting one
   would silently turn "I know this host" into "I trust whoever signed for it" —

@@ -409,7 +409,7 @@ impl ServerState {
             vault: Arc::new(std::sync::Mutex::new(VaultKeyHolder::new())),
             session_owners: Arc::new(std::sync::Mutex::new(HashMap::new())),
             probe_throttle: Arc::new(std::sync::Mutex::new(HashMap::new())),
-            kbd_challenges: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            kbd_challenges: KbdRegistry::default(),
         })
     }
 
@@ -4833,6 +4833,15 @@ async fn kbd_interactive_respond(
                 return Err(anyhow::anyhow!("not your challenge").into());
             }
             Some(_) => reg.remove(&req.challenge_id),
+            // Issued here and ended (answered, cancelled, timed out): refused here. Sent
+            // on, a code typed late reached the instance, which had never asked for it.
+            None if reg.ended_here(&req.challenge_id) => {
+                return Ok((
+                    StatusCode::GONE,
+                    Json(json!({ "error": "this challenge has expired" })),
+                )
+                    .into_response());
+            }
             None => None,
         }
     };
@@ -7684,7 +7693,7 @@ mod tests {
             }
         };
 
-        assert_eq!(respond(challenge).await, StatusCode::OK);
+        assert_eq!(respond(challenge.clone()).await, StatusCode::OK);
         let answered = tokio::time::timeout(std::time::Duration::from_secs(5), waiting)
             .await
             .expect("the challenge here was never answered")
@@ -7693,6 +7702,14 @@ mod tests {
         assert!(
             hits.lock().unwrap().is_empty(),
             "an answer to a challenge waiting here went to the instance"
+        );
+
+        // Once it has ended, a late answer to it is refused here, never sent on: the
+        // instance never asked for this code.
+        assert_eq!(respond(challenge).await, StatusCode::GONE);
+        assert!(
+            hits.lock().unwrap().is_empty(),
+            "a late answer to a challenge issued here went to the instance"
         );
 
         // Nothing waits here under this id: the instance's to answer.

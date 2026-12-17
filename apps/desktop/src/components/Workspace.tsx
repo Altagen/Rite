@@ -12,6 +12,7 @@ import { useShortcut } from '../shortcuts/useShortcut';
 import { askConfirm } from '../utils/confirmPrompt';
 import { createPortal } from 'react-dom';
 import { Backend } from '../utils/backend';
+import { RiteHttpError } from '../utils/httpError';
 import { disposeAllPanes, paneKind } from '../panes/registry';
 import {
   planLayout,
@@ -575,17 +576,46 @@ export function Workspace({
   // Port forwarding: the connection whose forwards panel is open.
   const [forwardTarget, setForwardTarget] = useState<ConnectionInfo | null>(null);
 
+  // Toast notification state
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastType, setToastType] = useState<'success' | 'error'>('error');
+
   // Keyboard-interactive (2FA/PAM) challenge emitted by the backend during connect.
   const [kbdChallenge, setKbdChallenge] = useState<KbdChallenge | null>(null);
   const [kbdBusy, setKbdBusy] = useState(false);
+  // The challenge on screen, for the expiry listener, which outlives any one render.
+  const kbdShownRef = useRef<string | null>(null);
+  useEffect(() => {
+    kbdShownRef.current = kbdChallenge?.challengeId ?? null;
+  }, [kbdChallenge]);
+  // `t` is a new function on every render; the listener reads the latest through this.
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
   useEffect(() => {
     let unlisten: (() => void) | undefined;
+    let unlistenExpired: (() => void) | undefined;
     void (async () => {
       unlisten = await transport().listen<KbdChallenge>('ssh:kbd-interactive', (p) =>
         setKbdChallenge(p),
       );
+      // The server stopped waiting (two minutes): the dialog closes rather than take a
+      // code nothing waits for.
+      unlistenExpired = await transport().listen<{ challengeId: string }>(
+        'ssh:kbd-interactive-expired',
+        (p) => {
+          if (kbdShownRef.current !== p.challengeId) return; // answered or replaced
+          setKbdChallenge(null);
+          setToastType('error');
+          setToastMessage(tRef.current('kbd.expired'));
+        },
+      );
     })();
-    return () => unlisten?.();
+    return () => {
+      unlisten?.();
+      unlistenExpired?.();
+    };
   }, []);
   const handleKbdSubmit = useCallback(
     async (responses: string[]) => {
@@ -596,12 +626,17 @@ export function Workspace({
         await Backend.Ssh.kbdInteractiveRespond(ch.challengeId, responses);
       } catch (err) {
         console.error('[kbd-interactive] respond failed:', err);
+        // 410: the challenge had ended before the answer reached it.
+        if (err instanceof RiteHttpError && err.status === 410) {
+          setToastType('error');
+          setToastMessage(t('kbd.expired'));
+        }
       } finally {
         setKbdBusy(false);
         setKbdChallenge(null);
       }
     },
-    [kbdChallenge],
+    [kbdChallenge, t, setToastType, setToastMessage],
   );
   const handleKbdCancel = useCallback(async () => {
     const ch = kbdChallenge;
@@ -644,9 +679,6 @@ export function Workspace({
     };
   }, []);
 
-  // Toast notification state
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [toastType, setToastType] = useState<'success' | 'error'>('error');
   const [toastAction, setToastAction] = useState<
     { label: string; onClick: () => void } | undefined
   >(undefined);
