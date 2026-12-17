@@ -13,6 +13,7 @@ import { askConfirm } from '../utils/confirmPrompt';
 import { createPortal } from 'react-dom';
 import { Backend } from '../utils/backend';
 import { RiteHttpError } from '../utils/httpError';
+import { isQuickSsh, keptLeaf, keptTree } from '../store/closedPanes';
 import { disposeAllPanes, paneKind } from '../panes/registry';
 import {
   planLayout,
@@ -167,12 +168,8 @@ type ClosedEntry =
 /** How many closes are remembered. A reflex, not a history. */
 const CLOSED_CAP = 20;
 
-/**
- * Can this pane come back? A Quick SSH session is a connection typed once and saved
- * nowhere, so there is nothing to reconnect to without asking for it all again.
- */
-const reopenable = (leaf: LeafPaneNode) =>
-  !('session' in leaf) || !leaf.session.connectionId.startsWith('quick-');
+/** Can this pane come back? Not a Quick SSH one (`store/closedPanes`). */
+const reopenable = (leaf: LeafPaneNode) => !isQuickSsh(leaf);
 const SIDEBAR_DEFAULT = 290;
 const clampSidebar = (w: number) => Math.round(Math.min(640, Math.max(220, w)));
 
@@ -2132,7 +2129,7 @@ export function Workspace({
     if (closing && isLeaf(closing) && reopenable(closing)) {
       remember({
         kind: 'pane',
-        leaf: closing,
+        leaf: keptLeaf(closing),
         tabId: activeTab.id,
         tabName: activeTab.name,
         slot: paneSlot(activeTab.paneTree, paneId),
@@ -2266,10 +2263,18 @@ export function Workspace({
     const tree = tabToClose.paneTree;
     if (tree && isLeaf(tree)) {
       if (reopenable(tree)) {
-        remember({ kind: 'pane', leaf: tree, tabId, tabName: tabToClose.name, slot: null });
+        remember({
+          kind: 'pane',
+          leaf: keptLeaf(tree),
+          tabId,
+          tabName: tabToClose.name,
+          slot: null,
+        });
       }
     } else if (tree) {
-      remember({ kind: 'tab', name: tabToClose.name, tree });
+      // Its Quick SSH panes stay closed, as a pane alone does.
+      const kept = keptTree(tree);
+      if (kept) remember({ kind: 'tab', name: tabToClose.name, tree: kept });
     }
 
     // Remove the tab
