@@ -32,9 +32,14 @@ type Argon2id = (opts: {
 }) => Promise<string & Uint8Array>;
 const argon2id: Argon2id = requireFromApp('hash-wasm').argon2id;
 
-/** After an accounts login, everyone lands in the shared workspace (ADR 0014). */
+/**
+ * After an accounts login, everyone lands in the shared workspace (ADR 0014).
+ *
+ * Told by the library's search box and not by the Terminal button: that one exists only
+ * while the instance allows a shell (`allow_instance_shell`, off by default).
+ */
 async function expectWorkspace(page: Page): Promise<void> {
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 }
@@ -189,6 +194,49 @@ test('first run bootstraps the admin and lands authenticated', async ({ page }) 
   // the management panels are one click away (ADR 0014 phase 3).
   await expectWorkspace(page);
   await openAdminUsers(page);
+});
+
+/**
+ * A shell ON the instance runs as the server's own user, beside every member's sealed
+ * data: off until an administrator turns it on (`allow_instance_shell`, 0.3.3). While off
+ * the web UI offers no terminal and the route refuses; on, both work. Left on, since the
+ * tests after this one open terminals on the instance.
+ */
+test('an instance shell waits for its switch: hidden and refused while off', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByText('Sign in to the server')).toBeVisible({ timeout: 15_000 });
+  await page.locator('#username').fill(ADMIN.username);
+  await page.locator('#password').fill(ADMIN.password);
+  await page.getByRole('button', { name: /^sign in$/i }).click();
+  await expectWorkspace(page);
+
+  const admin = await login(page.request, 'admin', ADMIN.password);
+  const open = () =>
+    page.request.post(`${BASE}/api/terminal/local`, { headers: auth(admin), data: {} });
+  const off = await open();
+  expect(off.status(), 'refused while off, administrator included').toBe(403);
+  expect(await off.text()).toContain('allow_instance_shell');
+  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('tab-new-terminal')).toHaveCount(0);
+
+  await openAdmin(page);
+  await page.getByRole('button', { name: 'Instance', exact: true }).click();
+  const sw = page.getByTestId('instance-allow-shell');
+  await expect(sw).toHaveAttribute('aria-checked', 'false', { timeout: 15_000 });
+  await sw.click();
+  await expect(sw).toHaveAttribute('aria-checked', 'true');
+  await closeAdmin(page);
+
+  const terminal = page.getByRole('button', { name: 'Terminal', exact: true });
+  await expect(terminal).toBeVisible({ timeout: 15_000 });
+  const [created] = await Promise.all([
+    page.waitForResponse(
+      (r) => r.url().endsWith('/api/terminal/local') && r.request().method() === 'POST',
+    ),
+    terminal.click(),
+  ]);
+  expect(created.status(), 'a terminal once the switch is on').toBe(200);
+  await expect(page.getByTestId('tab-new-terminal')).toBeVisible();
 });
 
 test('sign out then sign back in with the same credentials', async ({ page }) => {
@@ -367,9 +415,7 @@ test('web member workspace: personal connections, zero-knowledge, server-execute
   await page.getByRole('button', { name: /set password & continue/i }).click();
 
   // Now a member lands in the shared workspace (ADR 0014), not the admin panels.
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
-    timeout: 30_000,
-  });
+  await expectWorkspace(page);
 
   // Create a personal connection: no loose machines (ADR 0016), so add it into the
   // synthetic "Personal" collection (backed by the per-user vault). The browser
@@ -427,9 +473,7 @@ test("a member browses a machine's files: decrypted in the browser, opened by th
   await page.locator('#username').fill('carol');
   await page.locator('#password').fill(CAROL_NEW);
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
-    timeout: 30_000,
-  });
+  await expectWorkspace(page);
 
   // A machine on the SSH harness, sealed in carol's Personal collection.
   await page.getByRole('button', { name: 'Add to collection' }).first().click();
@@ -714,9 +758,7 @@ test('active health-check UI: Check marks an unreachable machine down (ADR 0017)
   await page.locator('#username').fill('carol');
   await page.locator('#password').fill(CAROL_NEW);
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
-    timeout: 30_000,
-  });
+  await expectWorkspace(page);
 
   // Open her Personal collection into the main view — it holds my-web-box (an unreachable host
   // saved earlier). The governed Check button appears because active probing is on.
@@ -782,6 +824,8 @@ async function addMachine(
     /** Defaults to the form's 22. Set it to reach the harness sshd on 2222. */
     port?: number;
     jump?: { name: string; user: string; host: string };
+    /** A pre-connect hook, under the form's advanced options. */
+    preconnect?: string;
   },
 ): Promise<void> {
   await page.getByRole('button', { name: 'Add to collection' }).first().click();
@@ -802,6 +846,10 @@ async function addMachine(
     // labels each one "<name> — <user>@<host>".
     const { name, user, host } = opts.jump;
     await page.getByLabel(/Jump host/).selectOption({ label: `${name} — ${user}@${host}` });
+  }
+  if (opts.preconnect) {
+    await page.getByText('Advanced Options').click();
+    await page.getByPlaceholder(/wg-quick up wg0/).fill(opts.preconnect);
   }
   await page.getByRole('button', { name: 'Save Connection' }).click();
   await expect(page.getByText(opts.name)).toBeVisible({ timeout: 15_000 });
@@ -2263,4 +2311,66 @@ test('a saved machine on a server asks to trust an unknown host key, and its car
   await expect(page.locator('.xterm-rows')).toContainText(`${SSH.username}@`, {
     timeout: 25_000,
   });
+});
+
+/**
+ * A pre-connect hook opened from the web UI runs ON the instance, as its user: off until an
+ * administrator turns it on (`allow_instance_preconnect`, 0.3.3). While off the hook fails
+ * and the connection is cancelled; on, it runs and the connection goes ahead.
+ */
+test('a pre-connect hook in the web UI waits for the instance switch', async ({ page }) => {
+  await doubleClickConnects(page);
+  await signInAdmin(page);
+  await addMachine(page, {
+    name: 'hook-on-server',
+    host: SSH.hostname,
+    port: SSH.port,
+    user: SSH.username,
+    password: SSH.password,
+    preconnect: 'true',
+  });
+  const admin = await login(page.request, 'admin', ADMIN.password);
+  const hook = (token: string) =>
+    page.request.post(`${BASE}/api/terminal/preconnect`, {
+      headers: auth(token),
+      data: { command: 'true' },
+    });
+  expect((await hook(admin)).status(), 'refused while off').toBe(403);
+
+  const run = () =>
+    Promise.all([
+      page.waitForResponse(
+        (r) => r.url().endsWith('/api/terminal/preconnect') && r.request().method() === 'POST',
+      ),
+      page.getByText('hook-on-server', { exact: true }).first().dblclick(),
+    ]).then(([r]) => r.status());
+  expect(await run()).toBe(403);
+  await expect(page.getByText('Pre-connect failed — the connection was cancelled.')).toBeVisible({
+    timeout: 15_000,
+  });
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  const on = await page.request.patch(`${BASE}/api/admin/instance-preconnect`, {
+    headers: auth(admin),
+    data: { enabled: true },
+  });
+  expect(on.status()).toBe(204);
+  try {
+    expect(await run(), 'the hook runs once the switch is on').toBe(200);
+    await expect(page.getByText('Pre-connect failed — the connection was cancelled.')).toHaveCount(
+      0,
+    );
+    // The hook passed, so the connection goes on: the harness answers in the terminal,
+    // after the host key if this account has not trusted it yet.
+    const trust = page.getByRole('dialog').getByRole('button', { name: /trust & connect/i });
+    await trust.click({ timeout: 20_000 }).catch(() => {});
+    await expect(page.locator('.xterm-rows').last()).toContainText(`${SSH.username}@`, {
+      timeout: 25_000,
+    });
+  } finally {
+    await page.request.patch(`${BASE}/api/admin/instance-preconnect`, {
+      headers: auth(admin),
+      data: { enabled: false },
+    });
+  }
 });

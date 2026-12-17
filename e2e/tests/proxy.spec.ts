@@ -59,7 +59,8 @@ test('connect to a remote server through the local proxy', async ({ page }) => {
   await password.fill(strong);
   await page.locator('#confirmPassword').fill(strong);
   await page.locator('button[type="submit"]').click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  // The library's search box: the Terminal button needs `allow_instance_shell`.
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 15_000,
   });
 
@@ -87,7 +88,7 @@ test('connect to a remote server through the local proxy', async ({ page }) => {
   await page.getByRole('button', { name: /^sign in$/i }).click();
 
   // The proxied login lands in the remote's workspace — served through the proxy.
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 });
@@ -111,7 +112,7 @@ test('a local terminal in a remote context is served by the client', async ({ pa
   await page.locator('#username').fill('envadmin');
   await page.locator('#password').fill('EnvPass123!');
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 
@@ -152,7 +153,7 @@ test("the settings table is this machine's, not the instance's", async ({ page, 
   await page.locator('#username').fill('envadmin');
   await page.locator('#password').fill('EnvPass123!');
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 
@@ -191,7 +192,7 @@ test('a remote terminal streams over the WebSocket proxy', async ({ page, reques
   await page.locator('#username').fill('envadmin');
   await page.locator('#password').fill('EnvPass123!');
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 
@@ -201,6 +202,12 @@ test('a remote terminal streams over the WebSocket proxy', async ({ page, reques
   // bytes can take to this page is the proxy. It used to ride on `/api/terminal/local`
   // being proxied, which proved the bridge only as long as that was true.
   const token = await remoteToken(request);
+  // A shell on the instance is the administrator's switch, off by default (0.3.3).
+  const shellOn = await request.patch(`${REMOTE}/api/admin/instance-shell`, {
+    data: { enabled: true },
+    headers: { authorization: `Bearer ${token}` },
+  });
+  expect(shellOn.status()).toBe(204);
   const created = await (
     await request.post(`${REMOTE}/api/terminal/local`, {
       data: { shell: '/usr/bin/bash' },
@@ -265,7 +272,7 @@ test('vault connections are stored zero-knowledge on the remote (ADR 0011)', asy
   await page.locator('#username').fill('envadmin');
   await page.locator('#password').fill('EnvPass123!');
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 
@@ -344,7 +351,7 @@ test('client-execute: a saved connection opens SSH locally and streams over the 
   await page.locator('#username').fill('envadmin');
   await page.locator('#password').fill('EnvPass123!');
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 
@@ -461,7 +468,7 @@ test('client-execute: a decrypted machine verifies its key, a one-shot does not 
   await page.locator('#username').fill('envadmin');
   await page.locator('#password').fill('EnvPass123!');
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 
@@ -557,7 +564,7 @@ test('client-execute: a keyboard-interactive answer reaches the connection that 
   await page.locator('#username').fill('envadmin');
   await page.locator('#password').fill('EnvPass123!');
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 
@@ -666,7 +673,7 @@ test('an attached client obeys clients:false, and it is the client that obeys (A
   await page.locator('#username').fill('envadmin');
   await page.locator('#password').fill('EnvPass123!');
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 
@@ -714,7 +721,7 @@ test('an attached client obeys clients:false, and it is the client that obeys (A
   });
 
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
   await page.getByText('policy-client-box').first().click();
@@ -739,7 +746,7 @@ test('an attached client obeys clients:false, and it is the client that obeys (A
   // Allowed again: the same client probes, from its own network position.
   expect(await set(true)).toBe(204);
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
   await page.getByText('policy-client-box').first().click();

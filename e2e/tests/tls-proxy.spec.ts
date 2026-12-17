@@ -20,7 +20,8 @@ test('pin a self-signed remote cert and log in through the TLS proxy', async ({ 
   await password.fill(strong);
   await page.locator('#confirmPassword').fill(strong);
   await page.locator('button[type="submit"]').click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  // The library's search box: the Terminal button needs `allow_instance_shell`.
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 15_000,
   });
 
@@ -57,7 +58,7 @@ test('pin a self-signed remote cert and log in through the TLS proxy', async ({ 
   await page.getByRole('button', { name: /^sign in$/i }).click();
 
   // The proxied (TLS + pinned) login lands in the remote's workspace.
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 });
