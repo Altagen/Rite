@@ -363,7 +363,9 @@ desktop-only on that instance. The form is where that is enforced: the record is
 before it leaves, so the server cannot inspect it afterwards.
 
 - **Passphrases**: encrypted with the master key, or asked at each connection (ADR 0024 §4)
-- **Agent**: `SSH_AUTH_SOCK`, native shell only — no path, nothing stored, hardware keys
+- **Agent**: `SSH_AUTH_SOCK`, native shell only — no path, nothing stored, hardware keys.
+  A server with accounts refuses agent authentication (target and hops) for the same reason
+  it refuses a key path: its agent is the server's own, and would sign for any account.
 
 ## Sync Security (Phase 2+)
 

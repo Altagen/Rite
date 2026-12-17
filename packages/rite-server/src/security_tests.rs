@@ -505,3 +505,59 @@ async fn a_shared_server_reads_no_ssh_config_and_no_agent_of_its_own() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body.contains("10.0.0.9"), "{body}");
 }
+
+/// On a shared server the SSH agent is the server's own: a member asking for "agent" auth
+/// signed as the server. Refused there, at the target and at every hop; a desktop's own
+/// server still offers its user's agent.
+#[tokio::test]
+async fn a_shared_server_lends_nobody_its_ssh_agent() {
+    let agent = || QuickAuthMethod::Agent {
+        identity: None,
+        forward: false,
+    };
+    let shared = test_state().await.with_accounts();
+    assert!(matches!(
+        quick_auth(&shared, agent()),
+        Err(KeyPathRefused::Agent)
+    ));
+    assert!(matches!(
+        quick_auth(&test_state().await, agent()),
+        Ok(AuthMethod::Agent { .. })
+    ));
+
+    let (_, admin) = signed_in(&shared, "admin", Role::Admin).await;
+    let app = build_router(shared);
+    let on = r#"{"enabled":true}"#;
+    let (status, _) = call(
+        &app,
+        Method::PATCH,
+        "/api/admin/quick-ssh",
+        Some(&admin),
+        on,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let target = |auth: &str, hop: &str| {
+        format!(
+            r#"{{"host":"127.0.0.1","port":1,"username":"u","authMethod":{auth},"jumps":[{hop}]}}"#
+        )
+    };
+    let password = r#"{"type":"password","password":"p"}"#;
+    let hop_by_agent =
+        r#"{"host":"127.0.0.1","port":1,"username":"u","authMethod":{"type":"agent"}}"#;
+    for body in [
+        target(r#"{"type":"agent"}"#, ""),
+        target(password, hop_by_agent),
+    ] {
+        let (status, why) = call(
+            &app,
+            Method::POST,
+            "/api/terminal/quick-ssh",
+            Some(&admin),
+            &body,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(why.contains("agent"), "{why}");
+    }
+}

@@ -6503,21 +6503,37 @@ enum QuickAuthMethod {
 ///
 /// Every handler taking a `QuickAuthMethod` goes through here; `e2e/key-support-check.mjs`
 /// fails the build if one converts with `.into()` instead.
+///
+/// The agent is refused for the same reason: here it is the server's `SSH_AUTH_SOCK`, so
+/// any account would sign as the server — a credential nobody granted them.
 fn quick_auth(state: &ServerState, quick: QuickAuthMethod) -> Result<AuthMethod, KeyPathRefused> {
     if state.accounts && matches!(quick, QuickAuthMethod::PublicKey { .. }) {
-        return Err(KeyPathRefused);
+        return Err(KeyPathRefused::Path);
+    }
+    if state.accounts && matches!(quick, QuickAuthMethod::Agent { .. }) {
+        return Err(KeyPathRefused::Agent);
     }
     Ok(quick.into())
 }
 
-/// The refusal above, as a unit rather than as a `Response`: a response is 128 bytes, and an
-/// `Err` variant that wide widens every `Result` in the call chain (clippy's
-/// `result_large_err`, and it is right).
-struct KeyPathRefused;
+/// The refusal above, as a small enum rather than as a `Response`: a response is 128 bytes,
+/// and an `Err` variant that wide widens every `Result` in the call chain (clippy's
+/// `result_large_err`, and it is right). Named for its first case, the key path.
+enum KeyPathRefused {
+    Path,
+    Agent,
+}
 
 impl IntoResponse for KeyPathRefused {
     fn into_response(self) -> Response {
-        let why = "a key path is read on the machine that opens SSH — this one is a server, so the key has to travel with the record, or the machine needs a desktop client";
+        let why = match self {
+            Self::Path => {
+                "a key path is read on the machine that opens SSH — this one is a server, so the key has to travel with the record, or the machine needs a desktop client"
+            }
+            Self::Agent => {
+                "an SSH agent is the one on the machine that opens SSH — this one is a server, whose agent is not yours: carry the key with the record, or use a desktop client"
+            }
+        };
         (StatusCode::BAD_REQUEST, why).into_response()
     }
 }
