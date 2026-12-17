@@ -174,6 +174,13 @@ For people with several screens who want to watch everything from Rite.
 - [ ] **Container hardening in `deploy/`.** A `HEALTHCHECK` in the image; `cap_drop: [ALL]`,
       `no-new-privileges`, and `read_only` with a tmpfs for what must be writable, in the
       compose files.
+- [ ] **What the 0.3.3 audit proved below the browser.** Each fix has a mutation-checked
+      test, but four of them only at unit level: Quick SSH refusing a key that differs
+      from the stored one (the harness has one key per `host:port`; a second sshd with
+      another key would give it one), the reopen stack dropping a pane's command and Quick
+      SSH panes, the port forwards a member is shown, and a board link refused on save.
+- [ ] **`mode-nudge-check` reads only literal setting keys.** A switch written through
+      `set_switch` (the instance shell and pre-connect ones) escapes it.
 - [ ] Secure credential storage review. What wiping an SSH password and passphrase from
       memory after use cannot reach, and nothing in Rust can: the HTTP body that brought the
       value, the buffers serde passed it through, the `String` copy `russh` takes to
@@ -288,7 +295,8 @@ storage is work that has to be undone the day the profile exists.
 
 ### 🎨 Styling: one place for it
 
-The CSP served to browsers is strict on every axis but one: `style-src` carries
+The CSP is strict on every axis but one, in a browser and, since 0.3.3, in the desktop
+window: `style-src` carries
 `'unsafe-inline'`, because the app writes inline `style={{}}` in its components. Not a
 security fix, which is why it waits: what `'unsafe-inline'` permits is CSS injection, and
 `script-src 'self'` with `object-src 'none'` hold the sharp edges.
@@ -314,6 +322,8 @@ elements of its own — so it gets measured in the tls-proxy suite rather than a
 - [ ] `style-src-elem 'self'` beside the kept `style-src-attr 'unsafe-inline'` in
       `packages/rite-server/src/lib.rs`, with the tls-proxy suite proving the sheets and
       xterm still load — the only item here that actually tightens anything.
+- [ ] `'wasm-unsafe-eval'` checked by hand in WebKitGTK: a sign-in to a server from the
+      desktop hashes in WebAssembly, and the desktop bench does not reach that screen.
 - [ ] Runtime geometry through a CSS variable on the element rather than a style string —
       worth doing for readability, but it buys nothing on the CSP.
 
