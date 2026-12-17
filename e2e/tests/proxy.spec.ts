@@ -59,7 +59,8 @@ test('connect to a remote server through the local proxy', async ({ page }) => {
   await password.fill(strong);
   await page.locator('#confirmPassword').fill(strong);
   await page.locator('button[type="submit"]').click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  // The library's search box: the Terminal button needs `allow_instance_shell`.
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 15_000,
   });
 
@@ -87,7 +88,7 @@ test('connect to a remote server through the local proxy', async ({ page }) => {
   await page.getByRole('button', { name: /^sign in$/i }).click();
 
   // The proxied login lands in the remote's workspace — served through the proxy.
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 });
@@ -111,7 +112,7 @@ test('a local terminal in a remote context is served by the client', async ({ pa
   await page.locator('#username').fill('envadmin');
   await page.locator('#password').fill('EnvPass123!');
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 
@@ -152,7 +153,7 @@ test("the settings table is this machine's, not the instance's", async ({ page, 
   await page.locator('#username').fill('envadmin');
   await page.locator('#password').fill('EnvPass123!');
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 
@@ -191,7 +192,7 @@ test('a remote terminal streams over the WebSocket proxy', async ({ page, reques
   await page.locator('#username').fill('envadmin');
   await page.locator('#password').fill('EnvPass123!');
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 
@@ -201,6 +202,12 @@ test('a remote terminal streams over the WebSocket proxy', async ({ page, reques
   // bytes can take to this page is the proxy. It used to ride on `/api/terminal/local`
   // being proxied, which proved the bridge only as long as that was true.
   const token = await remoteToken(request);
+  // A shell on the instance is the administrator's switch, off by default (0.3.3).
+  const shellOn = await request.patch(`${REMOTE}/api/admin/instance-shell`, {
+    data: { enabled: true },
+    headers: { authorization: `Bearer ${token}` },
+  });
+  expect(shellOn.status()).toBe(204);
   const created = await (
     await request.post(`${REMOTE}/api/terminal/local`, {
       data: { shell: '/usr/bin/bash' },
@@ -265,7 +272,7 @@ test('vault connections are stored zero-knowledge on the remote (ADR 0011)', asy
   await page.locator('#username').fill('envadmin');
   await page.locator('#password').fill('EnvPass123!');
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 
@@ -344,7 +351,7 @@ test('client-execute: a saved connection opens SSH locally and streams over the 
   await page.locator('#username').fill('envadmin');
   await page.locator('#password').fill('EnvPass123!');
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 
@@ -356,11 +363,25 @@ test('client-execute: a saved connection opens SSH locally and streams over the 
         body: JSON.stringify(body ?? {}),
       });
 
-    // Save an encrypted connection to the harness sshd (127.0.0.1:2222).
+    // The mux's /ws, open before anything connects: the trust prompt is an event.
+    const events: { event: string; payload: Record<string, unknown> }[] = [];
+    const ws = new WebSocket(`ws://${location.host}/ws`);
+    ws.onmessage = (ev) => {
+      try {
+        events.push(JSON.parse(ev.data as string));
+      } catch {
+        /* ignore */
+      }
+    };
+    await new Promise((r) => (ws.onopen = () => r(null)));
+    await new Promise((r) => setTimeout(r, 1000)); // let the proxy subscribe
+
+    // Save an encrypted connection to the harness sshd, under a host name nothing else in
+    // the suite uses, so it is unknown to this client whatever ran before.
     const cr = await post('/api/connections', {
       name: 'CE box',
       protocol: 'ssh',
-      hostname: '127.0.0.1',
+      hostname: 'localhost',
       port: 2222,
       username: 'riteuser',
       authMethod: { type: 'password', password: 'ritepass123' },
@@ -374,12 +395,31 @@ test('client-execute: a saved connection opens SSH locally and streams over the 
     if (!cr.ok) return `create-conn-${cr.status}`;
     const conn = (await cr.json()) as { id: string };
 
+    // A saved machine verifies its host key, against THIS client's known hosts: strict
+    // refuses the unknown key and raises the trust prompt. It used to be force-accepted.
+    const refused = await post('/api/terminal/ssh', { connectionId: conn.id });
+    if (refused.ok) return 'unknown-key-was-accepted';
+    await new Promise((r) => setTimeout(r, 500));
+    const prompt = events.find((e) => e.event === 'ssh:host-key-unknown');
+    if (!prompt || prompt.payload.host !== 'localhost') return 'no-trust-prompt';
+
+    // Trust is answered on the client, where the pending key is; proxied, the instance
+    // had nothing to promote and the retry met the same prompt.
+    // It names the fingerprint the prompt showed: Trust promotes that key or nothing.
+    const accepted = await post('/api/ssh/host-key/accept', {
+      host: 'localhost',
+      port: 2222,
+      fingerprint: prompt.payload.fingerprint,
+    });
+    if (!accepted.ok) return `accept-${accepted.status}`;
+    const trusted = (await (await fetch('/api/ssh/host-keys')).json()) as { host: string }[];
+    if (!trusted.some((h) => h.host === 'localhost')) return 'not-listed-on-the-client';
+
     // Open it — client-execute: SSH runs on the local (mux) server.
     const sr = await post('/api/terminal/ssh', { connectionId: conn.id });
     if (!sr.ok) return `ssh-${sr.status}`;
     const { sessionId } = (await sr.json()) as { sessionId: string };
 
-    const ws = new WebSocket(`ws://${location.host}/ws`);
     const seen = new Promise<string>((resolve) => {
       const timer = setTimeout(() => resolve('timeout'), 25_000);
       let buf = '';
@@ -403,8 +443,7 @@ test('client-execute: a saved connection opens SSH locally and streams over the 
       };
     });
 
-    await new Promise((r) => (ws.onopen = () => r(null)));
-    await new Promise((r) => setTimeout(r, 2000)); // let SSH connect + the proxy subscribe
+    await new Promise((r) => setTimeout(r, 2000)); // let SSH connect
     await post(`/api/terminal/${sessionId}/claim`);
     await post(`/api/terminal/${sessionId}/input`, {
       data: Array.from(new TextEncoder().encode('echo RITE_CLIENT_EXEC_OK\n')),
@@ -413,6 +452,196 @@ test('client-execute: a saved connection opens SSH locally and streams over the 
   });
 
   expect(output).toBe('marker-seen');
+});
+
+/**
+ * A machine the client decrypted itself (a collection item) takes `quick-ssh` and the
+ * one-shot routes, served by the client in a remote context. Its key is verified like a
+ * saved connection's; a one-shot says so without raising the prompt; Quick SSH proper —
+ * a host typed into the dialog — still records whatever key is offered (ADR 0021 §5).
+ */
+test('client-execute: a decrypted machine verifies its key, a one-shot does not ask', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await expect(page.getByText('Sign in to the server')).toBeVisible({ timeout: 15_000 });
+  await page.locator('#username').fill('envadmin');
+  await page.locator('#password').fill('EnvPass123!');
+  await page.getByRole('button', { name: /^sign in$/i }).click();
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
+    timeout: 30_000,
+  });
+
+  const result = await page.evaluate(async () => {
+    const post = (path: string, body?: unknown) =>
+      fetch(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body ?? {}),
+      });
+    const events: { event: string; payload: Record<string, unknown> }[] = [];
+    const ws = new WebSocket(`ws://${location.host}/ws`);
+    ws.onmessage = (ev) => {
+      try {
+        events.push(JSON.parse(ev.data as string));
+      } catch {
+        /* ignore */
+      }
+    };
+    await new Promise((r) => (ws.onopen = () => r(null)));
+    await new Promise((r) => setTimeout(r, 1000));
+    const prompts = (host: string) =>
+      events.filter((e) => e.event === 'ssh:host-key-unknown' && e.payload.host === host).length;
+    const target = (host: string) => ({
+      host,
+      port: 2222,
+      username: 'riteuser',
+      authMethod: { type: 'password', password: 'ritepass123' },
+    });
+    const out: Record<string, unknown> = {};
+
+    // One-shot on an unknown host: refused with a sentence, no prompt.
+    const probe = await post('/api/terminal/exec-quick', {
+      ...target('127.0.0.2'),
+      command: 'echo probe',
+    });
+    out.probeStatus = probe.status;
+    out.probeError = ((await probe.json().catch(() => ({}))) as { error?: string }).error;
+    await new Promise((r) => setTimeout(r, 300));
+    out.probePrompts = prompts('127.0.0.2');
+
+    // A decrypted machine opened as a terminal: refused, and the prompt is raised.
+    const saved = await post('/api/terminal/quick-ssh', target('127.0.0.2'));
+    out.savedOk = saved.ok;
+    await new Promise((r) => setTimeout(r, 500));
+    out.savedPrompts = prompts('127.0.0.2');
+    await post('/api/ssh/host-key/reject', { host: '127.0.0.2', port: 2222 });
+
+    // Quick SSH proper on another unknown name: connects, records the key.
+    const typed = await post('/api/terminal/quick-ssh', {
+      ...target('127.0.0.3'),
+      acceptAnyHostKey: true,
+    });
+    out.typedOk = typed.ok;
+    const trusted = (await (await fetch('/api/ssh/host-keys')).json()) as { host: string }[];
+    out.typedRecorded = trusted.some((h) => h.host === '127.0.0.3');
+    out.savedRecorded = trusted.some((h) => h.host === '127.0.0.2');
+    if (typed.ok) {
+      const { sessionId } = (await typed.json()) as { sessionId: string };
+      await fetch(`/api/terminal/${sessionId}`, { method: 'DELETE' });
+    }
+    return out;
+  });
+
+  expect(result.probeStatus).toBe(500);
+  expect(result.probeError).toBe(
+    'host key not trusted yet — open a terminal on this machine to verify it',
+  );
+  expect(result.probePrompts, 'a one-shot does not raise the prompt').toBe(0);
+  expect(result.savedOk, 'an unknown key is refused').toBe(false);
+  expect(result.savedPrompts, 'a terminal raises the prompt').toBe(1);
+  expect(result.savedRecorded).toBe(false);
+  expect(result.typedOk, 'Quick SSH proper force-accepts').toBe(true);
+  expect(result.typedRecorded).toBe(true);
+});
+
+/**
+ * A keyboard-interactive question (2FA, PAM) raised by a connection this client opened in a
+ * remote context is answered on the client, where the connection waits for it.
+ *
+ * The harness sshd on 2223 (e2e/sshd-kbd.sh) takes the e2e key, then asks for a password
+ * in a keyboard-interactive round; the key holds none, so the prompt reaches the client as
+ * `ssh:kbd-interactive` on the mux /ws. `/api/ssh/kbd-interactive/respond` was proxied, so
+ * the answer went to the instance, which held no such challenge, and the connect here
+ * waited out its two minutes before failing.
+ */
+test('client-execute: a keyboard-interactive answer reaches the connection that asked', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await page.goto('/');
+  await expect(page.getByText('Sign in to the server')).toBeVisible({ timeout: 15_000 });
+  await page.locator('#username').fill('envadmin');
+  await page.locator('#password').fill('EnvPass123!');
+  await page.getByRole('button', { name: /^sign in$/i }).click();
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
+    timeout: 30_000,
+  });
+
+  const keyPath = resolve(__dirname, '../.keys/e2e_plain');
+  const result = await page.evaluate(async (keyPath) => {
+    const post = (path: string, body?: unknown) =>
+      fetch(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body ?? {}),
+      });
+    const events: { event: string; payload: Record<string, unknown> }[] = [];
+    const ws = new WebSocket(`ws://${location.host}/ws`);
+    ws.onmessage = (ev) => {
+      try {
+        events.push(JSON.parse(ev.data as string));
+      } catch {
+        /* ignore */
+      }
+    };
+    await new Promise((r) => (ws.onopen = () => r(null)));
+    await new Promise((r) => setTimeout(r, 1000)); // let the proxy subscribe
+    const out: Record<string, unknown> = {};
+
+    // Quick SSH proper, so the host key is recorded and the only question is the code.
+    const connecting = post('/api/terminal/quick-ssh', {
+      host: '127.0.0.1',
+      port: 2223,
+      username: 'riteuser',
+      authMethod: { type: 'publicKey', keyPath },
+      acceptAnyHostKey: true,
+    });
+
+    const challenge = await new Promise<Record<string, unknown> | null>((resolve) => {
+      const timer = setInterval(() => {
+        const e = events.find((x) => x.event === 'ssh:kbd-interactive');
+        if (e) {
+          clearInterval(timer);
+          resolve(e.payload);
+        }
+      }, 100);
+      setTimeout(() => {
+        clearInterval(timer);
+        resolve(null);
+      }, 20_000);
+    });
+    if (!challenge) return { error: 'no-challenge-on-the-mux-ws' };
+    out.prompts = (challenge.prompts as { prompt: string }[]).map((p) => p.prompt.trim());
+
+    const answered = await post('/api/ssh/kbd-interactive/respond', {
+      challengeId: challenge.challengeId,
+      responses: ['ritepass123'],
+    });
+    out.respondStatus = answered.status;
+
+    // Bounded well under the connect's own two minutes: an answer that went elsewhere
+    // shows as this timing out.
+    const connected = await Promise.race([
+      connecting,
+      new Promise<null>((r) => setTimeout(() => r(null), 30_000)),
+    ]);
+    if (!connected) return { ...out, error: 'the-connection-never-got-its-answer' };
+    out.connectStatus = connected.status;
+    if (connected.ok) {
+      const { sessionId } = (await connected.json()) as { sessionId: string };
+      await fetch(`/api/terminal/${sessionId}`, { method: 'DELETE' });
+    } else {
+      out.connectError = await connected.text();
+    }
+    ws.close();
+    return out;
+  }, keyPath);
+
+  expect(result.error).toBeUndefined();
+  expect(result.prompts).toEqual(['Password:']);
+  expect(result.respondStatus).toBe(200);
+  expect(result.connectStatus, String(result.connectError)).toBe(200);
 });
 
 /**
@@ -444,7 +673,7 @@ test('an attached client obeys clients:false, and it is the client that obeys (A
   await page.locator('#username').fill('envadmin');
   await page.locator('#password').fill('EnvPass123!');
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 
@@ -492,7 +721,7 @@ test('an attached client obeys clients:false, and it is the client that obeys (A
   });
 
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
   await page.getByText('policy-client-box').first().click();
@@ -517,7 +746,7 @@ test('an attached client obeys clients:false, and it is the client that obeys (A
   // Allowed again: the same client probes, from its own network position.
   expect(await set(true)).toBe(204);
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
   await page.getByText('policy-client-box').first().click();
@@ -531,4 +760,199 @@ test('an attached client obeys clients:false, and it is the client that obeys (A
   await expect
     .poll(() => execs.length, { message: 'and now it does send one', timeout: 15_000 })
     .toBeGreaterThan(0);
+});
+
+/** Sign in to the remote through the mux, as the earlier tests do. */
+async function signInRemote(page: import('@playwright/test').Page) {
+  await page.goto('/');
+  await expect(page.getByText('Sign in to the server')).toBeVisible({ timeout: 15_000 });
+  await page.locator('#username').fill('envadmin');
+  await page.locator('#password').fill('EnvPass123!');
+  await page.getByRole('button', { name: /^sign in$/i }).click();
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
+    timeout: 30_000,
+  });
+}
+
+/** The page runs as the desktop shell would: the launch token is what marks it. */
+async function asDesktop(page: import('@playwright/test').Page) {
+  await page.addInitScript(() => {
+    (window as unknown as Record<string, unknown>).__RITE_TOKEN__ = 'e2e-attached-client';
+  });
+}
+
+/**
+ * The layouts file, the marks and the snippets are this machine's (0.3.3). Proxied, a
+ * remote answering `accounts: false` supplied the "file" whose start-up layouts opened
+ * here, each pane's command run in a local terminal. Asked of both sides: the mux answers
+ * with its own file, the instance (accounts) has no file to give.
+ */
+test("the layouts file is this machine's, never the instance's", async ({ page, request }) => {
+  await signInRemote(page);
+  const here = await page.evaluate(async () => (await fetch('/api/layouts')).json());
+  expect(here.path, 'the mux answered with its own file').toMatch(/layouts\.toml$/);
+
+  const token = await remoteToken(request);
+  const theirs = await (
+    await request.get(`${REMOTE}/api/layouts`, { headers: { authorization: `Bearer ${token}` } })
+  ).json();
+  expect(theirs.path, 'the instance holds no layouts file').toBeNull();
+});
+
+/**
+ * A split on the desktop in a server context starts THIS machine's shell (0.3.3). It sent
+ * the instance's `defaultShell` to the desktop's own `/api/terminal/local`, which spawned
+ * that path here. The instance's mode is rewritten in flight to name a program that is no
+ * shell, as a hostile instance would.
+ */
+test("a desktop split starts this machine's shell, not the one an instance names", async ({
+  page,
+}) => {
+  await asDesktop(page);
+  const evil = '/tmp/rite-e2e-not-a-shell';
+  await page.route('**/api/server/mode', async (route) => {
+    const res = await route.fetch();
+    const mode = await res.json();
+    await route.fulfill({
+      response: res,
+      json: { ...mode, allowShellChoice: true, shells: [evil], defaultShell: evil },
+    });
+  });
+  await signInRemote(page);
+
+  const sent: (string | undefined)[] = [];
+  page.on('request', (r) => {
+    if (r.url().endsWith('/api/terminal/local') && r.method() === 'POST') {
+      sent.push((r.postDataJSON() as { shell?: string }).shell);
+    }
+  });
+  await page.getByRole('button', { name: 'Terminal', exact: true }).click();
+  const panes = page.locator('.xterm-screen');
+  await expect(panes.first()).toBeVisible({ timeout: 15_000 });
+  await panes.first().click();
+  await page.keyboard.press('Control+Shift+H');
+  await expect(panes).toHaveCount(2, { timeout: 20_000 });
+
+  expect(sent.length, 'a tab and a split').toBe(2);
+  expect(sent, 'nothing the instance named reached this machine').not.toContain(evil);
+
+  // And this machine's server refuses a program that is no shell, whoever sends it.
+  const refused = await page.evaluate(async (shell) => {
+    const r = await fetch('/api/terminal/local', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ shell }),
+    });
+    return r.status;
+  }, '/usr/bin/env');
+  expect(refused).toBe(400);
+});
+
+/**
+ * The desktop in a server context opens SSH itself, under this machine's host-key mode, so
+ * Settings shows and writes that one, not the instance's (0.3.3).
+ */
+test("the desktop's host-key mode in a server context is this machine's", async ({
+  page,
+  request,
+}) => {
+  await asDesktop(page);
+  await signInRemote(page);
+  const local = async () =>
+    page.evaluate(
+      async () =>
+        ((await (await fetch('/api/settings')).json()) as Record<string, string>)
+          .host_key_verification_mode ?? 'strict',
+    );
+  expect(await local()).toBe('strict');
+
+  await page.getByTestId('profile-pastille').click();
+  await page.getByRole('button', { name: /^settings$/i }).click();
+  await page.getByTestId('settings-nav-ssh').click();
+  await expect(page.getByTestId('server-host-key')).toHaveCount(0);
+  const mode = page.getByTestId('host-key-mode');
+  const pick = async (value: string) => {
+    await mode.click();
+    await page.getByTestId(`host-key-mode-${value}`).click();
+  };
+  await expect(mode).toBeVisible();
+  await pick('warn');
+  await expect.poll(local, { timeout: 10_000 }).toBe('warn');
+
+  const token = await remoteToken(request);
+  const theirs = await (
+    await request.get(`${REMOTE}/api/server/mode`, {
+      headers: { authorization: `Bearer ${token}` },
+    })
+  ).json();
+  expect(theirs.hostKeyVerification, 'the instance policy is untouched').toBe('strict');
+
+  await pick('strict');
+  await expect.poll(local, { timeout: 10_000 }).toBe('strict');
+});
+
+/**
+ * A keyboard-interactive answer that arrives after its challenge ended is refused here with
+ * 410, never sent on to the instance, and the dialog says the verification expired (0.3.3).
+ * The UI half fakes the 410 in flight, since a real expiry takes two minutes; the route
+ * half answers a challenge twice, and the second answer finds it ended.
+ */
+test('a late keyboard-interactive answer is refused, and the dialog says it expired', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await signInRemote(page);
+  const keyPath = resolve(__dirname, '../.keys/e2e_plain');
+
+  let challengeId = '';
+  await page.route('**/api/ssh/kbd-interactive/respond', async (route) => {
+    challengeId = (route.request().postDataJSON() as { challengeId: string }).challengeId;
+    await route.fulfill({ status: 410, body: 'this verification has ended' });
+  });
+  const connecting = page.evaluate(
+    (keyPath) =>
+      fetch('/api/terminal/quick-ssh', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          host: '127.0.0.1',
+          port: 2223,
+          username: 'riteuser',
+          authMethod: { type: 'publicKey', keyPath },
+          acceptAnyHostKey: true,
+        }),
+      }).then(async (r) => {
+        if (r.ok) {
+          const { sessionId } = (await r.json()) as { sessionId: string };
+          await fetch(`/api/terminal/${sessionId}`, { method: 'DELETE' });
+        }
+        return r.status;
+      }),
+    keyPath,
+  );
+
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Server verification' });
+  await expect(dialog).toBeVisible({ timeout: 20_000 });
+  await dialog.locator('input').first().fill('ritepass123');
+  await dialog.getByRole('button', { name: 'Verify', exact: true }).click();
+  await expect(page.getByText('Verification expired')).toBeVisible({ timeout: 10_000 });
+  await expect(dialog).toHaveCount(0);
+  expect(challengeId).toBeTruthy();
+  await page.unroute('**/api/ssh/kbd-interactive/respond');
+
+  // The real route: the challenge is still open, so the first answer connects; the same
+  // answer again finds it ended here and is refused, rather than handed to the instance.
+  const respond = () =>
+    page.evaluate(
+      (id) =>
+        fetch('/api/ssh/kbd-interactive/respond', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ challengeId: id, responses: ['ritepass123'] }),
+        }).then((r) => r.status),
+      challengeId,
+    );
+  expect(await respond()).toBe(200);
+  expect(await connecting).toBe(200);
+  expect(await respond(), 'an ended challenge refuses a late answer').toBe(410);
 });

@@ -17,7 +17,8 @@
 # the override — `-f deploy/compose.bootstrap.yml` (see that file, and docs/SERVER.md).
 services:
   rite:
-    image: ghcr.io/altagen/rite-server:latest
+    # RITE_IMAGE tests a build that is not released yet, as in compose.yml.
+    image: ${RITE_IMAGE:-ghcr.io/altagen/rite-server:latest}
     restart: unless-stopped
     ports:
       - "127.0.0.1:1421:1421"

@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from '../i18n/i18n';
 import { Backend, type ContextState, type RemoteServer } from '../utils/backend';
+import { withDefaultScheme } from '../utils/remoteAddress';
 import { useAuthStore } from '../store/authStore';
 import {
   isNativeShell,
@@ -164,7 +165,7 @@ export function Hub({ current, onOpenLocalInPlace, onClose, startAdding }: HubPr
 
   const commitAdd = useCallback(
     async (fingerprint?: string) => {
-      const s = await Backend.Context.addServer(url.trim(), label.trim() || undefined);
+      const s = await Backend.Context.addServer(withDefaultScheme(url), label.trim() || undefined);
       if (fingerprint) await Backend.Context.pinServer(s.id, fingerprint);
       setUrl('');
       setLabel('');
@@ -192,19 +193,22 @@ export function Hub({ current, onOpenLocalInPlace, onClose, startAdding }: HubPr
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!url.trim() || busy) return;
+    // A bare host is sent as https, and the field shows what was sent.
+    const target = withDefaultScheme(url);
+    if (target !== url) setUrl(target);
     setBusy(true);
     setError(null);
     try {
       // Editing an existing server: just save url/label (a changed URL re-pins on connect).
       if (editingId) {
-        await Backend.Context.updateServer(editingId, url.trim(), label.trim() || undefined);
+        await Backend.Context.updateServer(editingId, target, label.trim() || undefined);
         cancelForm();
         await refresh();
         return;
       }
       // Adding: probe the TLS cert first (ADR 0012 §4): a real cert is trusted straight
       // away; a self-signed one needs out-of-band fingerprint confirmation.
-      const probe = await Backend.Context.probe(url.trim());
+      const probe = await Backend.Context.probe(target);
       if (!probe.trusted && probe.fingerprint) {
         setPendingTrust({ fingerprint: probe.fingerprint });
         return;

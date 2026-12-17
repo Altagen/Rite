@@ -20,6 +20,7 @@ pub mod local_collections;
 pub mod local_terminal;
 pub mod local_user;
 pub mod marks_store;
+pub mod private_fs;
 pub mod server_auth;
 pub mod sftp;
 pub mod ssh_config;

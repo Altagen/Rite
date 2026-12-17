@@ -196,6 +196,7 @@ rite/
 - [Layouts](docs/LAYOUTS.md) — The workspace file: presets and layouts
 - [Files](docs/FILES.md) — The files view: sources, copy and move, transfers
 - [Security](docs/SECURITY.md) — Security policy and practices
+- [Upgrading](docs/UPGRADING.md) — What to do when moving to a new release
 - [Roadmap](docs/ROADMAP.md) — Feature roadmap
 - [Release](docs/RELEASE.md) — Release process and conventional commits
 

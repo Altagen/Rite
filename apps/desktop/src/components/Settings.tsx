@@ -1376,8 +1376,10 @@ export function Settings({ onClose, connections, libraryReadable }: SettingsProp
               {/* On a shared server every connection is the server's, so there the policy
                   is the instance's and this row reports it instead of offering a dropdown.
                   It used to offer one to everyone, writing a single shared row: one person
-                  choosing "accept" turned verification off for every account. */}
-              {isLocalContext ? (
+                  choosing "accept" turned verification off for every account. The desktop
+                  opens its connections itself in a server context too, so there the row is
+                  this machine's own (`settingsStore`), and the instance's would mislead. */}
+              {isLocalContext || native ? (
                 <SettingsRow
                   title={t('settings.hostKeyVerification')}
                   hint={t('settings.hostKeyVerificationDesc')}

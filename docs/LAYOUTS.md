@@ -402,6 +402,42 @@ either a quoted string or `true`/`false`. Anything else is refused with its line
 including a `split` that is not one of the four words, a `size` outside 10–90 %, an
 `of` that names no pane placed before it, and two panes of one layout sharing a name.
 
+## Pane actions
+
+Every pane's header carries its actions. The palette (`Ctrl+Shift+Space`) runs them by
+name, `Ctrl+Shift+?` lists every chord, and **Settings ▸ Keyboard** changes any of them.
+On a Mac, `Ctrl` reads `Cmd`.
+
+| Action | Chord | What it does |
+| --- | --- | --- |
+| Split | `Ctrl+Shift+H` · `Ctrl+Shift+D` | A plain terminal beside or below, in the same directory. |
+| Close | `Ctrl+Shift+W` | Closes the focused pane. |
+| Focus | `Ctrl+Alt+←↑→↓` | Moves the keyboard to the pane on that side. |
+| Zoom | `Ctrl+Shift+Enter` | The focused pane fills its tab; again, the layout comes back. |
+| Detach | header button | Moves the pane to a tab of its own. |
+| Move | drag the grip to an edge | Cuts the target pane in two and lands there. |
+| Swap | drag the grip to a pane's centre | The two panes trade places. |
+| Swap with a neighbour | palette, no default chord | The focused pane trades places with the one on that side. |
+| Reopen | `Ctrl+Shift+T` | The last closed pane or tab, again. |
+
+**Zoom** hides the other panes without closing them: their sessions keep running and
+come back unchanged. The tab shows **Zoomed** while it lasts; a click on it restores the
+layout. Moving the focus to another pane, splitting, or closing the zoomed pane also
+restores it.
+
+**Swap** and **move** keep every session as it is: the panes change places, nothing
+reconnects, and the keyboard stays with the pane it was in.
+
+**Reopen** brings back the last closed pane, then the one before, up to twenty per
+window. A pane goes back where it was if its tab is still open, else into a tab of its
+own; a closed tab comes back with its arrangement. It is a **new session** on the same
+target: an SSH pane reconnects to the same machine, a local shell starts where a new
+shell does (the directory went with the old one), an agent pane resumes its
+conversation, a files pane opens on the same side.
+Scrollback, running commands and a preset's command do not come back. A Quick SSH pane
+is not kept. In a browser, `Ctrl+Shift+T` belongs to the browser: the palette has the
+command, and **Settings ▸ Keyboard** can give it a chord.
+
 ## Related
 
 - **Settings ▸ Toolbar** — whether the Layouts button is shown at all.

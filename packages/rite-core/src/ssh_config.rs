@@ -83,10 +83,34 @@ impl SshConfigEntry {
     }
 }
 
+/// The largest SSH config this reads. A real one is a few kilobytes; the bound is what keeps
+/// a path such as `/dev/zero` from filling memory.
+pub const MAX_SSH_CONFIG_BYTES: u64 = 1024 * 1024;
+
+/// Read an SSH config: a regular file of at most [`MAX_SSH_CONFIG_BYTES`]. A device or a
+/// FIFO is refused before it is opened for reading, since either can block or never end.
+fn read_bounded(path: &Path) -> Result<String> {
+    use std::io::Read;
+    let meta =
+        fs::metadata(path).with_context(|| format!("Failed to read SSH config file: {path:?}"))?;
+    if !meta.is_file() {
+        anyhow::bail!("{path:?} is not a regular file");
+    }
+    let mut content = String::new();
+    fs::File::open(path)
+        .with_context(|| format!("Failed to read SSH config file: {path:?}"))?
+        .take(MAX_SSH_CONFIG_BYTES + 1)
+        .read_to_string(&mut content)
+        .with_context(|| format!("Failed to read SSH config file: {path:?}"))?;
+    if content.len() as u64 > MAX_SSH_CONFIG_BYTES {
+        anyhow::bail!("{path:?} is larger than an SSH config can be (1 MiB)");
+    }
+    Ok(content)
+}
+
 /// Parse SSH config file
 pub fn parse_ssh_config<P: AsRef<Path>>(config_path: P) -> Result<Vec<SshConfigEntry>> {
-    let content = fs::read_to_string(&config_path)
-        .with_context(|| format!("Failed to read SSH config file: {:?}", config_path.as_ref()))?;
+    let content = read_bounded(config_path.as_ref())?;
 
     let mut entries = Vec::new();
     let mut current_host: Option<String> = None;
@@ -256,5 +280,25 @@ Host myserver
         assert_eq!(entries[0].host, "myserver");
 
         fs::remove_file(path).unwrap();
+    }
+
+    /// A path is read only if it is a regular file, and only up to the bound: `/dev/zero`
+    /// used to be read until memory ran out.
+    #[test]
+    fn a_config_is_a_bounded_regular_file() {
+        let err = parse_ssh_config("/dev/zero").unwrap_err().to_string();
+        assert!(err.contains("not a regular file"), "{err}");
+
+        let dir = tempfile::tempdir().unwrap();
+        let big = dir.path().join("config");
+        fs::write(&big, "#".repeat(MAX_SSH_CONFIG_BYTES as usize + 1)).unwrap();
+        let err = parse_ssh_config(&big).unwrap_err().to_string();
+        assert!(err.contains("larger"), "{err}");
+
+        fs::write(&big, "#".repeat(MAX_SSH_CONFIG_BYTES as usize)).unwrap();
+        assert!(
+            parse_ssh_config(&big).unwrap().is_empty(),
+            "the bound itself is fine"
+        );
     }
 }

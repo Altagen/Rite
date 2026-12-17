@@ -32,10 +32,6 @@ import { PasteConfirm } from './PasteConfirm';
 import { SplitMenu } from './SplitMenu';
 import { SplitsModal } from './SplitsModal';
 
-// Global cache to track if a terminal has already been initialized
-// This prevents re-writing initial content on remount
-const terminalInitializedCache = new Set<string>();
-
 interface TerminalProps {
   connectionId: string;
   connectionName: string;
@@ -66,6 +62,9 @@ interface TerminalProps {
   subtitle?: string;
   leadActions?: ReactNode;
   onDetach?: () => void; // Optional - callback to detach this pane into a new tab
+  /** Show this pane alone over its tab, or put the layout back — see PaneChrome. */
+  onToggleZoom?: () => void;
+  zoomed?: boolean;
   onDragStart?: (e: React.DragEvent) => void; // Optional - callback when pane drag starts
   onDragEnd?: () => void; // Optional - callback when pane drag ends
   onDragOver?: (e: React.DragEvent) => void; // Optional - callback when dragging over this pane
@@ -107,6 +106,8 @@ export function Terminal({
   subtitle,
   leadActions,
   onDetach,
+  onToggleZoom,
+  zoomed = false,
   onDragStart,
   onDragEnd,
   onDragOver,
@@ -140,6 +141,7 @@ export function Terminal({
   const splitHChord = useBindingText('pane.splitHorizontal');
   const splitVChord = useBindingText('pane.splitVertical');
   const searchChord = useBindingText('pane.search');
+  const zoomChord = useBindingText('pane.zoom');
 
   // The split menu and the splits library, each open or not. Both are small enough
   // to live beside the snippets panel rather than in a store.
@@ -159,9 +161,6 @@ export function Terminal({
   const connectionIdRef = useRef(connectionId);
   const connectionNameRef = useRef(connectionName);
   const isLocalTerminal = connectionId === 'local';
-
-  // Track if terminal was explicitly closed by user
-  const isClosedByUserRef = useRef(false);
 
   // Latest reconnect handler, so the connection-dead listener (set up in an
   // effect) can trigger auto-reconnect without a use-before-define cycle.
@@ -597,11 +596,11 @@ export function Terminal({
       });
 
       // Only initialize session if this is a new terminal (not reattached)
-      const isNewTerminal = !terminalInitializedCache.has(existingSessionId);
+      const isNewTerminal = !terminalPool.isInitialized(existingSessionId);
 
       if (isNewTerminal) {
         setStatus('connected');
-        terminalInitializedCache.add(existingSessionId);
+        terminalPool.markInitialized(existingSessionId);
 
         // Write connection banner for SSH terminals before claiming buffered output,
         // so the display order is: t('term.connected') → MOTD → shell prompt.
@@ -704,40 +703,11 @@ export function Terminal({
       if (unlistenClosed) unlistenClosed();
       if (unlistenDead) unlistenDead();
 
-      if (sessionIdRef.current) {
-        if (isClosedByUserRef.current) {
-          // User explicitly closed - remove from pool
-          // Note: disconnect_terminal is already called in handleClose()
-          terminalInitializedCache.delete(sessionIdRef.current);
-          terminalPool.remove(sessionIdRef.current);
-        } else {
-          // React remount - keep terminal in pool
-          // Don't clear instance.container - the DOM element is still alive
-        }
-      }
+      // The pool keeps the screen across a remount. Closing the pane releases it, with the
+      // session, through the pane kind's `dispose`: one path for every way a pane closes.
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally only recreates on session ID change
   }, [existingSessionId]);
-
-  const handleClose = async () => {
-    // Mark that user explicitly closed this terminal
-    isClosedByUserRef.current = true;
-
-    if (sessionIdRef.current) {
-      try {
-        await Backend.Terminal.disconnectTerminal(sessionIdRef.current);
-      } catch (err) {
-        errorHandler.handle('Failed to disconnect terminal', {
-          severity: ErrorSeverity.WARNING,
-          category: ErrorCategory.TERMINAL,
-          originalError: err,
-          context: { component: 'Terminal', sessionId: sessionIdRef.current },
-          silent: true, // Don't show to user on close
-        });
-      }
-    }
-    onClose();
-  };
 
   const handleReconnect = async (auto = false) => {
     if (!xtermRef.current) return;
@@ -762,6 +732,8 @@ export function Terminal({
       const sessionId = await Backend.Terminal.connectTerminal(connectionId);
 
       sessionIdRef.current = sessionId;
+      const pooled = existingSessionId ? terminalPool.get(existingSessionId) : undefined;
+      if (pooled) pooled.liveSessionId = sessionId;
       await syncPtySize();
       setStatus('connected');
 
@@ -1017,6 +989,39 @@ export function Terminal({
             </div>
           )}
 
+          {/* Zoom: this pane alone over the tab, or the layout back. Lit while zoomed,
+              which is the pane's half of the indicator; the tab carries the other. */}
+          {onToggleZoom && (
+            <button
+              onClick={onToggleZoom}
+              className={`rounded p-1 transition-colors ${
+                zoomed
+                  ? 'bg-primary/20 text-primary hover:bg-primary/30'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+              title={
+                zoomed
+                  ? t('term.unzoom', { chord: zoomChord })
+                  : t('term.zoom', { chord: zoomChord })
+              }
+              aria-pressed={zoomed}
+              data-testid="pane-zoom"
+            >
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d={
+                    zoomed
+                      ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5'
+                      : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'
+                  }
+                />
+              </svg>
+            </button>
+          )}
+
           {/* Detach button - move pane to new tab */}
           {onDetach && (
             <button
@@ -1069,7 +1074,7 @@ export function Terminal({
           </button>
 
           <button
-            onClick={handleClose}
+            onClick={onClose}
             className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
             title={t('term.closeTerminal')}
           >

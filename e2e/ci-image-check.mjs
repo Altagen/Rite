@@ -190,15 +190,22 @@ function actionVersions() {
       .map((d) => `${ACTIONS}/${d.name}/action.yml`),
   ];
   for (const file of files) {
-    for (const [, action, ref] of read(file).matchAll(
-      /^\s*-?\s*uses:\s*([A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+)@([A-Za-z0-9_.-]+)\s*$/gm,
+    // A trailing `# v1.2.3` is part of the pin, so it is read with it. Before the actions
+    // were pinned by SHA this pattern stopped at the ref and skipped any line carrying a
+    // comment, which is how `dtolnay/rust-toolchain` sat at two commits unnoticed.
+    for (const [, action, ref, comment] of read(file).matchAll(
+      /^\s*-?\s*uses:\s*([A-Za-z0-9_.-]+\/[A-Za-z0-9_./-]+)@([A-Za-z0-9_.-]+)(?:[ \t]+#[ \t]*(.*?))?[ \t]*$/gm,
     )) {
       if (!seen.has(action)) seen.set(action, new Set());
       seen.get(action).add(ref);
+      uses.push({ file, action, ref, comment: comment ?? '' });
     }
   }
   return seen;
 }
+
+/** Every remote `uses:` line, with the file it is in and its trailing comment. */
+const uses = [];
 
 console.log('\nand an action is used at one version, not two:');
 
@@ -213,6 +220,42 @@ check('no action is pinned two ways', () => {
     .filter(([, refs]) => refs.size > 1)
     .map(([action, refs]) => `${action} @ ${[...refs].join(' and ')}`);
   assert.deepEqual(split, [], 'one of these moved in one file and not the others');
+});
+
+// A TAG IS A POINTER THE ACTION'S OWNER CAN MOVE. Every third-party action runs with the
+// job's token, and `release.yml` hands some of them `contents: write` and `packages:
+// write`; a retagged `@v3` would run new code there with no change in this repository.
+// So every remote action is pinned by full commit SHA, and the comment beside it says
+// which release that commit is, because that is what Dependabot rewrites and what a
+// reviewer reads. `dtolnay/rust-toolchain` publishes no releases: its comment names the
+// branch and the date instead.
+check('every remote action is pinned by commit SHA, with the release it is', () => {
+  const loose = uses
+    .filter(({ ref }) => !/^[0-9a-f]{40}$/.test(ref))
+    .map(({ file, action, ref }) => `${file}: ${action}@${ref}`);
+  assert.deepEqual(loose, [], 'pin these by full commit SHA, with a `# vX.Y.Z` comment');
+  const unnamed = uses
+    .filter(({ action, comment }) =>
+      action.startsWith('dtolnay/rust-toolchain')
+        ? !/^master as of \d{4}-\d{2}-\d{2}$/.test(comment)
+        : !/^v\d+\.\d+\.\d+$/.test(comment),
+    )
+    .map(({ file, action, ref }) => `${file}: ${action}@${ref}`);
+  assert.deepEqual(unnamed, [], 'a SHA pin needs its `# vX.Y.Z` comment');
+});
+
+check('one SHA is one release, wherever it is written', () => {
+  // Dependabot rewrites the SHA and the comment together; a hand edit can move one and
+  // not the other, and then the comment lies to the reviewer.
+  const named = new Map();
+  for (const { action, ref, comment } of uses) {
+    const repo = action.split('/').slice(0, 2).join('/');
+    const key = `${repo}@${ref}`;
+    if (!named.has(key)) named.set(key, new Set());
+    named.get(key).add(comment);
+  }
+  const split = [...named].filter(([, c]) => c.size > 1).map(([k, c]) => `${k}: ${[...c]}`);
+  assert.deepEqual(split, [], 'one commit carries two version comments');
 });
 
 check('the release workflow publishes through one action version', () => {
@@ -485,6 +528,88 @@ check('a release no runner took is rerun, once, and only for that', () => {
     `${listeners[0]} has no attempt ceiling — GitHub chains three levels of workflow_run, ` +
       'and a rerun that strands again raises this very event',
   );
+});
+
+console.log('\nand a token only goes where it is needed:');
+
+/** Each job of a workflow as text, from its `  name:` line to the next job's. */
+function jobsOf(text) {
+  const body = text.slice(text.search(/^jobs:\s*$/m));
+  const parts = body.split(/^(?=  [A-Za-z0-9_-]+:\s*$)/m).slice(1);
+  // Comments dropped: the one above a job belongs to the part before it, and a comment
+  // that names `cargo build` builds nothing.
+  return parts.map((part) => ({
+    id: part.match(/^  ([A-Za-z0-9_-]+):/)[1],
+    text: part.replace(/^\s*#.*$/gm, ''),
+  }));
+}
+
+// A job that installs or compiles dependencies runs every build script and postinstall in
+// the tree with its token. In the release workflow that token can rewrite the release, so
+// the jobs that build are read-only and hand their output over as artifacts.
+check('no release job that builds can write the release', () => {
+  const building = /\b(pnpm install|npm install|cargo (build|install)|build-server-binary)\b/;
+  const offenders = jobsOf(read(`${WORKFLOWS}/release.yml`))
+    .filter(({ text }) => /^\s+contents:\s*write\b/m.test(text) && building.test(text))
+    .map(({ id }) => id);
+  assert.deepEqual(offenders, [], 'these jobs build with a token that can write the release');
+});
+
+// A prerelease tag (`0.3.3-rc.1`) is a rehearsal of the release workflow: it builds
+// everything, publishes nothing, and pushes no image, so it leaves nothing to clean up. A
+// plain version tag publishes and pushes. The test is the one `prerelease:` uses, so a
+// tag marked prerelease is exactly a tag kept as a draft.
+check('a prerelease tag stays a draft and pushes no image', () => {
+  const jobs = jobsOf(read(`${WORKFLOWS}/release.yml`));
+  const job = (id) => {
+    const found = jobs.find((j) => j.id === id);
+    assert.ok(found, `release.yml no longer has a ${id} job`);
+    return found.text;
+  };
+  const rc = /!\s*contains\(github\.ref_name,\s*'-'\)/;
+  const marked = job('create-release').match(
+    /^\s+prerelease:\s*\$\{\{\s*contains\(github\.ref_name,\s*'-'\)\s*\}\}\s*$/m,
+  );
+  assert.ok(marked, 'create-release no longer marks a tag with a dash as a prerelease');
+  const publishIf = job('publish').match(/^    if:\s*(.+)$/m);
+  assert.ok(
+    publishIf && rc.test(publishIf[1]),
+    'publish runs for a prerelease tag: a rehearsal would go public',
+  );
+  const push = job('build-server-image').match(/^\s+push:\s*(.+)$/m);
+  assert.ok(
+    push && rc.test(push[1]),
+    'the image is pushed for a prerelease tag: a rehearsal would leave a version in the package',
+  );
+});
+
+// `${{ }}` inside `run:` is pasted into the script before the shell parses it, so a value
+// that carries a quote becomes code. Every one goes through `env:` instead.
+check('no expression is spliced into a shell script', () => {
+  const files = [
+    ...workflows.map((f) => `${WORKFLOWS}/${f}`),
+    ...readdirSync(resolve(ROOT, ACTIONS), { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => `${ACTIONS}/${d.name}/action.yml`),
+  ];
+  const spliced = [];
+  for (const file of files) {
+    const lines = read(file).split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(/^(\s*)(?:-\s+)?run:\s*(.*)$/);
+      if (!m) continue;
+      const indent = lines[i].search(/\S/);
+      const script = [m[2]];
+      if (/^[|>]/.test(m[2])) {
+        for (let j = i + 1; j < lines.length; j++) {
+          if (lines[j].trim() && lines[j].search(/\S/) <= indent) break;
+          script.push(lines[j]);
+        }
+      }
+      if (script.some((l) => l.includes('${{'))) spliced.push(`${file}:${i + 1}`);
+    }
+  }
+  assert.deepEqual(spliced, [], 'pass these values through `env:`');
 });
 
 console.log(`\n${passed} checks passed (ubuntu ${image}, shipped binaries on ${

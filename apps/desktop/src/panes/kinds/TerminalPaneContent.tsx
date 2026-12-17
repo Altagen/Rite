@@ -29,6 +29,8 @@ export function TerminalPaneContent({ node, chrome }: PaneContentProps<TerminalP
       initialCommand={node.session.initialCommand}
       note={node.session.note}
       onDetach={chrome.onDetach}
+      onToggleZoom={chrome.onToggleZoom}
+      zoomed={chrome.zoomed}
       onDragStart={chrome.onDragStart}
       onDragEnd={chrome.onDragEnd}
       onDragOver={chrome.onDragOver}

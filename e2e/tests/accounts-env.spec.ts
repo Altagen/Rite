@@ -19,7 +19,8 @@ test('an env-bootstrapped admin can log in from the browser', async ({ page }) =
   await page.getByRole('button', { name: /^sign in$/i }).click();
 
   // Browser-derived Argon2 hash matches the server-derived one → the workspace.
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  // The library's search box: the Terminal button needs `allow_instance_shell`.
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 });

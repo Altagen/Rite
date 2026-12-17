@@ -19,6 +19,7 @@ import { deviceStore } from '../utils/deviceStore';
 import { create } from 'zustand';
 import { Backend } from '../utils/backend';
 import { useServerSession } from './serverSessionStore';
+import { isNativeShell } from '../utils/nativeShell';
 
 export interface Settings {
   autoLockEnabled: boolean;
@@ -63,6 +64,17 @@ const DEVICE_STORE_KEY = 'rite.device-settings';
 /** Is this a shared server, where the settings table is not this person's? */
 const onSharedServer = () => useServerSession.getState().mode?.accounts === true;
 
+/**
+ * The desktop in a server context opens SSH itself, from its own server, which verifies
+ * host keys under its own `host_key_verification_mode` (`/api/settings` is served there).
+ * So that one row is read and written where the connections read it, not in the browser
+ * store, and not as the instance's policy.
+ */
+const hostKeysAreThisMachines = () => onSharedServer() && isNativeShell();
+
+const asHostKeyMode = (raw: string | undefined): Settings['hostKeyVerificationMode'] =>
+  raw === 'warn' || raw === 'accept' ? raw : 'strict';
+
 function readDeviceSettings(): Settings {
   try {
     const raw = deviceStore.getItem(DEVICE_STORE_KEY);
@@ -94,7 +106,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     try {
       set({ isLoading: true, error: null });
       if (onSharedServer()) {
-        set({ settings: readDeviceSettings(), isLoading: false });
+        const device = { ...readDeviceSettings() };
+        if (hostKeysAreThisMachines()) {
+          const local = await Backend.Settings.getAllSettings();
+          device.hostKeyVerificationMode = asHostKeyMode(local.host_key_verification_mode);
+        }
+        set({ settings: device, isLoading: false });
         return;
       }
       const backendSettings = await Backend.Settings.getAllSettings();
@@ -106,8 +123,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         clipboardClearTimeout: parseInt(backendSettings.clipboard_clear_timeout || '30', 10),
         sshKeepAliveEnabled: backendSettings.ssh_keep_alive_enabled === 'true',
         sshKeepAliveInterval: parseInt(backendSettings.ssh_keep_alive_interval || '30', 10),
-        hostKeyVerificationMode: (backendSettings.host_key_verification_mode || 'strict') as
-          'strict' | 'warn' | 'accept',
+        hostKeyVerificationMode: asHostKeyMode(backendSettings.host_key_verification_mode),
         defaultShell: backendSettings.default_shell || '/usr/bin/bash',
         doubleClickConnect: backendSettings.double_click_connect === 'true',
       };
@@ -128,6 +144,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       const updated = { ...settings, ...newSettings };
 
       if (onSharedServer()) {
+        if (hostKeysAreThisMachines() && newSettings.hostKeyVerificationMode !== undefined) {
+          await Backend.Settings.setSetting(
+            'host_key_verification_mode',
+            newSettings.hostKeyVerificationMode,
+          );
+        }
         writeDeviceSettings(updated);
         set({ settings: updated, isLoading: false });
         return;

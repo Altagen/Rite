@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '../../i18n/i18n';
+import { useBindingText } from '../../shortcuts/useShortcut';
 import type { PaneContentProps } from '../registry';
 import type { FilesPaneNode, FilesSide } from '../../types/pane';
 import {
@@ -95,6 +96,7 @@ export function FilesPaneContent(props: PaneContentProps<FilesPaneNode>) {
 
 function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
   const { t } = useTranslation();
+  const zoomChord = useBindingText('pane.zoom');
   const side = node.side;
   const sideKey = keyOf(side);
   const title =
@@ -934,6 +936,27 @@ function FilesBrowser({ node, chrome }: PaneContentProps<FilesPaneNode>) {
           >
             <rect x="3" y="4" width="18" height="16" rx="2" />
             <path d="M3 12h18" />
+          </ToolButton>
+        )}
+        {chrome.onToggleZoom && (
+          <ToolButton
+            label={
+              chrome.zoomed
+                ? t('term.unzoom', { chord: zoomChord })
+                : t('term.zoom', { chord: zoomChord })
+            }
+            onClick={chrome.onToggleZoom}
+            active={chrome.zoomed}
+            testId="pane-zoom"
+            tipEnd
+          >
+            <path
+              d={
+                chrome.zoomed
+                  ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5'
+                  : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'
+              }
+            />
           </ToolButton>
         )}
         <ToolButton label={t('files.close')} onClick={chrome.onClose} tipEnd>

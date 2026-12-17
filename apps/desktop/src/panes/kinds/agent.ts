@@ -13,7 +13,7 @@
 
 import type { PaneKind } from '../registry';
 import type { AgentPaneNode } from '../../types/pane';
-import { Backend } from '../../utils/backend';
+import { releaseTerminal } from './releaseTerminal';
 import { AgentPaneContent } from './AgentPaneContent';
 
 export const agentKind: PaneKind<AgentPaneNode> = {
@@ -26,7 +26,5 @@ export const agentKind: PaneKind<AgentPaneNode> = {
   title: (node) => node.agent.toolName,
   // The same release as a terminal's, because it is the same thing underneath: one
   // SSH channel. Closing the pane ends the agent, which is what closing it means.
-  dispose: async (node) => {
-    await Backend.Terminal.disconnectTerminal(node.session.id);
-  },
+  dispose: (node) => releaseTerminal(node.session.id),
 };

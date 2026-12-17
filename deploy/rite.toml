@@ -20,6 +20,12 @@ open_registration = false
 # in collections, where they are saved, shared and auditable.
 allow_quick_ssh = false
 
+# A terminal opened from the web UI runs ON this server, as its user; a machine's
+# pre-connect hook opened from the web UI runs here too. Both off by default, both
+# console switches while undeclared. Uncomment to lock either one.
+# allow_instance_shell      = false
+# allow_instance_preconnect = false
+
 # The machine dashboard's container and service cards (ADR 0019). These are the only
 # part of the dashboard that runs a command on a host, so they are the only part that
 # costs network. `webui` is enforcement — the browser cannot open SSH, this server

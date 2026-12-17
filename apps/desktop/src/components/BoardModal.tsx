@@ -19,6 +19,7 @@ import {
   catOf,
   mdMini,
   newCardId,
+  safeLinkUrl,
 } from '../utils/board';
 
 interface Props {
@@ -403,8 +404,14 @@ function CardDetail({
               </div>
               <div>
                 <button
-                  onClick={() => window.open(card.url, '_blank', 'noopener,noreferrer')}
-                  className="rounded bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90"
+                  onClick={() => {
+                    const href = safeLinkUrl(card.url);
+                    if (href) window.open(href, '_blank', 'noopener,noreferrer');
+                  }}
+                  disabled={!safeLinkUrl(card.url)}
+                  title={safeLinkUrl(card.url) ? undefined : t('board.linkRefused')}
+                  data-testid="board-open-link"
+                  className="rounded bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {t('board.openLink')}
                 </button>
@@ -513,6 +520,7 @@ function CardForm({
   const [title, setTitle] = useState(existing?.title ?? '');
   const [cat, setCat] = useState(existing ? catOf(existing) : defaultCat);
   const [url, setUrl] = useState(existing?.type === 'link' ? existing.url : '');
+  const [urlRefused, setUrlRefused] = useState(false);
   const [emoji, setEmoji] = useState(existing?.type === 'link' ? existing.emoji : '');
   const [text, setText] = useState(existing?.type === 'note' ? existing.text : '');
   const [label, setLabel] = useState(existing?.type === 'action' ? existing.label : '');
@@ -531,11 +539,16 @@ function CardForm({
     const c = cat.trim() || 'General';
     let card: BoardCard;
     if (type === 'link') {
+      const href = safeLinkUrl(url.trim() || 'https://example.com');
+      if (!href) {
+        setUrlRefused(true);
+        return;
+      }
       card = {
         id,
         type,
         title: ttl,
-        url: url.trim() || 'https://example.com',
+        url: href,
         emoji: emoji.trim() || '🔗',
         cat: c,
       };
@@ -602,10 +615,19 @@ function CardForm({
                 <span className={labelCls}>{t('board.fieldUrl')}</span>
                 <input
                   value={url}
-                  onChange={(e) => setUrl(e.target.value)}
+                  onChange={(e) => {
+                    setUrl(e.target.value);
+                    setUrlRefused(false);
+                  }}
                   className={input}
                   placeholder="https://grafana.acme.io"
+                  data-testid="board-card-url"
                 />
+                {urlRefused && (
+                  <span className="text-destructive" role="alert" data-testid="board-url-refused">
+                    {t('board.linkRefused')}
+                  </span>
+                )}
               </label>
               <div className="flex gap-2.5">
                 <label className={`${fieldCls} w-24`}>
