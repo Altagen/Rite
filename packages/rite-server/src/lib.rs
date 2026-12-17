@@ -25,7 +25,6 @@ use rite_core::connection::{
 };
 use rite_core::connections_manager::ConnectionsManager;
 use rite_core::db::Database;
-use rite_core::ssh_config::SshConfigEntry;
 use rite_core::terminal::{HostKeyTrust, LocalStart, SessionManager};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1373,6 +1372,11 @@ async fn served_locally(state: &ServerState, path: &str) -> bool {
     // meant for the desktop's own vault went to the instance — which refuses the whole
     // family now, but a remote that predates that would have acted on it.
     if is_local_vault_auth(path) {
+        return true;
+    }
+    // This machine's SSH config and SSH agent are read where they are: a shared server
+    // refuses both, and proxied, the desktop would have asked the instance about its own.
+    if path.starts_with("/api/ssh-config/") || path == "/api/ssh/agent-identities" {
         return true;
     }
     // Agent discovery is client-execute too (ADR 0011 §4): a desktop client probes from
@@ -4913,18 +4917,41 @@ struct ParseSshConfigReq {
 }
 
 async fn parse_ssh_config(
+    State(state): State<ServerState>,
     Json(req): Json<ParseSshConfigReq>,
-) -> Result<Json<Vec<SshConfigEntry>>, AppError> {
-    Ok(Json(rite_core::ssh_config::parse_ssh_config(
-        &req.config_path,
-    )?))
+) -> Result<Response, AppError> {
+    // The path is the caller's and the file is THIS machine's: on a shared server that was
+    // any member reading the server's files (or learning which exist) by naming them.
+    if state.accounts {
+        return Ok(not_this_machine("an SSH config"));
+    }
+    let entries = tokio::task::spawn_blocking(move || {
+        rite_core::ssh_config::parse_ssh_config(&req.config_path)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("ssh config read: {e}"))??;
+    Ok(Json(entries).into_response())
 }
 
 /// List the public identities held by the local SSH agent (for the connection
 /// form's identity picker). Local-only, read-only; agent auth is native-gated in
 /// the UI, so this reflects the machine running the client.
-async fn agent_identities() -> Result<Json<Vec<rite_core::terminal::AgentIdentityInfo>>, AppError> {
-    Ok(Json(rite_core::terminal::list_agent_identities().await?))
+async fn agent_identities(State(state): State<ServerState>) -> Result<Response, AppError> {
+    // On a shared server the agent is the server's own (`SSH_AUTH_SOCK`), not a member's.
+    if state.accounts {
+        return Ok(not_this_machine("an SSH agent"));
+    }
+    Ok(Json(rite_core::terminal::list_agent_identities().await?).into_response())
+}
+
+/// A shared server's refusal of a route that reads the machine the server runs on, which
+/// is no member's machine.
+fn not_this_machine(what: &str) -> Response {
+    (
+        StatusCode::GONE,
+        format!("this is a shared server; {what} is read on a member's own machine, with a desktop client"),
+    )
+        .into_response()
 }
 
 #[derive(Deserialize, Serialize)]

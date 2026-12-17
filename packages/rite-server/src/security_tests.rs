@@ -454,3 +454,54 @@ async fn a_forward_names_its_collection_only_on_proof() {
         None
     );
 }
+
+/// A member named a path and the server read it: a file oracle, and `/dev/zero` until the
+/// memory ran out. A shared server reads neither an SSH config nor its own agent for
+/// anyone; a local vault still does both.
+#[tokio::test]
+async fn a_shared_server_reads_no_ssh_config_and_no_agent_of_its_own() {
+    let state = test_state().await.with_accounts();
+    let (_, member) = signed_in(&state, "member", Role::User).await;
+    let (_, admin) = signed_in(&state, "admin", Role::Admin).await;
+    let app = build_router(state);
+    for token in [&member, &admin] {
+        let (status, _) = call(
+            &app,
+            Method::POST,
+            "/api/ssh-config/parse",
+            Some(token),
+            r#"{"configPath":"/etc/passwd"}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::GONE);
+        let (status, _) = call(
+            &app,
+            Method::GET,
+            "/api/ssh/agent-identities",
+            Some(token),
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::GONE);
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config");
+    std::fs::write(&path, "Host box\n  HostName 10.0.0.9\n").unwrap();
+    let state = test_state().await;
+    for p in [
+        "/api/ssh-config/parse",
+        "/api/ssh-config/default-path",
+        "/api/ssh/agent-identities",
+    ] {
+        assert!(
+            served_locally(&state, p).await,
+            "the desktop reads its own {p}"
+        );
+    }
+    let local = build_router(state);
+    let body = json!({ "configPath": path }).to_string();
+    let (status, body) = call(&local, Method::POST, "/api/ssh-config/parse", None, &body).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("10.0.0.9"), "{body}");
+}

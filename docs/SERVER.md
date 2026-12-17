@@ -13,7 +13,10 @@ single local vault. This guide covers self-hosting one.
 
 In server mode a local vault's own routes answer `410 Gone` to everyone, administrators
 included: `/api/local/*` (its collections) and `/api/auth/*` (its master password — set up,
-unlock, lock, change, and `reset`, which wipes the database).
+unlock, lock, change, and `reset`, which wipes the database). So do the two routes that read
+the machine the server runs on, which is no member's: `/api/ssh-config/parse` (an SSH config
+at a path the caller names) and `/api/ssh/agent-identities` (the server's own SSH agent). A
+desktop client reads its own SSH config and agent itself.
 
 Environment:
 
