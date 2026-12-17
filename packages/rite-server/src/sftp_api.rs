@@ -705,6 +705,7 @@ pub(crate) fn read_local_dir(path: &FsPath) -> std::io::Result<Listing> {
     Ok(Listing {
         path: path.to_string_lossy().into_owned(),
         entries,
+        refused: Vec::new(),
     })
 }
 

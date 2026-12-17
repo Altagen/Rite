@@ -84,6 +84,11 @@ attack above.
   holds no certificate authority to validate a signature against, so accepting one
   would silently turn "I know this host" into "I trust whoever signed for it" —
   a different promise from the one shown when the user clicked Trust
+- A machine's directory listing does not decide where a copy lands: a listed name that is
+  not one path component (`../x`, `a/b`) refuses the whole copy of that folder before
+  anything is written, and every path a copy creates is checked, lexically, to stay under
+  its destination. An archive from a machine is unpacked by a `tar` that refuses `..` and
+  absolute names
 - No credentials sent over network in plaintext
 - Sync data encrypted before transmission (E2E)
 
