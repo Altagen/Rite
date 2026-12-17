@@ -987,7 +987,7 @@
       "shellChoice": "Laisser les membres choisir leur shell",
       "shellChoiceDesc": "Désactivé, le shell par défaut ci-dessus est le seul. Activé, un membre choisit parmi les shells installés — par nom, jamais par chemin — dans Réglages ▸ Terminaux ou depuis le + à côté des onglets.",
       "instanceShell": "Autoriser un shell sur ce serveur",
-      "instanceShellDesc": "Un terminal ouvert depuis l’interface web s’exécute ici, sous l’utilisateur du serveur, pour les membres comme pour les administrateurs. Désactivé, l’interface web ne propose aucun terminal local. Les utilisateurs du client de bureau lancent toujours le shell de leur propre machine.",
+      "instanceShellDesc": "Un terminal de l’interface web s’exécute ici, sous l’utilisateur du serveur, pour membres et administrateurs. Désactivé, l’interface web ne propose aucun terminal local. Le client de bureau lance le shell de sa propre machine.",
       "instancePreconnect": "Autoriser les commandes de pré-connexion sur ce serveur",
       "instancePreconnectDesc": "La commande de pré-connexion d’une machine (un proxy, une authentification) exécutée ici, sous l’utilisateur du serveur, avant la connexion depuis l’interface web. Les utilisateurs du client de bureau l’exécutent sur leur propre machine.",
       "quickSsh": "Autoriser Quick SSH",
