@@ -3792,6 +3792,7 @@ dependencies = [
  "glib",
  "image",
  "rfd",
+ "rite-core",
  "rite-server",
  "serde",
  "serde_json",

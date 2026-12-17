@@ -68,6 +68,10 @@ attack above.
 - Master key derived from strong password (Argon2id)
 - Sensitive data zeroized from memory when locked
 - No plaintext credentials on disk
+- On Unix the vault, its journal, its lock and its backups are 0600, and the desktop's data
+  directory is 0700 with `device.json` and `vaults.json` 0600: the vault is encrypted, but its
+  known hosts, settings and the list of vaults are not. Files an earlier version created under
+  the umask are narrowed at launch, a vault when it is opened
 
 #### Network Attacks
 **Threat**: Man-in-the-middle, network sniffing
