@@ -75,7 +75,8 @@ For a headless start — the instance comes up with the account already created 
 override to whichever file you are using:
 
 ```bash
-install -m 600 /dev/null deploy/admin_password.txt
+chmod 700 deploy
+install -m 644 /dev/null deploy/admin_password.txt
 printf '%s' 'a-strong-password' > deploy/admin_password.txt
 docker compose -f deploy/compose.yml -f deploy/compose.bootstrap.yml up
 ```
@@ -87,11 +88,14 @@ does not offer it.
 That is ADR 0020's point: configured, not merely administrable. What it costs is a live
 admin password at rest on this host, so three things are worth knowing.
 
-**The mode matters.** A plain `echo >` creates the file with whatever the umask gives,
-which on most systems is readable by every account on the machine. Compose mounts it as a
-secret, so inside the container it is a file under `/run/secrets` rather than an
-environment variable — `docker inspect`, `/proc/<pid>/environ` and a crash report do not
-carry it. The exposure left is the one on the host, and the mode is what closes it.
+**The modes matter.** Compose mounts the file as a secret, so inside the container it is
+a file under `/run/secrets` rather than an environment variable — `docker inspect`,
+`/proc/<pid>/environ` and a crash report do not carry it. Outside Swarm that secret is a
+bind mount of the host file, owner and mode included, and the server runs as uid 999. A
+`0600` file owned by your account is therefore unreadable in the container, and the
+bootstrap does nothing. The file is `0644` so the container can read it; the directory is
+`0700` so no other account on the host can reach it. The container mounts the file alone,
+so the directory's mode does not get in its way.
 
 **Empty it once the administrator has signed in** — `: > deploy/admin_password.txt`. The
 server reads it at every start and only acts on it while no account exists, so afterwards
@@ -269,10 +273,11 @@ above, both put the address they saw at the right end of the header, which is wh
 reads. The setting takes effect at start-up.
 
 `deploy/compose.caddy.yml` does this already: its network has the fixed subnet
-`172.16.142.0/24`, only Caddy and rite-server are on it, and `RITE__trusted_proxies` is
-that subnet. `172.16.0.0/16` is outside the ranges Docker and Podman allocate from on their
-own; if it clashes with a network on the host, change the subnet and the declaration
-together. `deploy/compose.yml` and `deploy/compose.tls.yml` have no proxy and trust nothing.
+`172.16.142.0/24`, Caddy has the fixed address `172.16.142.10` on it, and
+`RITE__trusted_proxies` is `172.16.142.10/32` — Caddy alone, not a container added to the
+network later. `172.16.0.0/16` is outside the ranges Docker and Podman allocate from on
+their own; if it clashes with a network on the host, change the subnet, Caddy's address and
+the declaration together. `deploy/compose.yml` and `deploy/compose.tls.yml` have no proxy and trust nothing.
 
 **Upgrading a Caddy deployment made before 0.3.3.** Its network was allocated
 automatically, and compose has to recreate it with the fixed subnet:

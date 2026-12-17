@@ -3,11 +3,11 @@
  *
  * rite-server reads `X-Forwarded-For` only from a peer declared in `trusted_proxies`
  * (ADR 0026). In `deploy/compose.caddy.yml` that peer is Caddy, on the compose network, so
- * the file fixes the network's subnet and declares exactly that subnet. The two are two
- * lines in one file that nothing ties together: a subnet changed alone makes the
- * declaration trust a range Caddy is not in, and every visitor shares one sign-up budget
- * again — silently, since nothing fails. A declaration widened alone trusts a header any
- * container on a wider range can write.
+ * the file fixes the network's subnet, gives Caddy a fixed address on it, and declares that
+ * address as a /32. The three are lines in one file that nothing ties together: an address
+ * changed alone makes the declaration trust a peer that is not Caddy, and every visitor
+ * shares one sign-up budget again — silently, since nothing fails. A declaration widened to
+ * the subnet trusts a header any container later added to the network can write.
  *
  * And the files without a proxy keep trusting nothing: a declaration copied into
  * `compose.yml`, where the client reaches rite-server directly, would let the client name
@@ -60,6 +60,21 @@ const subnets = () => {
   return [...networks.matchAll(/subnet:\s*["']?([^\s"']+)["']?/g)].map((m) => m[1]);
 };
 
+/** The service block `name:` inside `services:`, up to the next service. */
+const serviceBlock = (name) => {
+  const services = topBlock(CADDY, 'services') ?? '';
+  const m = new RegExp(`^ {2}${name}:\\n((?: {4,}.*\\n|\\n)*)`, 'm').exec(services);
+  return m ? m[1] : null;
+};
+
+/** Caddy's fixed address on the default network, or null. */
+const caddyAddress = () => {
+  const caddy = serviceBlock('caddy');
+  assert.ok(caddy, 'deploy/compose.caddy.yml has no caddy service');
+  const m = /^ {6}default:\s*\n {8}ipv4_address:\s*["']?([\d.]+)["']?\s*$/m.exec(caddy);
+  return m ? m[1] : null;
+};
+
 /** What the rite service declares as trusted, or null. */
 const trustedIn = (text) => {
   const m = /RITE__trusted_proxies:\s*["']?([^"'\n]*)["']?/.exec(text);
@@ -78,11 +93,25 @@ check('the compose network has exactly one fixed subnet', () => {
   assert.equal(s.length, 1, `the default network declares ${s.length} subnets`);
 });
 
-check('rite-server trusts exactly that subnet', () => {
-  const [subnet] = subnets();
+check('Caddy has a fixed address inside that subnet', () => {
+  const addr = caddyAddress();
+  assert.ok(addr, 'the caddy service no longer sets an ipv4_address on the default network');
+  const { a, b, c, prefix } = parseV4(subnets()[0]);
+  const [w, x, y, z] = addr.split('.').map(Number);
+  assert.ok(prefix === 24, 'this check reads a /24; widen it before the subnet');
+  assert.ok(w === a && x === b && y === c, `${addr} is outside ${subnets()[0]}`);
+  // .0 is the network, .255 the broadcast, .1 the gateway the runtime takes for itself.
+  assert.ok(z > 1 && z < 255, `${addr} is an address the network itself uses`);
+});
+
+check('rite-server trusts Caddy alone, as a /32', () => {
   const trusted = trustedIn(CADDY);
   assert.ok(trusted, 'the rite service no longer declares RITE__trusted_proxies');
-  assert.equal(trusted, subnet, 'the trusted range and the network the proxy is on differ');
+  assert.equal(
+    trusted,
+    `${caddyAddress()}/32`,
+    "the trusted range is not Caddy's address alone",
+  );
 });
 
 check('the subnet is private and no wider than a /24', () => {
@@ -94,11 +123,13 @@ check('the subnet is private and no wider than a /24', () => {
 
 check('both services stay on that network', () => {
   // A service moved to another network would leave Caddy outside the trusted range.
-  const services = topBlock(CADDY, 'services');
-  assert.ok(services, 'deploy/compose.caddy.yml has no services');
-  assert.doesNotMatch(services, /^\s+networks:/m, 'a service joined a network of its own');
-  assert.match(services, /^ {2}caddy:/m);
-  assert.match(services, /^ {2}rite:/m);
+  const rite = serviceBlock('rite');
+  assert.ok(rite, 'deploy/compose.caddy.yml has no rite service');
+  assert.doesNotMatch(rite, /^\s+networks:/m, 'rite joined a network of its own');
+  const nets = /^ {4}networks:\s*\n((?: {6,}.*\n)*)/m.exec(serviceBlock('caddy'));
+  assert.ok(nets, 'caddy names no network, so it has no fixed address');
+  const names = [...nets[1].matchAll(/^ {6}([\w-]+):/gm)].map((m) => m[1]);
+  assert.deepEqual(names, ['default'], 'caddy joined a network other than the default one');
 });
 
 check('Caddy forwards the address it saw, untouched', () => {
@@ -119,8 +150,10 @@ check('the files without a proxy trust nothing', () => {
   assert.doesNotMatch(code(read('deploy/rite.toml')), /trusted_proxies/);
 });
 
-check('docs/SERVER.md names the same subnet', () => {
-  assert.ok(DOC.includes(subnets()[0]), `docs/SERVER.md does not name ${subnets()[0]}`);
+check('docs/SERVER.md names the same subnet, address and declaration', () => {
+  for (const value of [subnets()[0], caddyAddress(), trustedIn(CADDY)]) {
+    assert.ok(DOC.includes(`\`${value}\``), `docs/SERVER.md does not name \`${value}\``);
+  }
 });
 
 console.log(`\n${passed} checks passed`);

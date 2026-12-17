@@ -132,7 +132,7 @@ For people with several screens who want to watch everything from Rite.
       and it is the attack a multi-account server actually meets.
       - The per-instance **trusted-proxy** setting it needed ships (`trusted_proxies`, 0.3.3):
         the default trusts nothing and keys on the socket peer; `deploy/compose.caddy.yml`
-        declares its own proxy's subnet. Signup and token redemption already key on it.
+        declares its own proxy's fixed address. Signup and token redemption already key on it.
       - [ ] With nothing declared, every client behind an undeclared proxy shares the
             proxy's address, so an address counter there would let one sprayer lock the
             whole instance out. Count by address only when `trusted_proxies` is set — or
@@ -163,6 +163,17 @@ For people with several screens who want to watch everything from Rite.
       - Never more than the user's own rights; credentials stay in the vault.
       - Every action visible — the pane is a normal pane the human can watch and take
         over — and logged. The agent's pane has a state like any other (see above).
+- [ ] **The WebSocket token out of the query string.** `/ws` reads `?token=`, because a
+      browser cannot set a header on a WebSocket, so the session token lands in proxy and
+      access logs. A short-lived, single-use ticket minted over an authenticated request.
+- [ ] **Session idle expiry and rotation.** A session token lives until sign-out. Expire it
+      after an idle period, and rotate it on privilege changes.
+- [ ] **A separate uid for the instance shell.** `allow_instance_shell` (0.3.3, off by
+      default) opens a shell as the server's own user, which owns the vault. A dedicated,
+      unprivileged account would keep that shell away from the server's files.
+- [ ] **Container hardening in `deploy/`.** A `HEALTHCHECK` in the image; `cap_drop: [ALL]`,
+      `no-new-privileges`, and `read_only` with a tmpfs for what must be writable, in the
+      compose files.
 - [ ] Secure credential storage review. What wiping an SSH password and passphrase from
       memory after use cannot reach, and nothing in Rust can: the HTTP body that brought the
       value, the buffers serde passed it through, the `String` copy `russh` takes to
@@ -379,6 +390,22 @@ because anything is unresolved on our side.
 - [ ] `rite launch <layout>` - Open a layout
 - [ ] `rite sync` - Manual sync trigger
 - [ ] `rite theme list/install` - Theme management
+
+### 🏗️ Supply chain and CI
+- [ ] **Signed releases and provenance.** `actions/attest-build-provenance` for the
+      tarballs and the image, cosign keyless signatures on the image, an SBOM for the
+      server as well as the client, and `gh attestation verify` in `INSTALL.md`.
+- [ ] **CI as a gate before a release publishes.** `release.yml` does not wait for
+      `ci.yml`: either it `needs` ci.yml through `workflow_call`, or a tag ruleset admits
+      only tags on a commit whose checks passed.
+- [ ] **The toolchain `Containerfile`, fully pinned.** The ubuntu base by digest; go-task's
+      version and checksum instead of `install.sh`; Node checked against `SHASUMS256.txt`;
+      `cargo install cargo-audit` at a fixed version.
+- [ ] **`cargo deny`**: licences, allowed sources, duplicate versions.
+- [ ] **trivy as a failing gate**, not a report.
+- [ ] **CI on the base-image pull requests.** `base-images.yml` opens them with
+      `GITHUB_TOKEN`, and a pull request pushed with that token triggers no workflow
+      (#477 has no checks). Push with a GitHub App token, or dispatch `ci.yml` on the branch.
 
 ### 🌍 Web and deployment
 - [ ] Progressive Web App (PWA)
