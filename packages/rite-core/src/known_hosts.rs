@@ -153,14 +153,16 @@ pub async fn verify_host_key(
     }
 }
 
-/// Add or update a host key for `owner` (after that owner confirmed it).
+/// Record a host key for `owner`, for a host they have no key for: TOFU (accept and warn
+/// modes, Quick SSH). Returns `false`, writing nothing, when another key is stored for the
+/// host: replacing a key is a decision made by forgetting it first, never by connecting.
 pub async fn add_host_key(
     db: &SqlitePool,
     owner: &str,
     host: &str,
     port: u16,
     server_public_key: &PublicKey,
-) -> Result<()> {
+) -> Result<bool> {
     tracing::info!(
         "[known_hosts] Adding/updating host key for {}:{}",
         host,
@@ -172,20 +174,19 @@ pub async fn add_host_key(
     let public_key_data = server_public_key.to_bytes()?;
     let now = current_timestamp();
 
-    // An upsert on this owner's row, and only this owner's — another member's row for the
+    // An insert on this owner's row, and only this owner's — another member's row for the
     // same host is not ours to touch. One statement rather than DELETE-then-INSERT, which
     // two concurrent connections to one host raced each other through (see
-    // `store_pending_host_key`). `added_at` is deliberately left alone on conflict: it is
-    // when this owner first trusted the host, and re-seeing the same key is not a new
-    // decision.
-    sqlx::query(
+    // `store_pending_host_key`). On conflict only `last_seen_at` moves, and only when the
+    // stored key is this one: `added_at` is when this owner first trusted the host, and a
+    // different key is not this function's to write over (it was, and Quick SSH replaced
+    // a verified key with whatever answered).
+    let stored = sqlx::query(
         "INSERT INTO known_hosts (id, user_id, host, port, key_type, fingerprint, public_key_data, added_at, last_seen_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id, host, port) DO UPDATE SET
-           key_type = excluded.key_type,
-           fingerprint = excluded.fingerprint,
-           public_key_data = excluded.public_key_data,
-           last_seen_at = excluded.last_seen_at"
+           last_seen_at = excluded.last_seen_at
+         WHERE known_hosts.public_key_data = excluded.public_key_data"
     )
     .bind(Uuid::new_v4().to_string())
     .bind(owner)
@@ -197,10 +198,16 @@ pub async fn add_host_key(
     .bind(now)
     .bind(now)
     .execute(db)
-    .await?;
+    .await?
+    .rows_affected()
+        > 0;
 
-    tracing::info!("[known_hosts] Host key added successfully");
-    Ok(())
+    if stored {
+        tracing::info!("[known_hosts] Host key added successfully");
+    } else {
+        tracing::warn!("[known_hosts] {host}:{port} has another key stored; not replaced");
+    }
+    Ok(stored)
 }
 
 /// Store a host key offered by an unknown host, pending `owner`'s confirmation
@@ -904,30 +911,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn re_adding_a_host_replaces_only_your_own_row() {
+    async fn adding_a_host_never_replaces_a_different_key() {
         let (db, _dir) = db().await;
         let first = a_key();
         let second = a_key();
-        add_host_key(db.pool(), ALICE, "web-01", 22, &first)
-            .await
-            .unwrap();
-        add_host_key(db.pool(), BOB, "web-01", 22, &first)
-            .await
-            .unwrap();
-
-        add_host_key(db.pool(), ALICE, "web-01", 22, &second)
-            .await
-            .unwrap();
-
-        assert_eq!(list_host_keys(db.pool(), ALICE).await.unwrap().len(), 1);
-        assert_eq!(
-            list_host_keys(db.pool(), ALICE).await.unwrap()[0].fingerprint,
-            calculate_fingerprint(&second)
+        assert!(
+            add_host_key(db.pool(), ALICE, "web-01", 22, &first)
+                .await
+                .unwrap()
         );
-        // Bob's row still holds the key he accepted, not the one Alice replaced it with.
+        assert!(
+            add_host_key(db.pool(), BOB, "web-01", 22, &second)
+                .await
+                .unwrap(),
+            "another member's row is no conflict"
+        );
+
+        assert!(
+            !add_host_key(db.pool(), ALICE, "web-01", 22, &second)
+                .await
+                .unwrap(),
+            "a different key was reported stored"
+        );
+        let mine = list_host_keys(db.pool(), ALICE).await.unwrap();
+        assert_eq!(mine.len(), 1);
+        assert_eq!(mine[0].fingerprint, calculate_fingerprint(&first));
+        assert!(matches!(
+            verify_host_key(db.pool(), ALICE, "web-01", 22, &second)
+                .await
+                .unwrap(),
+            HostKeyVerificationResult::Changed { .. }
+        ));
+        // The same key again is still this key.
+        assert!(
+            add_host_key(db.pool(), ALICE, "web-01", 22, &first)
+                .await
+                .unwrap()
+        );
         assert_eq!(
             list_host_keys(db.pool(), BOB).await.unwrap()[0].fingerprint,
-            calculate_fingerprint(&first)
+            calculate_fingerprint(&second)
         );
     }
 }

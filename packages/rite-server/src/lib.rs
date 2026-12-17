@@ -6456,6 +6456,25 @@ async fn ad_hoc_target_allowed(
             .any(|i| i.id == item))
 }
 
+/// Quick SSH's host-key trust. `acceptAnyHostKey` is a typed host's opt-out (ADR 0021 §5),
+/// honoured only where Quick SSH itself is: not for a request that names a collection item,
+/// which is a saved machine and verified like one, and not on an instance with accounts that
+/// refuses ad-hoc targets, where every target that gets through is a saved one.
+async fn quick_trust(
+    state: &ServerState,
+    user: Option<&User>,
+    req: &QuickSshReq,
+) -> Result<HostKeyTrust, AppError> {
+    let trust = HostKeyTrust::of(&host_key_owner(user));
+    let saved = req.collection_id.is_some() || req.item_id.is_some();
+    let typed_allowed = !state.accounts || state.setting_bool("allow_quick_ssh", false).await?;
+    Ok(if req.accept_any_host_key && !saved && typed_allowed {
+        trust.forcing()
+    } else {
+        trust
+    })
+}
+
 /// The refusal, worded after the setting an administrator has to go and find.
 fn ad_hoc_refusal() -> Response {
     (
@@ -6479,6 +6498,7 @@ async fn quick_ssh(
     {
         return Ok(ad_hoc_refusal());
     }
+    let trust = quick_trust(&state, as_user(&user), &req).await?;
     // Ad-hoc connection, never persisted (mirrors the desktop quick_ssh_connect).
     let auth = match quick_auth(&state, req.auth_method.clone()) {
         Ok(auth) => auth,
@@ -6492,12 +6512,6 @@ async fn quick_ssh(
         quick_connection("quick", &req.host, req.port, &req.username, auth.clone());
     connection.metadata.icon = Some("⚡".to_string());
     connection.metadata.notes = Some("Quick connect (not saved)".to_string());
-    let trust = HostKeyTrust::of(&host_key_owner(as_user(&user)));
-    let trust = if req.accept_any_host_key {
-        trust.forcing()
-    } else {
-        trust
-    };
     let id = state
         .sessions
         .create_quick_ssh_session(
@@ -7832,6 +7846,60 @@ mod tests {
             ["reject", "accept"]
         );
         assert_eq!(sent[1].1["fingerprint"], "SHA256:abc");
+    }
+
+    /// `acceptAnyHostKey` skips nothing for a saved machine, nor where typed hosts are
+    /// refused: it was honoured whatever else the request said.
+    #[tokio::test]
+    async fn accept_any_host_key_is_honoured_for_a_typed_host_only() {
+        let req = |extra: Value| {
+            let mut body = json!({
+                "host": "h", "port": 22, "username": "u",
+                "authMethod": { "type": "password", "password": "p" },
+                "acceptAnyHostKey": true,
+            });
+            body.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value::<QuickSshReq>(body).unwrap()
+        };
+        let forced = |state: ServerState, req: QuickSshReq| async move {
+            quick_trust(&state, None, &req)
+                .await
+                .ok()
+                .unwrap()
+                .force_accept
+        };
+        let desktop = test_state().await;
+        assert!(
+            forced(desktop.clone(), req(json!({}))).await,
+            "a typed host"
+        );
+        assert!(!forced(desktop.clone(), req(json!({ "acceptAnyHostKey": false }))).await);
+        for proof in [
+            json!({ "collectionId": "c", "itemId": "i" }),
+            json!({ "collectionId": "c" }),
+            json!({ "itemId": "i" }),
+        ] {
+            assert!(
+                !forced(desktop.clone(), req(proof.clone())).await,
+                "{proof}"
+            );
+        }
+        let instance = test_state().await.with_accounts();
+        assert!(
+            !forced(instance.clone(), req(json!({}))).await,
+            "typed hosts refused"
+        );
+        instance
+            .db
+            .set_setting("allow_quick_ssh", "1")
+            .await
+            .unwrap();
+        assert!(
+            forced(instance, req(json!({}))).await,
+            "typed hosts allowed"
+        );
     }
 
     fn code_prompt() -> [rite_core::events::KbdPrompt; 1] {

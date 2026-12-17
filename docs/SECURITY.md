@@ -75,10 +75,13 @@ attack above.
 **Mitigations**:
 - SSH's built-in encryption and authentication
 - Host key verification (SSH), trust on first use, recorded in `known_hosts`. Every
-  saved machine is verified, wherever it is opened from; only Quick SSH — a host typed
-  into its dialog — records the offered key unverified. A connection made by the
-  desktop client checks the client's own `known_hosts`, a connection made by a server
-  checks that member's. A dashboard card or a discovery never raises the trust dialog:
+  saved machine is verified, wherever it is opened from: a request that names the
+  collection item it came from is verified whatever else it asks, and so is every
+  request on an instance that refuses typed hosts. Only Quick SSH — a host typed into
+  its dialog — records a key unasked, and only for a host with no key stored: a
+  different key is refused as changed, never written over the one verified. A
+  connection made by the desktop client checks the client's own `known_hosts`, a
+  connection made by a server checks that member's. A dashboard card or a discovery never raises the trust dialog:
   an unknown key fails it with "host key not trusted yet"
 - Trust promotes the key whose fingerprint the dialog showed, or nothing. The key on hold
   is one per host and any later attempt on that host replaces it; when it no longer
@@ -196,14 +199,21 @@ consequences differ. This is worth stating plainly because the UI looks identica
 
 ### The desktop client
 
-A desktop client runs its own local rite-server. `terminal_stays_local` routes
-`/api/terminal/ssh`, `/quick-ssh`, `/exec` and `/exec-quick` to **that local server**, even when
-the client is attached to a remote one (ADR 0011 §4, ADR 0012). So:
+A desktop client runs its own local rite-server. `served_locally` routes
+`/api/terminal/ssh`, `/quick-ssh`, `/exec` and `/exec-quick`, SFTP, transfers and agent
+discovery to **that local server**, even when the client is attached to a remote one (ADR 0011
+§4, ADR 0012). So:
 
 - The SSH connection is opened from the user's own machine and its own network position.
 - A remote rite-server never sees the target, the credentials, or the command output.
 - Everything else (collections, members, the vault blobs) is proxied to the remote server as
   ciphertext.
+
+**Port forwards are the exception.** `/api/forwards` is proxied: in a remote context the
+instance opens a forward, as it does for the web UI, so it is handed that forward's target and
+credentials for as long as it runs, and checks the host key against the member's known hosts
+on the instance. Its trust prompt is the instance's, and an answer this client has nothing
+pending for is sent on to it.
 
 ### The web UI
 
