@@ -6,10 +6,11 @@
  * first shipped. That menu still offers them, because someone who learned the chevron
  * should not have to unlearn it; this is the obvious place, not the only one.
  *
- * The button hides itself when the file declares nothing: an empty dropdown beside
- * the tabs is a permanent invitation to find out it is empty. A file that does not
- * parse is the opposite — that is exactly when you want the button, so it stays and
- * says so.
+ * The button hides itself when it has nothing to offer: no layout declared and no tab
+ * that could be saved as one. An empty dropdown beside the tabs is a permanent invitation
+ * to find out it is empty. A tab on screen is something to offer, so the first layout
+ * can be saved from here and not only from the palette. A file that does not parse is
+ * exactly when the button is wanted, so it stays and says so.
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -85,8 +86,8 @@ export function LayoutsMenu({ onApplyLayout, connections, libraryReadable }: Pro
     return () => document.removeEventListener('keydown', onKey);
   }, [open]);
 
-  // Nothing declared and nothing wrong → no button. See the note at the top.
-  if (layouts.length === 0 && !error && !configuring) return null;
+  // Nothing declared, nothing wrong, nothing to save → no button. See the note at the top.
+  if (layouts.length === 0 && !error && !configuring && !canSave) return null;
 
   return (
     <>
