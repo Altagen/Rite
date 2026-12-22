@@ -1301,9 +1301,13 @@ test('an overlay page carries the nav, which is also the way back', async ({ pag
   }
   await expectWorkspace(page);
 
-  // The workspace's own bar has no "Terminals" entry: it would name the page you are
-  // looking at. The way back exists only where there is somewhere to come back from.
-  await expect(page.getByRole('button', { name: 'Terminals', exact: true })).toHaveCount(0);
+  // The workspace's own bar names it too, marked as the page you are on. With the
+  // instance's shell off there is no Terminal button to say where you are, and an entry
+  // that vanished on its own page would leave the workspace the one page the nav skips.
+  const home = page.locator('header.m-appbar [aria-current="page"]');
+  await expect(home).toHaveCount(1);
+  await expect(home).toHaveText(/Terminals/);
+  await expect(home).toHaveClass(/nav-on/);
 
   // The overlay's own bar, not the workspace's behind it.
   const bar = page.locator('.fixed.inset-0.z-50 > header.m-appbar');

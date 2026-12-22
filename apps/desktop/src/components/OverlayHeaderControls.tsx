@@ -42,7 +42,7 @@ export function OverlayHeaderControls({
   const { user, mode, logout } = useServerSession();
   const setSettingsOpen = useSettingsModal((s) => s.setOpen);
   const settingsOpen = useSettingsModal((s) => s.open);
-  const nav = useAccountsNav({ includeWorkspace: true });
+  const nav = useAccountsNav();
   const path = useRoutePath();
 
   // Esc closes the overlay (a "mode" you open and close over the app), matching the × button —
