@@ -7,48 +7,28 @@
  * request.
  */
 
-import { useRef, useState } from 'react';
-import { useServerSession } from '../store/serverSessionStore';
+import { useState } from 'react';
 import { useAccessRequests } from '../store/accessRequests';
 import { RequestRow } from './AccessRequestsInbox';
-import { OverlayHeaderControls } from './OverlayHeaderControls';
-import riteLogo from '../assets/rite.png';
 import { useTranslation } from '../i18n/i18n';
 
 const PER_PAGE = 8;
 
 export function NotificationsDashboard() {
   const { t } = useTranslation();
-  const { mode } = useServerSession();
   const ctl = useAccessRequests();
   const { requests, error } = ctl;
   const [page, setPage] = useState(0);
 
-  // Keep the page in range if the list shrinks (a grant/dismiss removes a row). Close/Esc live
-  // in OverlayHeaderControls.
+  // Keep the page in range if the list shrinks (a grant/dismiss removes a row). Esc lives in
+  // AccountsShell.
   const pageCount = Math.max(1, Math.ceil(requests.length / PER_PAGE));
   const safePage = Math.min(page, pageCount - 1);
   if (safePage !== page) setPage(safePage);
   const slice = requests.slice(safePage * PER_PAGE, safePage * PER_PAGE + PER_PAGE);
 
-  // The header, for OverflowNav's fit measurement (see OverlayHeaderControls).
-  const appbarRef = useRef<HTMLElement>(null);
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-background text-foreground">
-      <header ref={appbarRef} className="m-appbar m-appbar-fit">
-        <div className="m-brand flex items-center gap-2.5">
-          <img src={riteLogo} alt="Rite" className="h-[26px] rounded-[7px]" />
-        </div>
-        {mode?.instanceName && (
-          <span className="m-chip" title={t('notif.instance')}>
-            <span className="m-dot" />
-            {mode.instanceName}
-          </span>
-        )}
-        <span className="m-spacer" />
-        <OverlayHeaderControls appbarRef={appbarRef} />
-      </header>
-
+    <div className="flex min-h-0 flex-1 flex-col">
       <main className="min-w-0 flex-1 overflow-y-auto px-6 py-7">
         <div className="mx-auto w-full max-w-3xl">
           <div className="mb-5 flex items-center gap-3.5">
