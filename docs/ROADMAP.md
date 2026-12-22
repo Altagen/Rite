@@ -329,6 +329,11 @@ elements of its own — so it gets measured in the tls-proxy suite rather than a
 
 ## 🎨 UI/UX
 
+- [ ] **One app bar, by rights, not by page** (0.3.4). Collections, Teams, the console and
+      the notifications page are overlays that draw a bar of their own, without Files,
+      Quick SSH or Agents, so the bar changes under the cursor on every hop. The pages go
+      under the workspace's one bar instead; its buttons depend on what the person may
+      do, and Files or Agents pressed from a page lead back to the workspace and open it.
 - [ ] Setup wizard — the shell choice and the master password are already in the main
       UI; what is missing is a first-run path offering preferences (theme, font) and an
       import.
