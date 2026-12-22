@@ -1561,6 +1561,8 @@
   },
   "tm": {
     "noSessions": "No active terminal sessions",
+    "noTerminalHere": "No terminal available",
+    "serverShellOff": "Shell on this server: off",
     "doubleClickHint": "Double-click on a connection to open a terminal",
     "notInstalled": "Not installed",
     "dropToMerge": "Drop to merge into this tab",

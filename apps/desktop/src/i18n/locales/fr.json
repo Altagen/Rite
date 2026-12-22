@@ -1561,6 +1561,8 @@
   },
   "tm": {
     "noSessions": "Aucune session de terminal active",
+    "noTerminalHere": "Aucun terminal disponible",
+    "serverShellOff": "Shell sur ce serveur : désactivé",
     "doubleClickHint": "Double-clic sur une connexion pour ouvrir un terminal",
     "notInstalled": "Non installé",
     "dropToMerge": "Déposer pour fusionner dans cet onglet",

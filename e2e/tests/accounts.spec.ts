@@ -217,6 +217,9 @@ test('an instance shell waits for its switch: hidden and refused while off', asy
   expect(await off.text()).toContain('allow_instance_shell');
   await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toHaveCount(0);
   await expect(page.getByTestId('tab-new-terminal')).toHaveCount(0);
+  // The empty work area says so, instead of the screen that invites opening one.
+  await expect(page.getByTestId('server-shell-off')).toBeVisible();
+  await expect(page.getByTestId('terminals-unavailable')).toBeVisible();
 
   await openAdmin(page);
   await page.getByRole('button', { name: 'Instance', exact: true }).click();
@@ -228,6 +231,8 @@ test('an instance shell waits for its switch: hidden and refused while off', asy
 
   const terminal = page.getByRole('button', { name: 'Terminal', exact: true });
   await expect(terminal).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('server-shell-off')).toHaveCount(0);
+  await expect(page.getByTestId('terminals-empty')).toBeVisible();
   const [created] = await Promise.all([
     page.waitForResponse(
       (r) => r.url().endsWith('/api/terminal/local') && r.request().method() === 'POST',

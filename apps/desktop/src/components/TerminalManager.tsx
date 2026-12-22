@@ -507,8 +507,26 @@ export function TerminalManager({
                 d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
               />
             </svg>
-            <p className="text-lg">{t('tm.noSessions')}</p>
-            <p className="mt-2 text-sm">{t('tm.doubleClickHint')}</p>
+            {/* Where this client may not open a shell (a browser on an instance that keeps
+            its shell to itself) and no machine is in reach, nothing here can open a
+            terminal, so the screen does not hint that something could. */}
+            {onNewLocalTerminal || (layoutConnections ?? []).length > 0 ? (
+              <p className="text-lg" data-testid="terminals-empty">
+                {t('tm.noSessions')}
+              </p>
+            ) : (
+              <p className="text-lg" data-testid="terminals-unavailable">
+                {t('tm.noTerminalHere')}
+              </p>
+            )}
+            {(layoutConnections ?? []).length > 0 && (
+              <p className="mt-2 text-sm">{t('tm.doubleClickHint')}</p>
+            )}
+            {!onNewLocalTerminal && (
+              <p className="mt-2 text-sm" data-testid="server-shell-off">
+                {t('tm.serverShellOff')}
+              </p>
+            )}
             {/* A layout opens its own tabs, so this is exactly when it is wanted: nothing
             is open, and the morning is one click away. It used to live only beside the
             tabs, which meant you had to open a terminal before you could open the
