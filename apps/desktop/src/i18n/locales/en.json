@@ -714,6 +714,16 @@
           "label": "Snippets",
           "description": "The snippets library, aimed at the focused pane."
         }
+      },
+      "layouts": {
+        "launch": {
+          "label": "Launch a layout",
+          "description": "The palette, listing the layouts."
+        },
+        "saveCurrent": {
+          "label": "Save the arrangement as a layout",
+          "description": "The current tab, or every tab, as one more layout."
+        }
       }
     },
     "fixed": {
@@ -764,7 +774,15 @@
     "lastWritten": "Last saved {when}.",
     "lastWriteWins": "One copy per account. Two computers saving means the second one wins, with no merge.",
     "open": "Open layouts…",
-    "saveAccount": "Save"
+    "saveAccount": "Save",
+    "saveAs": "Save the arrangement as a layout…",
+    "saveTitle": "Save as a layout",
+    "saveEveryTab": "Every tab ({count})",
+    "saveQuick": "Quick SSH panes: saved as plain shells (not in the library).",
+    "saveToFile": "Written to {path}.",
+    "saveToAccount": "Written to the account's copy.",
+    "savedAs": "Layout saved: {name}",
+    "saveFailed": "Layout not saved: {error}"
   },
   "auth": {
     "expired": "Session expired.",
@@ -1897,7 +1915,10 @@
   },
   "palette": {
     "placeholder": "Command or machine",
-    "empty": "Nothing matches."
+    "empty": "Nothing matches.",
+    "layout": "Layout: {name}",
+    "snippet": "Snippet: {name}",
+    "layoutsPlaceholder": "Layout"
   },
   "cheatsheet": {
     "title": "Keyboard shortcuts",

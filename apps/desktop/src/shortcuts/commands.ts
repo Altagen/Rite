@@ -135,6 +135,14 @@ export const SHORTCUT_COMMANDS: ShortcutCommand[] = [
   // gives: a bare Ctrl+letter belongs to the shell, and Ctrl+S is XOFF. Not bound by
   // gnome-terminal or xfce4-terminal, and reassignable in Settings like every other.
   { id: 'snippets.open', defaultBinding: 'Mod+Shift+S' },
+  // The palette, narrowed to the layouts: each one is also a row of the full palette once a
+  // query is typed. No default: the obvious chord, Mod+Shift+P, is one of the keys the MSI
+  // GK30 drops Shift on (see `palette.open`), and the good chords left are few. A chord can
+  // be assigned in Settings.
+  { id: 'layouts.launch' },
+  // What is on screen, written into the layouts document as one more layout. No default:
+  // done once in a while, and the palette and the Layouts menu both offer it.
+  { id: 'layouts.saveCurrent' },
   // A browser's chord for the next and the previous tab. Ctrl+Tab reaches a shell as a
   // plain Tab, which the Tab key already sends, so the terminal loses nothing. On a Mac,
   // Cmd+Tab is the system's application switcher and never arrives: a chord can be

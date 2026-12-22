@@ -98,6 +98,7 @@ export function SplitPane({
           ${isHorizontal ? 'w-1' : 'h-1'}
         `}
         onMouseDown={handleDividerMouseDown}
+        data-testid={`split-divider-${direction}`}
         onMouseEnter={() => setIsHovering(true)}
         onMouseLeave={() => setIsHovering(false)}
       >

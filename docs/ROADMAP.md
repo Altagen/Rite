@@ -77,8 +77,8 @@ restrict it on their own instance, as the agent policy does.
 ## 🖥️ Terminal
 
 - [ ] Command history: searchable from the palette, persisted across restarts, and
-      later synced across devices. The palette already finds commands and saved machines;
-      history is the source it does not reach.
+      later synced across devices. The palette already finds commands, machines, layouts
+      and snippets; history is the source it does not reach.
 - [ ] Scrollback search with regex — search ships, plain text only.
 - [ ] **Terminal graphics**: inline images (sixel and the inline-image protocols, through
       `@xterm/addon-image`) and the WebGL renderer. Unlocks the TUIs that preview images.
@@ -264,10 +264,7 @@ ADR after it and code after that.
 Layouts ship as a DOCUMENT (`~/.config/rite/layouts.toml`, or a copy sealed on a server
 account, ADR 0027), and Settings leads with the cards it parses.
 
-- [ ] Layout launcher shortcut — there is a Layouts button and a menu, no `Mod+P`.
 - [ ] Layout tags and organization — the file has order and nothing else.
-- [ ] Save the current arrangement AS a layout — `tabPlan.ts` already turns a tree into a
-      plan; the plan → file half is missing.
 - [ ] A conflict guard on the account's layouts, if last-write-wins becomes a nuisance
       (ADR 0027). Show the last-saved time — **done**; then refuse a `PUT` carrying a stale
       `updatedAt`; only then anything resembling a merge.

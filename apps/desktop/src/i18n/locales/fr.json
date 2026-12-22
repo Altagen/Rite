@@ -714,6 +714,16 @@
           "label": "Snippets",
           "description": "La bibliothèque de snippets, pour le panneau actif."
         }
+      },
+      "layouts": {
+        "launch": {
+          "label": "Ouvrir une disposition",
+          "description": "La palette, réduite aux dispositions."
+        },
+        "saveCurrent": {
+          "label": "Enregistrer l’agencement comme disposition",
+          "description": "L’onglet actif, ou tous les onglets, comme une disposition de plus."
+        }
       }
     },
     "fixed": {
@@ -764,7 +774,15 @@
     "lastWritten": "Dernier enregistrement {when}.",
     "lastWriteWins": "Une seule copie par compte. Si deux postes enregistrent, le second gagne, sans fusion.",
     "open": "Ouvrir les dispositions…",
-    "saveAccount": "Enregistrer"
+    "saveAccount": "Enregistrer",
+    "saveAs": "Enregistrer l’agencement comme disposition…",
+    "saveTitle": "Enregistrer comme disposition",
+    "saveEveryTab": "Tous les onglets ({count})",
+    "saveQuick": "Panneaux Quick SSH : enregistrés comme shells simples (absents de la bibliothèque).",
+    "saveToFile": "Écrit dans {path}.",
+    "saveToAccount": "Écrit dans la copie du compte.",
+    "savedAs": "Disposition enregistrée : {name}",
+    "saveFailed": "Disposition non enregistrée : {error}"
   },
   "auth": {
     "expired": "Session expirée.",
@@ -1897,7 +1915,10 @@
   },
   "palette": {
     "placeholder": "Commande ou machine",
-    "empty": "Aucun résultat."
+    "empty": "Aucun résultat.",
+    "layout": "Disposition : {name}",
+    "snippet": "Snippet : {name}",
+    "layoutsPlaceholder": "Disposition"
   },
   "cheatsheet": {
     "title": "Raccourcis clavier",

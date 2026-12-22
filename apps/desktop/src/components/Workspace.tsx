@@ -17,6 +17,7 @@ import { isQuickSsh, keptLeaf, keptTree } from '../store/closedPanes';
 import { disposeAllPanes, paneKind } from '../panes/registry';
 import {
   planLayout,
+  layoutFromPlans,
   NEW_TAB_CWD_HOME,
   type Layout,
   type LayoutPane,
@@ -24,7 +25,7 @@ import {
 } from '../store/layoutsFormat';
 // Reading a live pane tree back into a plan, so a duplicate goes through the same
 // opener a layout does rather than a second tree-walker.
-import { planFromTree } from '../store/tabPlan';
+import { isQuickConnection, planFromTree } from '../store/tabPlan';
 import { useLayouts, startupAlreadyRan, markStartupRan } from '../store/layouts';
 import { useToolbar } from '../store/toolbar';
 import { type ConnectionInfo, type ConnectionsSource } from '../store/connectionsStore';
@@ -135,6 +136,7 @@ import { AgentManager } from './AgentManager';
 import { offersFrom } from '../store/labelsFormat';
 import { LabelManager, type LabelTarget } from './LabelManager';
 import { SnippetsModal } from './SnippetsModal';
+import { SaveLayoutDialog } from './SaveLayoutDialog';
 import { acceptedVocab, formatVocab, type VocabWord } from '../store/labelsFormat';
 import { useInstanceLabels } from '../store/instanceLabels';
 import { useMarks } from '../store/marks';
@@ -331,9 +333,10 @@ export function Workspace({
   // `shortcuts/registry.ts`). They run locked too: the workspace is usable without a vault
   // (base-first, ADR 0014), and with these off a fresh install had no palette, no Settings
   // chord and no Ctrl+Tab until a vault existed.
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  // `layouts` is the palette narrowed to the layouts, which `layouts.launch` opens.
+  const [paletteOpen, setPaletteOpen] = useState<false | 'all' | 'layouts'>(false);
   const [cheatsheetOpen, setCheatsheetOpen] = useState(false);
-  useShortcut('palette.open', () => setPaletteOpen(true));
+  useShortcut('palette.open', () => setPaletteOpen('all'));
   useShortcut('settings.open', () => setShowSettings(true));
   useShortcut('shortcuts.cheatsheet', () => setCheatsheetOpen(true));
 
@@ -493,6 +496,10 @@ export function Workspace({
   // reader may have turned it off, and a button that can only say "none" is not an answer
   // (ADR 0027).
   const layoutsAvailable = useLayouts((s) => s.available);
+  const layoutsError = useLayouts((s) => s.error);
+  const layoutsSupport = useLayouts((s) => s.support);
+  const layoutsPath = useLayouts((s) => s.path);
+  const addLayout = useLayouts((s) => s.addLayout);
   const loadLayouts = useLayouts((s) => s.load);
   // Re-read when the key arrives: on the account support the document is sealed under it,
   // so a load before sign-in found nothing to unseal (ADR 0027).
@@ -1034,12 +1041,17 @@ export function Workspace({
     sessionId: string | null;
     label?: string;
   } | null>(null);
+  /** The active tab's focused pane's session: where the library's Run and the palette's
+   *  snippet rows type. */
+  const focusedSession = (): TerminalSession | null => {
+    const tree = tabGroups.find((tab) => tab.id === activeTabId)?.paneTree;
+    const leaf = tree ? getFocusedPane(tree) : null;
+    return leaf && 'session' in leaf ? leaf.session : null;
+  };
   useShortcut(
     'snippets.open',
     () => {
-      const tree = tabGroups.find((tab) => tab.id === activeTabId)?.paneTree;
-      const leaf = tree ? getFocusedPane(tree) : null;
-      const session = leaf && 'session' in leaf ? leaf.session : null;
+      const session = focusedSession();
       setSnippetsFor({ sessionId: session?.id ?? null, label: session?.connectionName });
     },
     true,
@@ -1961,6 +1973,59 @@ export function Workspace({
     // must not take the rest of the loop with it.
     for (const id of doomed) await handleCloseTab(id);
     setActiveTabId(keepId);
+  };
+
+  /**
+   * Save what is on screen as a layout: the active tab, or every tab, read into plans by
+   * `planFromTree` and written by `layoutFromPlans` into the document the editor saves —
+   * a file on this computer, or the account's sealed copy (ADR 0027).
+   *
+   * Machines are named as the library names them, not by a pane's header, which a layout
+   * may have renamed. A Quick SSH pane is not in the library, so it is written as a plain
+   * shell and the dialog says so. No command is written: a pane's first command already
+   * ran, and a layout that replayed it would run it again at every launch.
+   */
+  const [savingLayout, setSavingLayout] = useState(false);
+  const savableTabs = tabGroups.filter((tab) => tab.paneTree);
+  const activeSavable = savableTabs.find((tab) => tab.id === activeTabId);
+  useShortcut(
+    'layouts.saveCurrent',
+    () => setSavingLayout(true),
+    layoutsAvailable && !layoutsError && !!activeSavable,
+  );
+  useShortcut(
+    'layouts.launch',
+    () => setPaletteOpen('layouts'),
+    layoutsAvailable && layoutsFromFile.length > 0,
+  );
+  const tabsToSave = (everyTab: boolean) =>
+    everyTab ? savableTabs : activeSavable ? [activeSavable] : [];
+  const quickPanes = (everyTab: boolean) =>
+    tabsToSave(everyTab).reduce(
+      (n, tab) => n + getAllPanes(tab.paneTree).filter((p) => isQuickSsh(p)).length,
+      0,
+    );
+  const handleSaveLayout = async (name: string, everyTab: boolean) => {
+    const machineOf = (id: string, header: string) =>
+      isQuickConnection(id)
+        ? undefined
+        : ((conns.connections ?? []).find((c) => c.id === id)?.name ?? header);
+    const plans = tabsToSave(everyTab).flatMap((tab) =>
+      tab.paneTree ? [planFromTree(tab.paneTree, tab.name, { machineOf, headers: true })] : [],
+    );
+    if (plans.length === 0) return;
+    try {
+      const refused = await addLayout(layoutFromPlans(name, plans));
+      if (refused) throw new Error(refused.message);
+      setSavingLayout(false);
+      setToastType('success');
+      setToastMessage(t('layouts.savedAs', { name }));
+    } catch (error) {
+      setToastType('error');
+      setToastMessage(
+        t('layouts.saveFailed', { error: error instanceof Error ? error.message : String(error) }),
+      );
+    }
   };
 
   /**
@@ -3672,9 +3737,27 @@ export function Workspace({
           above the overlay pages) since it drives the same global store. */}
       {paletteOpen && (
         <CommandPalette
+          // Keyed on the scope: `layouts.launch` run from the palette closes it and opens it
+          // narrowed in the same render, and only a remount starts it on an empty query.
+          key={paletteOpen}
           onClose={() => setPaletteOpen(false)}
           machines={conns.connections ?? []}
           onConnect={(m) => void handleConnect(m)}
+          layouts={layoutsAvailable ? layoutsFromFile : []}
+          onLaunchLayout={(layout) => void handleApplyLayout(layout)}
+          snippetSession={focusedSession()?.id ?? null}
+          scope={paletteOpen === 'layouts' ? 'layouts' : undefined}
+        />
+      )}
+      {savingLayout && (
+        <SaveLayoutDialog
+          initialName={activeSavable?.name ?? ''}
+          tabCount={savableTabs.length}
+          quickCount={quickPanes}
+          onAccount={layoutsSupport === 'account'}
+          path={layoutsPath}
+          onSave={handleSaveLayout}
+          onClose={() => setSavingLayout(false)}
         />
       )}
       {cheatsheetOpen && <ShortcutsCheatsheet onClose={() => setCheatsheetOpen(false)} />}
