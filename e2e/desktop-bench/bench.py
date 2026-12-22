@@ -2004,6 +2004,9 @@ def scenario_editmodal(wid):
     })
     js("location.reload(); 1")
     time.sleep(4)
+    # Short enough that the editor has to scroll to reach its buttons.
+    resize(wid, 1200, int(os.environ.get("RITE_BENCH_HEIGHT", "600")))
+    time.sleep(1)
     for _ in range(int(os.environ.get("RITE_BENCH_ROUNDS", "2"))):
         js("(() => { const r = Array.from(document.querySelectorAll('.m-tnode.leaf'))"
            ".find(n => n.textContent.includes('harness')); if (!r) return false;"
@@ -2014,7 +2017,20 @@ def scenario_editmodal(wid):
         shot("edit-open")
         check("the editor opens", js("document.body.innerText.includes('Edit Connection')"))
         time.sleep(float(os.environ.get("RITE_BENCH_WAIT", "35")))
-        js("(() => { const b = Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'Cancel'); if (b) { b.setAttribute('data-bench', 'cancel'); b.scrollIntoView({block: 'center'}); } })()")
+        # Down to the buttons with the real wheel, over the dialog, as a person does.
+        js("(() => { const m = document.querySelector('.m-modal'); if (m) m.setAttribute('data-bench', 'modal'); })()")
+        geo = x("xdotool", "getwindowgeometry", "--shell", wid)
+        org = dict(l.split("=", 1) for l in geo.splitlines() if "=" in l)
+        mid = js("(() => { const b = document.querySelector('[data-bench=modal]').getBoundingClientRect();"
+                 " return {x: Math.round(b.left + b.width/2), y: Math.round(b.top + b.height/2)}; })()")
+        subprocess.run(["xdotool", "mousemove", str(int(org["X"]) + mid["x"]), str(int(org["Y"]) + mid["y"])], check=False)
+        for _ in range(12):
+            subprocess.run(["xdotool", "click", "5"], check=False)
+            time.sleep(0.08)
+        time.sleep(0.8)
+        print("  scrolled:", js("document.querySelector('[data-bench=modal]').scrollTop"))
+        shot("edit-scrolled")
+        js("(() => { const b = Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'Cancel'); if (b) { b.setAttribute('data-bench', 'cancel'); } })()")
         time.sleep(0.5)
         at = real_click(wid, "[data-bench=cancel]")
         print("  under Cancel:", at)
