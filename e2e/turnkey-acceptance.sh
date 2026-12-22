@@ -241,7 +241,10 @@ echo "— phase 2: + deploy/compose.bootstrap.yml, with a file and a secret"
 # Same reason: the bootstrap only acts while no account exists, so phase 1's own
 # administrator would make this phase pass without the secret doing anything.
 wipe
-echo -n 'Turnkey-Acceptance-P4ss!' > deploy/admin_password.txt
+# The mode docs/SERVER.md gives the operator, so this phase proves the documented file is
+# one the server can read: compose bind-mounts it as it is, and the server runs as uid 999.
+install -m 644 /dev/null deploy/admin_password.txt
+printf '%s' 'Turnkey-Acceptance-P4ss!' > deploy/admin_password.txt
 compose up -d >/dev/null 2>&1
 await_health
 

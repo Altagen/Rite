@@ -1967,7 +1967,94 @@ def scenario_unlock(wid):
     check("the machines are listed", js("document.body.innerText.includes('harness')"))
 
 
+def real_click(wid, selector):
+    """Click the middle of `selector` with the real pointer, and say what the page had
+    under that point just before: the element a person's click would land on."""
+    at = js(
+        "(() => { const e = document.querySelector(" + json.dumps(selector) + "); if (!e) return null;"
+        " const b = e.getBoundingClientRect(); const x = b.left + b.width/2, y = b.top + b.height/2;"
+        " const t = document.elementFromPoint(x, y);"
+        " return {x: Math.round(x), y: Math.round(y), hit: !!t && (t === e || e.contains(t)),"
+        " top: t ? (t.tagName + '.' + (t.className || '')).slice(0, 120) : null}; })()"
+    )
+    if not at:
+        return None
+    geo = x("xdotool", "getwindowgeometry", "--shell", wid)
+    org = dict(l.split("=", 1) for l in geo.splitlines() if "=" in l)
+    subprocess.run(["xdotool", "mousemove", str(int(org["X"]) + at["x"]), str(int(org["Y"]) + at["y"])], check=False)
+    time.sleep(0.2)
+    subprocess.run(["xdotool", "click", "1"], check=False)
+    time.sleep(0.8)
+    return at
+
+
+def scenario_editmodal(wid):
+    """The machine editor and Quick SSH, opened and closed with the real pointer, while the
+    dashboard probes a host whose key is not trusted yet."""
+    print("\nedit a machine, then quick ssh, in webkitgtk")
+    focus(wid)
+    check("a vault is created", create_local_vault())
+    col = api("POST", "/api/local/collections", {"name": "bench-edit"})
+    api("POST", f"/api/local/collections/{col['body']['id']}/machines", {
+        "name": "harness", "protocol": "ssh", "hostname": "127.0.0.1", "port": 2222,
+        "username": "riteuser", "authMethod": {"type": "password", "password": "ritepass123"},
+        "color": None, "icon": None, "folder": None, "notes": None,
+        "sshKeepAliveOverride": None, "sshKeepAliveInterval": None, "preconnect": None,
+        "jump": None, "forwards": [], "hc": None,
+    })
+    js("location.reload(); 1")
+    time.sleep(4)
+    for _ in range(int(os.environ.get("RITE_BENCH_ROUNDS", "2"))):
+        js("(() => { const r = Array.from(document.querySelectorAll('.m-tnode.leaf'))"
+           ".find(n => n.textContent.includes('harness')); if (!r) return false;"
+           " r.dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));"
+           " const b = Array.from(r.querySelectorAll('button')).find(b => b.getAttribute('aria-label') === 'Edit' || b.title === 'Edit');"
+           " if (!b) return false; b.click(); return true; })()")
+        time.sleep(1.5)
+        shot("edit-open")
+        check("the editor opens", js("document.body.innerText.includes('Edit Connection')"))
+        time.sleep(float(os.environ.get("RITE_BENCH_WAIT", "35")))
+        js("(() => { const b = Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'Cancel'); if (b) { b.setAttribute('data-bench', 'cancel'); b.scrollIntoView({block: 'center'}); } })()")
+        time.sleep(0.5)
+        at = real_click(wid, "[data-bench=cancel]")
+        print("  under Cancel:", at)
+        shot("edit-after-cancel")
+        check("Cancel closes the editor", not js("document.body.innerText.includes('Edit Connection')"),
+              str(at))
+    # From the machine's dashboard, as a person does: its cards probe the host and fail
+    # on the untrusted key, then its own Edit button.
+    js("(() => { const r = Array.from(document.querySelectorAll('.m-tnode.leaf'))"
+       ".find(n => n.textContent.includes('harness')); r?.querySelector('.m-nm')?.click(); })()")
+    time.sleep(4)
+    shot("dash-open")
+    js("(() => { const b = Array.from(document.querySelectorAll('main button, button'))"
+       ".filter(b => b.textContent.trim() === 'Edit' && b.offsetParent).pop();"
+       " if (b) b.setAttribute('data-bench', 'dashedit'); })()")
+    at = real_click(wid, "[data-bench=dashedit]")
+    print("  under the dashboard's Edit:", at)
+    time.sleep(1.5)
+    shot("dash-edit-open")
+    check("the dashboard's Edit opens the editor", js("document.body.innerText.includes('Edit Connection')"), str(at))
+    time.sleep(float(os.environ.get("RITE_BENCH_WAIT", "35")))
+    js("(() => { const b = Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'Cancel'); if (b) { b.setAttribute('data-bench', 'dcancel'); b.scrollIntoView({block: 'center'}); } })()")
+    time.sleep(0.5)
+    at = real_click(wid, "[data-bench=dcancel]")
+    print("  under Cancel, from the dashboard:", at)
+    shot("dash-edit-after-cancel")
+    check("Cancel closes the editor opened from the dashboard",
+          not js("document.body.innerText.includes('Edit Connection')"), str(at))
+    click_text("Quick SSH")
+    time.sleep(1.5)
+    shot("quick-open")
+    js("(() => { const b = Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'Cancel'); if (b) b.setAttribute('data-bench', 'qcancel'); })()")
+    at = real_click(wid, "[data-bench=qcancel]")
+    print("  under Quick SSH Cancel:", at)
+    shot("quick-after-cancel")
+    check("Cancel closes Quick SSH", not js("!!document.querySelector('[data-bench=qcancel]')"), str(at))
+
+
 SCENARIOS = {
+    "editmodal": scenario_editmodal,
     "chords": scenario_chords,
     "files": scenario_files,
     "osdrop": scenario_osdrop,

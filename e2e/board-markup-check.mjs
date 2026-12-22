@@ -20,7 +20,7 @@
  * Run: node e2e/board-markup-check.mjs
  */
 import assert from 'node:assert/strict';
-import { mdMini, parseBoard } from '../apps/desktop/src/utils/board.ts';
+import { mdMini, parseBoard, safeLinkUrl } from '../apps/desktop/src/utils/board.ts';
 
 let passed = 0;
 const check = (name, fn) => {
@@ -97,6 +97,29 @@ console.log('a stored board is read without being trusted:');
 check('a board that is not an array of cards reads as empty', () => {
   for (const junk of [null, undefined, 42, 'nope', {}, [1, 2], [{ type: 'ghost' }]]) {
     assert.deepEqual(parseBoard(junk), [], `${JSON.stringify(junk)} should read as empty`);
+  }
+});
+
+console.log('a link card opens a web address and nothing else:');
+
+check('http and https pass, normalised', () => {
+  assert.equal(safeLinkUrl('https://grafana.acme.io'), 'https://grafana.acme.io/');
+  assert.equal(safeLinkUrl('  http://10.0.0.9:3000/d?x=1 '), 'http://10.0.0.9:3000/d?x=1');
+});
+
+check('a script, a file, data and nonsense are refused', () => {
+  for (const bad of [
+    'javascript:alert(1)',
+    'JavaScript:alert(1)',
+    ' javascript:alert(1)',
+    'file:///etc/passwd',
+    'data:text/html,<script>alert(1)</script>',
+    'vbscript:x',
+    'grafana.acme.io',
+    '',
+    undefined,
+  ]) {
+    assert.equal(safeLinkUrl(bad), null, `${JSON.stringify(bad)} should be refused`);
   }
 });
 

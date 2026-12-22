@@ -56,7 +56,7 @@ export function QuickSSHModal({
       // travel — "remember" means nothing for a connection that is never saved.
       const authMethod = toAuthMethodInput(auth, 'connect');
 
-      const sessionId = await Backend.Terminal.quickSshConnect(host, username, port, authMethod);
+      const sessionId = await Backend.Terminal.quickSshTyped(host, username, port, authMethod);
 
       // Pass connection info back for potential saving
       const connectionInfo: QuickSSHConnectionInfo = {

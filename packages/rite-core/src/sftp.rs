@@ -87,6 +87,10 @@ pub struct RemoteEntry {
 pub struct Listing {
     pub path: String,
     pub entries: Vec<RemoteEntry>,
+    /// Names the server listed that cannot be one entry of a directory (`../x`, `a/b`):
+    /// left out of `entries`, kept here so a copy of the directory can refuse to start.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<String>,
 }
 
 /// An upload in progress: the caller writes into `file`, then calls
@@ -177,10 +181,16 @@ impl SftpConnection {
     pub async fn list(&self, path: &str) -> Result<Listing> {
         let path = self.canonical(path).await?;
         let mut entries = Vec::new();
+        let mut refused = Vec::new();
         for entry in self.sftp.read_dir(path.as_str()).await? {
             let name = entry.file_name().to_string();
-            if name == "." || name == ".." {
-                continue;
+            match listed(&name) {
+                Listed::Keep => {}
+                Listed::Skip => continue,
+                Listed::Refuse => {
+                    refused.push(name);
+                    continue;
+                }
             }
             let meta = entry.metadata();
             let file_type = entry.file_type();
@@ -215,7 +225,11 @@ impl SftpConnection {
             });
         }
         sort_entries(&mut entries);
-        Ok(Listing { path, entries })
+        Ok(Listing {
+            path,
+            entries,
+            refused,
+        })
     }
 
     /// Open a file for reading, with its size when the server gives one.
@@ -526,6 +540,27 @@ pub fn check_name(name: &str) -> std::result::Result<(), SftpRefusal> {
     Ok(())
 }
 
+/// What a listing does with a name a server sent.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Listed {
+    Keep,
+    /// `.` and `..`: every directory has them, none is an entry.
+    Skip,
+    /// Not one path component (`../x`, `a/b`, a NUL): no filesystem holds such a name, so
+    /// the server is broken or hostile, and a copy built on it would write elsewhere.
+    Refuse,
+}
+
+pub fn listed(name: &str) -> Listed {
+    if name == "." || name == ".." {
+        Listed::Skip
+    } else if check_name(name).is_err() {
+        Listed::Refuse
+    } else {
+        Listed::Keep
+    }
+}
+
 /// `dir` + `/` + `name`, without doubling the slash at the root.
 pub fn join(dir: &str, name: &str) -> String {
     if dir.ends_with('/') {
@@ -585,6 +620,25 @@ mod tests {
         }
         for bad in ["", ".", "..", "a/b", "/abs", "nul\0byte"] {
             assert!(check_name(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_listed_name_that_is_not_one_component_is_refused() {
+        assert_eq!(listed("."), Listed::Skip);
+        assert_eq!(listed(".."), Listed::Skip);
+        for keep in ["file.txt", ".bashrc", "..hidden", "a\\b"] {
+            assert_eq!(listed(keep), Listed::Keep, "{keep:?}");
+        }
+        for bad in [
+            "../x",
+            "../../.bashrc",
+            "a/b",
+            "/etc/passwd",
+            "",
+            "nul\0byte",
+        ] {
+            assert_eq!(listed(bad), Listed::Refuse, "{bad:?}");
         }
     }
 

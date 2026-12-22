@@ -75,7 +75,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
           set -eu
           gh run rerun "$RUN_ID" --repo "$REPO" --failed
-          echo "attempt $((${{ github.event.workflow_run.run_attempt }} + 1)) requested"
+          echo "attempt $((ATTEMPT + 1)) requested"

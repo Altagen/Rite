@@ -69,6 +69,8 @@ export function AgentPaneContent({ node, chrome }: PaneContentProps<AgentPaneNod
       onSplitWith={chrome.onSplitWith}
       note={session.note}
       onDetach={chrome.onDetach}
+      onToggleZoom={chrome.onToggleZoom}
+      zoomed={chrome.zoomed}
       onDragStart={chrome.onDragStart}
       onDragEnd={chrome.onDragEnd}
       onDragOver={chrome.onDragOver}

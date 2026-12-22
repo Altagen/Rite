@@ -640,7 +640,7 @@ mod tests {
     #[test]
     fn a_carried_key_is_only_ever_in_the_ciphertext() {
         let conn = vault_key_connection();
-        let master = MasterKey::derive("test-password", b"0123456789abcdef").expect("key");
+        let master = MasterKey::create("test-password").expect("key").0;
         let (ciphertext, nonce) = conn.encrypt_credentials(&master).expect("encrypted");
 
         let needle = MARKER.as_bytes();

@@ -1,7 +1,8 @@
 # Installing RITE
 
 What a release ships, and how to run it. Building from source is in the
-[README](./README.md); running an instance for a team is in [docs/SERVER.md](docs/SERVER.md).
+[README](./README.md); running an instance for a team is in [docs/SERVER.md](docs/SERVER.md);
+moving from an earlier release is in [docs/UPGRADING.md](docs/UPGRADING.md).
 
 ## What a release contains
 
@@ -54,7 +55,7 @@ with a secret, so it will not ask anyone to run a script they have not seen.
 ### By hand
 
 ```bash
-VERSION=0.3.2
+VERSION=0.3.3
 BASE=https://github.com/Altagen/Rite/releases/download/$VERSION
 
 curl -fLO $BASE/rite-$VERSION-linux-x86_64.tar.gz
@@ -118,7 +119,7 @@ A download with `curl` is not quarantined and needs nothing.
 One image, the configuration outside it:
 
 ```bash
-podman pull ghcr.io/altagen/rite-server:0.3.2
+podman pull ghcr.io/altagen/rite-server:0.3.3
 ```
 
 [docs/SERVER.md](docs/SERVER.md) covers what it needs to be useful: a volume for the

@@ -391,9 +391,16 @@ export type KnownHost = z.infer<typeof KnownHostSchema>;
 
 // SSH host-key confirmation
 export const BackendSsh = {
-  /** Trust a pending unknown host key so the next connection succeeds. */
-  acceptHostKey: (host: string, port: number) =>
-    invokeWithValidation('accept_host_key', z.null(), { host, port }),
+  /**
+   * Trust the pending host key whose fingerprint the dialog showed, so the next connection
+   * succeeds. `null` once trusted; another key on hold comes back instead, untrusted.
+   */
+  acceptHostKey: (host: string, port: number, fingerprint: string) =>
+    invokeWithValidation(
+      'accept_host_key',
+      z.object({ keyType: z.string(), fingerprint: z.string() }).nullable(),
+      { host, port, fingerprint },
+    ),
 
   /** Drop a pending unknown host key (user declined). */
   rejectHostKey: (host: string, port: number) =>
@@ -661,7 +668,24 @@ export const BackendTerminal = {
     }),
 
   /**
-   * Quick SSH connect (temporary connection)
+   * Quick SSH proper: a host typed into the dialog, never saved. Its key is recorded
+   * without being verified first (ADR 0021 §5), which is what `acceptAnyHostKey` asks
+   * for; `quickSshConnect` below, a saved machine, is verified.
+   */
+  quickSshTyped: (host: string, username: string, port: number, authMethod: AuthMethodInput) =>
+    invokeWithValidation('quick_ssh_connect', StringSchema, {
+      host,
+      username,
+      port,
+      authMethod,
+      jumps: [],
+      acceptAnyHostKey: true,
+    }),
+
+  /**
+   * Open a saved machine the client decrypted (a collection item in a server context).
+   * Its host key is verified like any saved connection's: an unknown one raises the
+   * trust dialog, a changed one is refused.
    */
   quickSshConnect: (
     host: string,
@@ -767,6 +791,10 @@ const ServerModeSchema = z.object({
   // Whether a member may deviate from `defaultShell` within `shells`. Off/absent ⇒ the
   // default is the only shell, which is how every server behaved before this existed.
   allowShellChoice: z.boolean().optional(),
+  // Whether a member may open a shell ON this instance, and whether a pre-connect hook may
+  // run there. Off/absent ⇒ refused: either is a command run as the server's own user.
+  allowInstanceShell: z.boolean().optional(),
+  allowInstancePreconnect: z.boolean().optional(),
   // ADR 0024 §4. Permissive when absent, which is also the server's default: forbidding a
   // stored passphrase while Rite stores passwords would be the appearance of hardening.
   allowSecretStorage: z.boolean().optional(),
@@ -1080,6 +1108,12 @@ export const BackendAdmin = {
   /** Let a member read a stored secret back (ADR 0024 §4-5). */
   setSecretReveal: (enabled: boolean) =>
     invokeWithValidation('admin_set_secret_reveal', z.null(), { enabled }),
+  /** Allow/forbid a shell on the instance itself (org-admin). */
+  setInstanceShell: (enabled: boolean) =>
+    invokeWithValidation('admin_set_instance_shell', z.null(), { enabled }),
+  /** Allow/forbid a pre-connect hook run on the instance itself (org-admin). */
+  setInstancePreconnect: (enabled: boolean) =>
+    invokeWithValidation('admin_set_instance_preconnect', z.null(), { enabled }),
   /** Allow/forbid ad-hoc Quick SSH from the toolbar (org-admin). */
   setQuickSsh: (enabled: boolean) =>
     invokeWithValidation('admin_set_quick_ssh', z.null(), { enabled }),

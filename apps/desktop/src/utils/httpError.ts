@@ -14,11 +14,14 @@ export type HttpErrorKind =
 export class RiteHttpError extends Error {
   status: number; // 0 for a network failure
   kind: HttpErrorKind;
-  constructor(message: string, status: number, kind: HttpErrorKind) {
+  /** The JSON body of the refusal, when it had one. */
+  body: unknown;
+  constructor(message: string, status: number, kind: HttpErrorKind, body?: unknown) {
     super(message);
     this.name = 'RiteHttpError';
     this.status = status;
     this.kind = kind;
+    this.body = body;
   }
 }
 

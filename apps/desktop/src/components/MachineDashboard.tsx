@@ -17,6 +17,7 @@ import { useHealth } from '../store/healthStore';
 import { useServerSession } from '../store/serverSessionStore';
 import { useDisplayPrefs } from '../store/displayPrefs';
 import { isNativeShell } from '../utils/nativeShell';
+import { hostKeyRefusal } from '../utils/hostKeyRefusal';
 import { probeBlockedReason, probeVerdict, type ProbeVerdict } from '../utils/dashboardProbes';
 import type { ConnectionInfo, PortForwardConfig } from '../store/connectionsStore';
 import type { PortForwardInfo, RemoteCommandOutput } from '../utils/backend';
@@ -741,6 +742,18 @@ const RowBtn = ({
   </button>
 );
 
+/** A probe's failure as a card shows it: a held-back host-key prompt in the reader's words. */
+function probeErrorText(err: string, t: (key: string) => string): string {
+  switch (hostKeyRefusal(err)) {
+    case 'untrusted':
+      return t('dash.hostKeyUntrusted');
+    case 'changed':
+      return t('dash.hostKeyChanged');
+    default:
+      return err;
+  }
+}
+
 /**
  * Keep a probing card current while it is on screen (ADR 0019 §3).
  *
@@ -895,7 +908,9 @@ function ContainersCard({
       }
     >
       {err ? (
-        <p className="text-xs text-red-500">{t('dash.probeError', { err })}</p>
+        <p className="text-xs text-red-500">
+          {t('dash.probeError', { err: probeErrorText(err, t) })}
+        </p>
       ) : !loaded ? (
         <p className="text-xs text-muted-foreground">{t('dash.detecting')}</p>
       ) : runtime === 'none' ? (
@@ -1144,7 +1159,9 @@ function ServicesCard({
       }
     >
       {err ? (
-        <p className="text-xs text-red-500">{t('dash.probeError', { err })}</p>
+        <p className="text-xs text-red-500">
+          {t('dash.probeError', { err: probeErrorText(err, t) })}
+        </p>
       ) : !loaded ? (
         <p className="text-xs text-muted-foreground">{t('dash.detecting')}</p>
       ) : rows.length === 0 ? (

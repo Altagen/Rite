@@ -82,7 +82,7 @@ fn current_timestamp() -> i64 {
 }
 
 /// Calculate SHA256 fingerprint of a public key
-fn calculate_fingerprint(public_key: &PublicKey) -> String {
+pub fn calculate_fingerprint(public_key: &PublicKey) -> String {
     public_key.fingerprint(HashAlg::Sha256).to_string()
 }
 
@@ -153,14 +153,16 @@ pub async fn verify_host_key(
     }
 }
 
-/// Add or update a host key for `owner` (after that owner confirmed it).
+/// Record a host key for `owner`, for a host they have no key for: TOFU (accept and warn
+/// modes, Quick SSH). Returns `false`, writing nothing, when another key is stored for the
+/// host: replacing a key is a decision made by forgetting it first, never by connecting.
 pub async fn add_host_key(
     db: &SqlitePool,
     owner: &str,
     host: &str,
     port: u16,
     server_public_key: &PublicKey,
-) -> Result<()> {
+) -> Result<bool> {
     tracing::info!(
         "[known_hosts] Adding/updating host key for {}:{}",
         host,
@@ -172,20 +174,19 @@ pub async fn add_host_key(
     let public_key_data = server_public_key.to_bytes()?;
     let now = current_timestamp();
 
-    // An upsert on this owner's row, and only this owner's — another member's row for the
+    // An insert on this owner's row, and only this owner's — another member's row for the
     // same host is not ours to touch. One statement rather than DELETE-then-INSERT, which
     // two concurrent connections to one host raced each other through (see
-    // `store_pending_host_key`). `added_at` is deliberately left alone on conflict: it is
-    // when this owner first trusted the host, and re-seeing the same key is not a new
-    // decision.
-    sqlx::query(
+    // `store_pending_host_key`). On conflict only `last_seen_at` moves, and only when the
+    // stored key is this one: `added_at` is when this owner first trusted the host, and a
+    // different key is not this function's to write over (it was, and Quick SSH replaced
+    // a verified key with whatever answered).
+    let stored = sqlx::query(
         "INSERT INTO known_hosts (id, user_id, host, port, key_type, fingerprint, public_key_data, added_at, last_seen_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id, host, port) DO UPDATE SET
-           key_type = excluded.key_type,
-           fingerprint = excluded.fingerprint,
-           public_key_data = excluded.public_key_data,
-           last_seen_at = excluded.last_seen_at"
+           last_seen_at = excluded.last_seen_at
+         WHERE known_hosts.public_key_data = excluded.public_key_data"
     )
     .bind(Uuid::new_v4().to_string())
     .bind(owner)
@@ -197,10 +198,16 @@ pub async fn add_host_key(
     .bind(now)
     .bind(now)
     .execute(db)
-    .await?;
+    .await?
+    .rows_affected()
+        > 0;
 
-    tracing::info!("[known_hosts] Host key added successfully");
-    Ok(())
+    if stored {
+        tracing::info!("[known_hosts] Host key added successfully");
+    } else {
+        tracing::warn!("[known_hosts] {host}:{port} has another key stored; not replaced");
+    }
+    Ok(stored)
 }
 
 /// Store a host key offered by an unknown host, pending `owner`'s confirmation
@@ -251,32 +258,59 @@ pub async fn store_pending_host_key(
     Ok(())
 }
 
-/// Promote `owner`'s pending host key to a trusted known host (they accepted it).
-/// Returns `true` if a pending key of theirs existed for this host:port.
-pub async fn accept_pending_host_key(
+/// What became of an answer to the trust dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingAnswer {
+    /// The key shown is trusted now.
+    Accepted,
+    /// Nothing of this owner's is pending for this host.
+    Nothing,
+    /// Something else is pending: a later attempt offered another key, and the dialog showed
+    /// one that is no longer the one on hold. Nothing was trusted; this is what to show.
+    Moved {
+        key_type: String,
+        fingerprint: String,
+    },
+}
+
+/// The key `owner` has on hold for `host:port`, as `(key_type, fingerprint)`.
+pub async fn pending_host_key(
     db: &SqlitePool,
     owner: &str,
     host: &str,
     port: u16,
-) -> Result<bool> {
-    let pending = sqlx::query_as::<_, (String, String, Vec<u8>)>(
-        "SELECT key_type, fingerprint, public_key_data FROM pending_host_keys
+) -> Result<Option<(String, String)>> {
+    Ok(sqlx::query_as::<_, (String, String)>(
+        "SELECT key_type, fingerprint FROM pending_host_keys
          WHERE user_id = ? AND host = ? AND port = ?",
     )
     .bind(owner)
     .bind(host)
     .bind(port as i64)
     .fetch_optional(db)
-    .await?;
+    .await?)
+}
 
-    let Some((key_type, fingerprint, public_key_data)) = pending else {
-        return Ok(false);
-    };
+/// Promote `owner`'s pending host key to a trusted known host — only if it is the key whose
+/// `fingerprint` the dialog showed. The row is keyed by host, and any attempt on that host
+/// replaces it (a dashboard card, a reconnect, an attacker who answers the next one): a
+/// Trust click promotes what was looked at, or nothing.
+pub async fn accept_pending_host_key(
+    db: &SqlitePool,
+    owner: &str,
+    host: &str,
+    port: u16,
+    fingerprint: &str,
+) -> Result<PendingAnswer> {
     let now = current_timestamp();
-
-    sqlx::query(
+    let mut tx = db.begin().await?;
+    // One statement reads the pending row and writes the trusted one, on the condition that
+    // it still holds the key shown: there is no moment between a check and a copy.
+    let promoted = sqlx::query(
         "INSERT INTO known_hosts (id, user_id, host, port, key_type, fingerprint, public_key_data, added_at, last_seen_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         SELECT ?, user_id, host, port, key_type, fingerprint, public_key_data, ?, ?
+         FROM pending_host_keys
+         WHERE user_id = ? AND host = ? AND port = ? AND fingerprint = ?
          ON CONFLICT(user_id, host, port) DO UPDATE SET
            key_type = excluded.key_type,
            fingerprint = excluded.fingerprint,
@@ -284,47 +318,57 @@ pub async fn accept_pending_host_key(
            last_seen_at = excluded.last_seen_at",
     )
     .bind(Uuid::new_v4().to_string())
+    .bind(now)
+    .bind(now)
     .bind(owner)
     .bind(host)
     .bind(port as i64)
-    .bind(key_type)
     .bind(fingerprint)
-    .bind(&public_key_data)
-    .bind(now)
-    .bind(now)
-    .execute(db)
-    .await?;
-
-    sqlx::query("DELETE FROM pending_host_keys WHERE user_id = ? AND host = ? AND port = ?")
-        .bind(owner)
-        .bind(host)
-        .bind(port as i64)
-        .execute(db)
-        .await?;
-
-    tracing::info!("[known_hosts] Accepted host key for {}:{}", host, port);
-    Ok(true)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    if promoted {
+        sqlx::query("DELETE FROM pending_host_keys WHERE user_id = ? AND host = ? AND port = ?")
+            .bind(owner)
+            .bind(host)
+            .bind(port as i64)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        tracing::info!("[known_hosts] Accepted host key for {}:{}", host, port);
+        return Ok(PendingAnswer::Accepted);
+    }
+    tx.commit().await?;
+    Ok(match pending_host_key(db, owner, host, port).await? {
+        Some((key_type, fingerprint)) => PendingAnswer::Moved {
+            key_type,
+            fingerprint,
+        },
+        None => PendingAnswer::Nothing,
+    })
 }
 
-/// Drop `owner`'s pending host key (they rejected it).
+/// Drop `owner`'s pending host key (they rejected it). Returns `true` if one was pending.
 pub async fn reject_pending_host_key(
     db: &SqlitePool,
     owner: &str,
     host: &str,
     port: u16,
-) -> Result<()> {
-    sqlx::query("DELETE FROM pending_host_keys WHERE user_id = ? AND host = ? AND port = ?")
-        .bind(owner)
-        .bind(host)
-        .bind(port as i64)
-        .execute(db)
-        .await?;
+) -> Result<bool> {
+    let done =
+        sqlx::query("DELETE FROM pending_host_keys WHERE user_id = ? AND host = ? AND port = ?")
+            .bind(owner)
+            .bind(host)
+            .bind(port as i64)
+            .execute(db)
+            .await?;
     tracing::info!(
         "[known_hosts] Rejected pending host key for {}:{}",
         host,
         port
     );
-    Ok(())
+    Ok(done.rows_affected() > 0)
 }
 
 /// Every host `owner` trusts, most recently used first.
@@ -412,6 +456,84 @@ mod tests {
         (db, dir)
     }
 
+    /// The dialog's Trust, for the key it showed.
+    async fn accept(db: &Database, owner: &str, shown: &PublicKey) -> Result<bool> {
+        let fp = calculate_fingerprint(shown);
+        Ok(
+            accept_pending_host_key(db.pool(), owner, "web-01", 22, &fp).await?
+                == PendingAnswer::Accepted,
+        )
+    }
+
+    /// A probe replaced the pending key while the dialog showed the first: Trust promotes
+    /// neither, and says what is on hold now.
+    #[tokio::test]
+    async fn trust_promotes_the_key_shown_and_no_other() {
+        let (db, _dir) = db().await;
+        let shown = a_key();
+        let later = a_key();
+        store_pending_host_key(db.pool(), ALICE, "web-01", 22, &shown)
+            .await
+            .unwrap();
+        store_pending_host_key(db.pool(), ALICE, "web-01", 22, &later)
+            .await
+            .unwrap();
+
+        let answer = accept_pending_host_key(
+            db.pool(),
+            ALICE,
+            "web-01",
+            22,
+            &calculate_fingerprint(&shown),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            answer,
+            PendingAnswer::Moved {
+                key_type: get_key_type(&later),
+                fingerprint: calculate_fingerprint(&later),
+            }
+        );
+        for key in [&shown, &later] {
+            assert!(
+                matches!(
+                    verify_host_key(db.pool(), ALICE, "web-01", 22, key)
+                        .await
+                        .unwrap(),
+                    HostKeyVerificationResult::Unknown { .. }
+                ),
+                "a key was trusted without being shown"
+            );
+        }
+        // The later key is still on hold, and Trust on it, once shown, works.
+        assert!(accept(&db, ALICE, &later).await.unwrap());
+        assert_eq!(
+            accept_pending_host_key(db.pool(), ALICE, "web-01", 22, "SHA256:x")
+                .await
+                .unwrap(),
+            PendingAnswer::Nothing
+        );
+    }
+
+    #[tokio::test]
+    async fn rejecting_says_whether_anything_was_pending() {
+        let (db, _dir) = db().await;
+        store_pending_host_key(db.pool(), ALICE, "web-01", 22, &a_key())
+            .await
+            .unwrap();
+        assert!(
+            reject_pending_host_key(db.pool(), ALICE, "web-01", 22)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !reject_pending_host_key(db.pool(), ALICE, "web-01", 22)
+                .await
+                .unwrap()
+        );
+    }
+
     fn a_key() -> PublicKey {
         russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519)
             .unwrap()
@@ -472,11 +594,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(
-            accept_pending_host_key(db.pool(), ALICE, "web-01", 22)
-                .await
-                .unwrap()
-        );
+        assert!(accept(&db, ALICE, &key).await.unwrap());
 
         assert!(matches!(
             verify_host_key(db.pool(), ALICE, "web-01", 22, &key)
@@ -492,11 +610,7 @@ mod tests {
                 .unwrap(),
             HostKeyVerificationResult::Unknown { .. }
         ));
-        assert!(
-            accept_pending_host_key(db.pool(), BOB, "web-01", 22)
-                .await
-                .unwrap()
-        );
+        assert!(accept(&db, BOB, &key).await.unwrap());
     }
 
     #[tokio::test]
@@ -515,16 +629,8 @@ mod tests {
             .unwrap();
 
         // Alice has nothing left to accept; Bob still does.
-        assert!(
-            !accept_pending_host_key(db.pool(), ALICE, "web-01", 22)
-                .await
-                .unwrap()
-        );
-        assert!(
-            accept_pending_host_key(db.pool(), BOB, "web-01", 22)
-                .await
-                .unwrap()
-        );
+        assert!(!accept(&db, ALICE, &key).await.unwrap());
+        assert!(accept(&db, BOB, &key).await.unwrap());
     }
 
     #[tokio::test]
@@ -644,11 +750,7 @@ mod tests {
         );
         // Leaving the pending row behind would let the next accept restore a key the
         // person had just decided to stop trusting.
-        assert!(
-            !accept_pending_host_key(db.pool(), ALICE, "web-01", 22)
-                .await
-                .unwrap()
-        );
+        assert!(!accept(&db, ALICE, &rotated).await.unwrap());
     }
 
     #[tokio::test]
@@ -741,15 +843,9 @@ mod tests {
         }
 
         // And exactly one pending key survives, which is what the dialog accepts.
+        assert!(accept(&db, ALICE, &key).await.unwrap());
         assert!(
-            accept_pending_host_key(db.pool(), ALICE, "web-01", 22)
-                .await
-                .unwrap()
-        );
-        assert!(
-            !accept_pending_host_key(db.pool(), ALICE, "web-01", 22)
-                .await
-                .unwrap(),
+            !accept(&db, ALICE, &key).await.unwrap(),
             "only one row was ever stored"
         );
     }
@@ -815,30 +911,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn re_adding_a_host_replaces_only_your_own_row() {
+    async fn adding_a_host_never_replaces_a_different_key() {
         let (db, _dir) = db().await;
         let first = a_key();
         let second = a_key();
-        add_host_key(db.pool(), ALICE, "web-01", 22, &first)
-            .await
-            .unwrap();
-        add_host_key(db.pool(), BOB, "web-01", 22, &first)
-            .await
-            .unwrap();
-
-        add_host_key(db.pool(), ALICE, "web-01", 22, &second)
-            .await
-            .unwrap();
-
-        assert_eq!(list_host_keys(db.pool(), ALICE).await.unwrap().len(), 1);
-        assert_eq!(
-            list_host_keys(db.pool(), ALICE).await.unwrap()[0].fingerprint,
-            calculate_fingerprint(&second)
+        assert!(
+            add_host_key(db.pool(), ALICE, "web-01", 22, &first)
+                .await
+                .unwrap()
         );
-        // Bob's row still holds the key he accepted, not the one Alice replaced it with.
+        assert!(
+            add_host_key(db.pool(), BOB, "web-01", 22, &second)
+                .await
+                .unwrap(),
+            "another member's row is no conflict"
+        );
+
+        assert!(
+            !add_host_key(db.pool(), ALICE, "web-01", 22, &second)
+                .await
+                .unwrap(),
+            "a different key was reported stored"
+        );
+        let mine = list_host_keys(db.pool(), ALICE).await.unwrap();
+        assert_eq!(mine.len(), 1);
+        assert_eq!(mine[0].fingerprint, calculate_fingerprint(&first));
+        assert!(matches!(
+            verify_host_key(db.pool(), ALICE, "web-01", 22, &second)
+                .await
+                .unwrap(),
+            HostKeyVerificationResult::Changed { .. }
+        ));
+        // The same key again is still this key.
+        assert!(
+            add_host_key(db.pool(), ALICE, "web-01", 22, &first)
+                .await
+                .unwrap()
+        );
         assert_eq!(
             list_host_keys(db.pool(), BOB).await.unwrap()[0].fingerprint,
-            calculate_fingerprint(&first)
+            calculate_fingerprint(&second)
         );
     }
 }

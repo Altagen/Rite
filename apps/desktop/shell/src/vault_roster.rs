@@ -109,7 +109,8 @@ impl VaultRoster {
         }
         let json = serde_json::to_string_pretty(&self.entries)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        std::fs::write(&self.file, json)
+        // Which vaults exist and where: the user's alone, 0600.
+        rite_core::private_fs::write(&self.file, json)
     }
 }
 
@@ -126,6 +127,23 @@ mod tests {
     // A unique, non-existent roster-file path under the temp dir (no tempfile dep).
     fn scratch() -> PathBuf {
         std::env::temp_dir().join(format!("rite-roster-{}", uuid::Uuid::new_v4().simple()))
+    }
+
+    /// The roster says which vaults exist and where: 0600, and narrowed if it was broader.
+    #[cfg(unix)]
+    #[test]
+    fn the_roster_is_the_users_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch();
+        let file = dir.join("vaults.json");
+        let mode = || std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        let mut r = VaultRoster::load(&file);
+        r.add(dir.join("work.db"), "Work").unwrap();
+        assert_eq!(mode(), 0o600);
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        r.add(dir.join("home.db"), "Home").unwrap();
+        assert_eq!(mode(), 0o600);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

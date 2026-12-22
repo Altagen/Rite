@@ -21,7 +21,9 @@ sh e2e/harness-up.sh      # rite-ci:local, host network, repo mounted at /worksp
 podman rm -f rite-sshd    # undoes all of it
 ```
 
-`sshd-setup.sh` and `dashboard-stubs.sh` are what that script runs **inside** the container.
+`sshd-setup.sh`, `sshd-kbd.sh` (a second sshd on 2223 that asks a keyboard-interactive
+question after the key) and `dashboard-stubs.sh` are what that script runs **inside** the
+container.
 Do not run them directly on your machine — they need root and they mean it. If the five
 `wave1-dashboard` specs fail, the harness is what you are missing.
 

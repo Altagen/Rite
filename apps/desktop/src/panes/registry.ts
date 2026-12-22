@@ -45,6 +45,13 @@ export interface PaneChrome {
    */
   onSplitWith?: (direction: 'horizontal' | 'vertical', target: SplitTarget) => Promise<void>;
   onDetach?: () => void;
+  /**
+   * Show this pane alone over its tab, or put the layout back. Absent when the pane is
+   * alone in its tab already, so there is nothing to offer.
+   */
+  onToggleZoom?: () => void;
+  /** True while this pane is the one shown alone. */
+  zoomed?: boolean;
   onDragStart: (e: React.DragEvent) => void;
   onDragEnd: () => void;
   onDragOver: (e: React.DragEvent) => void;

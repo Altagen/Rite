@@ -5,7 +5,10 @@
 set -e
 
 export HOME="${RITE_E2E_PROXY_TLS_HOME:-/tmp/rite-e2e-proxy-tls-home}"
-rm -rf "$HOME/.local/share/rite"
+# The mux serves its own layouts file in a remote context: pinned under HOME, like
+# serve.sh, or a desktop that sets XDG_CONFIG_HOME has its real one read.
+export XDG_CONFIG_HOME="$HOME/.config"
+rm -rf "$HOME/.local/share/rite" "$XDG_CONFIG_HOME/rite"
 mkdir -p "$HOME"
 
 export RITE_ADDR="127.0.0.1:1426"

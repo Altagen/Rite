@@ -48,9 +48,13 @@ updates:
       - "dependencies"
       - "docker"
 
-  # GitHub Actions
+  # GitHub Actions, pinned by commit SHA with a `# vX.Y.Z` comment; Dependabot moves both.
+  # "/" reads .github/workflows only, so the composite actions are listed too: without
+  # them the dtolnay/rust-toolchain bump (#480) reached release.yml and not setup-rust.
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/*"
     target-branch: "develop"
     schedule:
       interval: "weekly"
