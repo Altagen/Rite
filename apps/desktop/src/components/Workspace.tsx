@@ -9,6 +9,7 @@
 
 import { useEffect, useMemo, useState, useRef, useCallback, type ReactNode } from 'react';
 import { useShortcut } from '../shortcuts/useShortcut';
+import { navigate } from '../store/route';
 import { askConfirm } from '../utils/confirmPrompt';
 import { createPortal } from 'react-dom';
 import { Backend } from '../utils/backend';
@@ -17,6 +18,7 @@ import { isQuickSsh, keptLeaf, keptTree } from '../store/closedPanes';
 import { disposeAllPanes, paneKind } from '../panes/registry';
 import {
   planLayout,
+  layoutFromPlans,
   NEW_TAB_CWD_HOME,
   type Layout,
   type LayoutPane,
@@ -24,7 +26,7 @@ import {
 } from '../store/layoutsFormat';
 // Reading a live pane tree back into a plan, so a duplicate goes through the same
 // opener a layout does rather than a second tree-walker.
-import { planFromTree } from '../store/tabPlan';
+import { isQuickConnection, planFromTree } from '../store/tabPlan';
 import { useLayouts, startupAlreadyRan, markStartupRan } from '../store/layouts';
 import { useToolbar } from '../store/toolbar';
 import { type ConnectionInfo, type ConnectionsSource } from '../store/connectionsStore';
@@ -135,6 +137,7 @@ import { AgentManager } from './AgentManager';
 import { offersFrom } from '../store/labelsFormat';
 import { LabelManager, type LabelTarget } from './LabelManager';
 import { SnippetsModal } from './SnippetsModal';
+import { SaveLayoutDialog } from './SaveLayoutDialog';
 import { acceptedVocab, formatVocab, type VocabWord } from '../store/labelsFormat';
 import { useInstanceLabels } from '../store/instanceLabels';
 import { useMarks } from '../store/marks';
@@ -202,6 +205,7 @@ export function Workspace({
   instanceName,
   identity,
   navActions,
+  page,
 }: {
   auth: WorkspaceAuth;
   conns: ConnectionsSource;
@@ -218,8 +222,17 @@ export function Workspace({
   // Accounts context only: the collapsible header nav (Teams / Collections / Admin). Rendered
   // through OverflowNav so it folds into a "⋯" menu before the row wraps. Local shells omit it.
   navActions?: NavAction[];
+  // Accounts context only: the page the route names (Teams, Collections, the console, the
+  // notifications), drawn over the work area and UNDER this bar. The bar is one bar: its
+  // buttons follow rights and switches, never the page. A button that acts on the workspace
+  // (Terminal, Files, Quick SSH, Agents, focus) goes back to it first, then does what it says.
+  page?: ReactNode;
 }) {
   const { isLocked, lock } = auth;
+  // Leave the page for the workspace; a no-op on the workspace itself and in local mode.
+  const leavePage = () => {
+    if (page) navigate('/');
+  };
   // First run = no master password on this window's vault yet ⇒ "unlock" is really "create".
   const isFirstRun = auth.isFirstRun ?? false;
   const { t } = useTranslation();
@@ -320,9 +333,9 @@ export function Workspace({
   const focusAutoCollapse = useFocusMode((s) => s.autoCollapse);
   const [focusReveal, setFocusReveal] = useState(false);
   const sidebarBeforeFocusRef = useRef(true);
-  // Settings modal is global (store) so the accounts overlay pages can open it too; here we own
+  // Settings modal is global (store) so the standalone admin console can open it too; here we own
   // the toggle. The modal element is rendered by this component in local mode, and by AccountsShell
-  // in a server session (so it stays reachable above the Teams/Collections/… overlays).
+  // in a server session (so it is there without a Workspace, on an admin-only deployment).
   const showSettings = useSettingsModal((s) => s.open);
   const setShowSettings = useSettingsModal((s) => s.setOpen);
   // The palette, and one action reachable only through it. Registering `settings.open`
@@ -331,9 +344,10 @@ export function Workspace({
   // `shortcuts/registry.ts`). They run locked too: the workspace is usable without a vault
   // (base-first, ADR 0014), and with these off a fresh install had no palette, no Settings
   // chord and no Ctrl+Tab until a vault existed.
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  // `layouts` is the palette narrowed to the layouts, which `layouts.launch` opens.
+  const [paletteOpen, setPaletteOpen] = useState<false | 'all' | 'layouts'>(false);
   const [cheatsheetOpen, setCheatsheetOpen] = useState(false);
-  useShortcut('palette.open', () => setPaletteOpen(true));
+  useShortcut('palette.open', () => setPaletteOpen('all'));
   useShortcut('settings.open', () => setShowSettings(true));
   useShortcut('shortcuts.cheatsheet', () => setCheatsheetOpen(true));
 
@@ -493,6 +507,10 @@ export function Workspace({
   // reader may have turned it off, and a button that can only say "none" is not an answer
   // (ADR 0027).
   const layoutsAvailable = useLayouts((s) => s.available);
+  const layoutsError = useLayouts((s) => s.error);
+  const layoutsSupport = useLayouts((s) => s.support);
+  const layoutsPath = useLayouts((s) => s.path);
+  const addLayout = useLayouts((s) => s.addLayout);
   const loadLayouts = useLayouts((s) => s.load);
   // Re-read when the key arrives: on the account support the document is sealed under it,
   // so a load before sign-in found nothing to unseal (ADR 0027).
@@ -1026,7 +1044,14 @@ export function Workspace({
   };
 
   // The palette's way to the files view (ADR 0034); no chord unless one is set.
-  useShortcut('files.open', () => handleOpenFiles(), true);
+  useShortcut(
+    'files.open',
+    () => {
+      leavePage();
+      handleOpenFiles();
+    },
+    true,
+  );
 
   // The snippets library, from anywhere: aimed at the active tab's focused pane when it
   // holds a session, and with no Run target otherwise.
@@ -1034,12 +1059,17 @@ export function Workspace({
     sessionId: string | null;
     label?: string;
   } | null>(null);
+  /** The active tab's focused pane's session: where the library's Run and the palette's
+   *  snippet rows type. */
+  const focusedSession = (): TerminalSession | null => {
+    const tree = tabGroups.find((tab) => tab.id === activeTabId)?.paneTree;
+    const leaf = tree ? getFocusedPane(tree) : null;
+    return leaf && 'session' in leaf ? leaf.session : null;
+  };
   useShortcut(
     'snippets.open',
     () => {
-      const tree = tabGroups.find((tab) => tab.id === activeTabId)?.paneTree;
-      const leaf = tree ? getFocusedPane(tree) : null;
-      const session = leaf && 'session' in leaf ? leaf.session : null;
+      const session = focusedSession();
       setSnippetsFor({ sessionId: session?.id ?? null, label: session?.connectionName });
     },
     true,
@@ -1949,7 +1979,12 @@ export function Workspace({
   const handleDuplicateTab = async (tabId: string) => {
     const tab = tabGroups.find((t) => t.id === tabId);
     if (!tab || !tab.paneTree) return;
-    await openPlans([planFromTree(tab.paneTree, tab.name)], tab.name);
+    // A machine by the library's name for its connection, not by the pane's header: a
+    // layout may have called the pane "api", and no machine is called that. The header
+    // stays the fallback for a connection the library no longer holds.
+    const machineOf = (id: string, header: string) =>
+      (conns.connections ?? []).find((c) => c.id === id)?.name ?? header;
+    await openPlans([planFromTree(tab.paneTree, tab.name, { machineOf })], tab.name);
   };
 
   /** Close every tab but this one. The strip asks first; this does the closing. */
@@ -1961,6 +1996,59 @@ export function Workspace({
     // must not take the rest of the loop with it.
     for (const id of doomed) await handleCloseTab(id);
     setActiveTabId(keepId);
+  };
+
+  /**
+   * Save what is on screen as a layout: the active tab, or every tab, read into plans by
+   * `planFromTree` and written by `layoutFromPlans` into the document the editor saves —
+   * a file on this computer, or the account's sealed copy (ADR 0027).
+   *
+   * Machines are named as the library names them, not by a pane's header, which a layout
+   * may have renamed. A Quick SSH pane is not in the library, so it is written as a plain
+   * shell and the dialog says so. No command is written: a pane's first command already
+   * ran, and a layout that replayed it would run it again at every launch.
+   */
+  const [savingLayout, setSavingLayout] = useState(false);
+  const savableTabs = tabGroups.filter((tab) => tab.paneTree);
+  const activeSavable = savableTabs.find((tab) => tab.id === activeTabId);
+  useShortcut(
+    'layouts.saveCurrent',
+    () => setSavingLayout(true),
+    layoutsAvailable && !layoutsError && !!activeSavable,
+  );
+  useShortcut(
+    'layouts.launch',
+    () => setPaletteOpen('layouts'),
+    layoutsAvailable && layoutsFromFile.length > 0,
+  );
+  const tabsToSave = (everyTab: boolean) =>
+    everyTab ? savableTabs : activeSavable ? [activeSavable] : [];
+  const quickPanes = (everyTab: boolean) =>
+    tabsToSave(everyTab).reduce(
+      (n, tab) => n + getAllPanes(tab.paneTree).filter((p) => isQuickSsh(p)).length,
+      0,
+    );
+  const handleSaveLayout = async (name: string, everyTab: boolean) => {
+    const machineOf = (id: string, header: string) =>
+      isQuickConnection(id)
+        ? undefined
+        : ((conns.connections ?? []).find((c) => c.id === id)?.name ?? header);
+    const plans = tabsToSave(everyTab).flatMap((tab) =>
+      tab.paneTree ? [planFromTree(tab.paneTree, tab.name, { machineOf, headers: true })] : [],
+    );
+    if (plans.length === 0) return;
+    try {
+      const refused = await addLayout(layoutFromPlans(name, plans));
+      if (refused) throw new Error(refused.message);
+      setSavingLayout(false);
+      setToastType('success');
+      setToastMessage(t('layouts.savedAs', { name }));
+    } catch (error) {
+      setToastType('error');
+      setToastMessage(
+        t('layouts.saveFailed', { error: error instanceof Error ? error.message : String(error) }),
+      );
+    }
   };
 
   /**
@@ -2719,7 +2807,10 @@ export function Workspace({
             absent where the instance does not allow a shell on itself. */}
         {terminalOffered && (
           <button
-            onClick={() => handleNewLocalTerminal()}
+            onClick={() => {
+              leavePage();
+              handleNewLocalTerminal();
+            }}
             className="m-btn m-btn-primary m-btn-sm"
             title={
               theirShell
@@ -2756,7 +2847,10 @@ export function Workspace({
             F11 keeps working with the button hidden — that is the point of hiding. */}
         {native && toolbarPrefs.focusMode && (
           <button
-            onClick={toggleFocus}
+            onClick={() => {
+              leavePage();
+              toggleFocus();
+            }}
             className={`m-btn m-btn-sm${focusActive ? ' text-primary' : ''}`}
             title={t('ws.focusMode')}
             aria-pressed={focusActive}
@@ -2779,7 +2873,10 @@ export function Workspace({
 
         {/* The files view: two panes, each picking this computer or a machine (ADR 0034). */}
         <button
-          onClick={() => handleOpenFiles()}
+          onClick={() => {
+            leavePage();
+            handleOpenFiles();
+          }}
           className="m-btn m-btn-sm"
           title={t('files.openTitle')}
           data-testid="toolbar-files"
@@ -2793,7 +2890,10 @@ export function Workspace({
             a rule, the second is a view, and only the rule decides what is allowed. */}
         {allowQuickSsh && toolbarPrefs.quickSsh && (
           <button
-            onClick={() => setShowQuickSSH(true)}
+            onClick={() => {
+              leavePage();
+              setShowQuickSSH(true);
+            }}
             className="m-btn m-btn-sm"
             title={t('ws.quickSshConnect')}
           >
@@ -2808,6 +2908,7 @@ export function Workspace({
         {toolbarPrefs.agents && (
           <button
             onClick={() => {
+              leavePage();
               setAgentsOpen(true);
               setMainView('agents');
             }}
@@ -3348,6 +3449,16 @@ export function Workspace({
             </ErrorBoundary>
           </div>
         </div>
+        {/* The route's page, over the work area and under the bar. The workspace stays
+            mounted beneath it, so live terminals survive a trip to Collections. */}
+        {page && (
+          <div
+            className="absolute inset-0 z-40 flex flex-col bg-background text-foreground"
+            data-testid="app-page"
+          >
+            {page}
+          </div>
+        )}
       </main>
 
       {/* Connection Form Modal */}
@@ -3669,12 +3780,30 @@ export function Workspace({
       )}
 
       {/* Settings Modal — local mode only. In a server session AccountsShell renders it (once,
-          above the overlay pages) since it drives the same global store. */}
+          above the pages) since it drives the same global store. */}
       {paletteOpen && (
         <CommandPalette
+          // Keyed on the scope: `layouts.launch` run from the palette closes it and opens it
+          // narrowed in the same render, and only a remount starts it on an empty query.
+          key={paletteOpen}
           onClose={() => setPaletteOpen(false)}
           machines={conns.connections ?? []}
           onConnect={(m) => void handleConnect(m)}
+          layouts={layoutsAvailable ? layoutsFromFile : []}
+          onLaunchLayout={(layout) => void handleApplyLayout(layout)}
+          snippetSession={focusedSession()?.id ?? null}
+          scope={paletteOpen === 'layouts' ? 'layouts' : undefined}
+        />
+      )}
+      {savingLayout && (
+        <SaveLayoutDialog
+          initialName={activeSavable?.name ?? ''}
+          tabCount={savableTabs.length}
+          quickCount={quickPanes}
+          onAccount={layoutsSupport === 'account'}
+          path={layoutsPath}
+          onSave={handleSaveLayout}
+          onClose={() => setSavingLayout(false)}
         />
       )}
       {cheatsheetOpen && <ShortcutsCheatsheet onClose={() => setCheatsheetOpen(false)} />}

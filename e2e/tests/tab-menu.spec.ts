@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { ensureCollection, createMachine } from './support/localVault';
 
 /**
  * A tab's own menu: rename, duplicate, close others.
@@ -99,6 +100,59 @@ test('a duplicate opens the same arrangement with new sessions', async ({ page, 
   // the failure worth catching, because two panes claiming one session looks fine until
   // one of them closes.
   await expect.poll(() => sessionCount(request), { timeout: 30_000 }).toBe(sessionsBefore + 2);
+});
+
+test("a duplicate finds a renamed pane's machine by its connection, not its header", async ({
+  page,
+  request,
+}) => {
+  // A layout may call a pane "api" while it runs on a machine named otherwise. The
+  // duplicate used to look up "api" in the library, find nothing and open a plain shell
+  // with a note saying the machine is missing.
+  const mode = await request.get('/api/settings/host_key_verification_mode');
+  const before = mode.ok() ? ((await mode.json()).value as string | null) : null;
+  await request.put('/api/settings/host_key_verification_mode', { data: { value: 'accept' } });
+  const machine = `dup-renamed-${Date.now()}`;
+  const collection = await ensureCollection(request, 'e2e-tab-menu');
+  await createMachine(request, collection, { name: machine });
+  await request.put('/api/layouts', {
+    data: {
+      value:
+        '[[layout]]\nname = "e2e-dup-renamed"\n\n' +
+        `  [[layout.pane]]\n  tab = "e2e-dup-tab"\n  machine = "${machine}"\n  name = "api"\n`,
+    },
+  });
+  try {
+    await page.goto('/');
+    // The library loads after the page: a layout opened before it names a machine the
+    // client does not know yet.
+    await expect(page.getByText(machine, { exact: true }).first()).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByTestId('layouts-button').click();
+    await page
+      .getByRole('menu', { name: /Layouts/ })
+      .getByText('e2e-dup-renamed', { exact: true })
+      .click();
+    await expect(page.getByText('e2e-dup-tab', { exact: true })).toHaveCount(1, {
+      timeout: 20_000,
+    });
+    await expect(panes(page)).toHaveCount(1, { timeout: 20_000 });
+    await expect(page.getByTestId('pane-note')).toHaveCount(0);
+
+    await page.getByText('e2e-dup-tab', { exact: true }).click({ button: 'right' });
+    await page.getByTestId('tab-menu-duplicate').click();
+    await expect(page.getByText('e2e-dup-tab', { exact: true })).toHaveCount(2, {
+      timeout: 20_000,
+    });
+    await expect(panes(page)).toHaveCount(1, { timeout: 20_000 });
+    await expect(page.getByText(/is not in the library/)).toHaveCount(0);
+    await expect(page.getByTestId('pane-note')).toHaveCount(0);
+  } finally {
+    await request.put('/api/layouts', { data: { value: '' } });
+    if (before)
+      await request.put('/api/settings/host_key_verification_mode', { data: { value: before } });
+  }
 });
 
 test('closing the other tabs asks first, and a refusal leaves them standing', async ({ page }) => {

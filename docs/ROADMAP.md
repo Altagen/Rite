@@ -16,10 +16,28 @@ modern terminal with native SSH and SFTP, not just an SSH client. It wraps the t
 people already use rather than replacing them. Safe by default, loosenable, never
 enforced: the user decides.
 
-**Next:** 0.4.0, sessions that outlive the window (ADR 0035); then 0.4.x, terminal states,
-supervision and automations, which build on held sessions.
+**Next:** 0.3.5, macOS without paid signing; then 0.4.0, sessions that outlive the window
+(ADR 0035); then 0.4.x, terminal states, supervision and automations, which build on held
+sessions.
 
 ---
+
+## 🍎 macOS, at no cost (0.3.5)
+
+Both macOS archives ship with every release, and none has ever been run.
+
+- [ ] **A smoke run in `release.yml`**: `rite --version` on an Intel and on an Apple Silicon
+      runner, before anything is published. It also proves the arm64 binary carries the
+      ad-hoc signature the kernel requires.
+- [ ] **`--install` succeeds on macOS** with nothing to write, instead of exiting 2. Ora runs
+      it after every install, and shows "Post-install exited 2" over an install that worked.
+- [ ] **`INSTALL.md` by hand on macOS**: the macOS archive and `shasum -a 256 -c`, not
+      `sha256sum` and the Linux one.
+- [ ] **A `.app` bundle**, so Rite opens from Applications and the Dock and not only from a
+      terminal (outside ADR 0030's four paths).
+- Not now: a Developer ID signature and notarisation, which need a paid Apple account. The
+  binary stays unsigned; the quarantine note in `INSTALL.md` stays.
+
 
 ## 🔁 Sessions that outlive the window (0.4.0, ADR 0035)
 
@@ -77,8 +95,8 @@ restrict it on their own instance, as the agent policy does.
 ## 🖥️ Terminal
 
 - [ ] Command history: searchable from the palette, persisted across restarts, and
-      later synced across devices. The palette already finds commands and saved machines;
-      history is the source it does not reach.
+      later synced across devices. The palette already finds commands, machines, layouts
+      and snippets; history is the source it does not reach.
 - [ ] Scrollback search with regex — search ships, plain text only.
 - [ ] **Terminal graphics**: inline images (sixel and the inline-image protocols, through
       `@xterm/addon-image`) and the WebGL renderer. Unlocks the TUIs that preview images.
@@ -264,10 +282,7 @@ ADR after it and code after that.
 Layouts ship as a DOCUMENT (`~/.config/rite/layouts.toml`, or a copy sealed on a server
 account, ADR 0027), and Settings leads with the cards it parses.
 
-- [ ] Layout launcher shortcut — there is a Layouts button and a menu, no `Mod+P`.
 - [ ] Layout tags and organization — the file has order and nothing else.
-- [ ] Save the current arrangement AS a layout — `tabPlan.ts` already turns a tree into a
-      plan; the plan → file half is missing.
 - [ ] A conflict guard on the account's layouts, if last-write-wins becomes a nuisance
       (ADR 0027). Show the last-saved time — **done**; then refuse a `PUT` carrying a stale
       `updatedAt`; only then anything resembling a merge.
@@ -329,11 +344,6 @@ elements of its own — so it gets measured in the tls-proxy suite rather than a
 
 ## 🎨 UI/UX
 
-- [ ] **One app bar, by rights, not by page** (0.3.4). Collections, Teams, the console and
-      the notifications page are overlays that draw a bar of their own, without Files,
-      Quick SSH or Agents, so the bar changes under the cursor on every hop. The pages go
-      under the workspace's one bar instead; its buttons depend on what the person may
-      do, and Files or Agents pressed from a page lead back to the workspace and open it.
 - [ ] Setup wizard — the shell choice and the master password are already in the main
       UI; what is missing is a first-run path offering preferences (theme, font) and an
       import.
@@ -360,18 +370,17 @@ negotiate against. Cheap later, expensive to get wrong now, and nobody is readin
 
 ## 🐛 Stability
 
-- [ ] **The desktop window stops repainting on a second monitor** (WebKitGTK, Wayland). On
-      the screen that is not the primary one (here 144 Hz beside a 165 Hz primary, same
-      resolution and scale), scrolling a dialog leaves the window unpainted: clicks land on
-      what is no longer drawn, and a resize brings it back. Present since 0.3.0 at least;
-      the machine editor shows it first because 0.3.2 made it tall enough to scroll.
-      `WEBKIT_DISABLE_DMABUF_RENDERER=1` cures it, at the cost of the DMA-BUF renderer for
-      everyone — so measure before the shell sets it, or set it only where it is needed.
-      The desktop bench runs on Xvfb without a GPU and cannot reproduce it.
 - [ ] Memory leak prevention
 - [ ] Performance optimization
 - [ ] Logging system (non-sensitive data), and encrypted error logs
 - [ ] Bandwidth monitoring
+- [ ] Compatible rendering, upstream (Priority: LOW). Since 0.3.4 a switch turns off
+      WebKitGTK's DMA-BUF renderer for a window that stops repainting on some secondary
+      screens. Cause not pinned: WebKit main fixed two buffer-release bugs in December 2026
+      (WebKit bugs 336206 and 336013). Retest with the switch off on the next WebKitGTK
+      stable; reproduce a blurred overlay with a scrolling panel in MiniBrowser and report
+      upstream if it freezes there; if the blur alone triggers it, change the dialog backdrop
+      and keep the GPU path.
 
 ## 🧱 Toolchain moves, each blocked on something outside this repository (Priority: LOW)
 

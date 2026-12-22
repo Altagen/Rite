@@ -504,9 +504,11 @@ test('a preset is editable, and a layout opens from the tab strip', async ({ pag
   await expect(page.locator('.xterm-screen').first()).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('.xterm-screen')).toHaveCount(1);
 
-  // Nothing is configured, so the tab strip offers no Layouts button yet: an empty
-  // dropdown beside the tabs is a permanent invitation to find out it is empty.
-  await expect(page.getByTestId('layouts-button')).toHaveCount(0);
+  // Nothing is configured, but a tab is open: the button offers to save it, and lists
+  // no layout.
+  await page.getByTestId('layouts-button').click();
+  await expect(page.getByTestId('save-layout-from-menu')).toBeVisible();
+  await page.keyboard.press('Escape');
 
   await page.getByTestId('split-more').first().click();
   await page.getByRole('menu').getByText('Split presets…').click();
@@ -570,6 +572,10 @@ test('a layout opens from its file, and a missing machine falls back in place', 
   await page.goto('/');
   await expect(page.getByText('e2e-layout-host')).toBeVisible({ timeout: 20_000 });
 
+  // Nothing declared and no tab to save: no Layouts button. An empty dropdown is a
+  // permanent invitation to find out it is empty.
+  await expect(page.getByTestId('layouts-button')).toHaveCount(0);
+
   // A layout opens its own tab, so it does not need one — but a person reaching for
   // a layout usually has something open, and what is open must survive it.
   await page
@@ -578,9 +584,8 @@ test('a layout opens from its file, and a missing machine falls back in place', 
     .click();
   await expect(page.locator('.xterm-screen')).toHaveCount(1, { timeout: 20_000 });
 
-  // Nothing declared, so the tab strip offers no Layouts button: an empty dropdown
-  // beside the tabs is a permanent invitation to find out it is empty.
-  await expect(page.getByTestId('layouts-button')).toHaveCount(0);
+  // Nothing declared, but the open tab can be saved: the button is there for that.
+  await expect(page.getByTestId('layouts-button')).toHaveCount(1);
 
   await openSettings(page);
   await page.getByTestId('settings-nav-layouts').click();

@@ -22,7 +22,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 const DIR = new URL('../apps/desktop/src/components/', import.meta.url);
 
 /** A surface that fills the window, rather than sitting inside one. */
-const FULLSCREEN = /className="(?:[^"]*\s)?(?:flex h-screen|fixed inset-0 z-50 flex flex-col|flex min-h-screen)/;
+const FULLSCREEN =
+  /className="(?:[^"]*\s)?(?:flex h-screen|fixed inset-0 z-50 flex flex-col|flex min-h-screen)|'fixed inset-0 z-50 flex flex-col/;
 
 /**
  * Anything that gets the person off this screen. Deliberately broad — the point is that an

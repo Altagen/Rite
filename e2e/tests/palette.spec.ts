@@ -157,3 +157,159 @@ test('a saved machine is found by name, and Enter connects to it', async ({ page
   await expect(page.locator('.xterm-screen').first()).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[aria-label="Open tabs"]')).toContainText(name);
 });
+
+/**
+ * Layouts in the palette, and the arrangement saved as one.
+ *
+ * The layouts document is server-side state shared by the suite, so each test starts it
+ * from a known value and empties it at the end.
+ */
+const LAYOUT_DOC =
+  '[[layout]]\nname = "pal-layout"\n\n' +
+  '  [[layout.pane]]\n  command = "echo RITE_PAL_ONE"\n\n' +
+  '  [[layout.pane]]\n  command = "echo RITE_PAL_TWO"\n  split = "down"\n';
+
+test('a layout is a palette row, and picking it opens the layout', async ({ page, request }) => {
+  await request.put('/api/layouts', { data: { value: LAYOUT_DOC } });
+  await page.goto('/');
+  await expect(page.getByTestId('vault-pastille')).toBeVisible({ timeout: 15_000 });
+  const panes = page.locator('.xterm-screen');
+
+  // Not on an empty query, where the palette is the command menu.
+  await openPalette(page);
+  await expect(page.locator('[data-layout]')).toHaveCount(0);
+  await page.getByTestId('palette-input').fill('pal-layout');
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).first()).toHaveAttribute('data-layout', 'pal-layout');
+  await expect(rows(page).first()).toContainText('Layout: pal-layout');
+  await page.keyboard.press('Enter');
+
+  // Its own tab, its two panes, their commands run: what the Layouts menu opens.
+  await expect(panes).toHaveCount(2, { timeout: 30_000 });
+  for (const marker of ['RITE_PAL_ONE', 'RITE_PAL_TWO']) {
+    await expect(page.locator('.xterm-rows').filter({ hasText: marker })).toHaveCount(1, {
+      timeout: 15_000,
+    });
+  }
+  await expect(page.locator('[aria-label="Open tabs"]')).toContainText('pal-layout');
+
+  // The launcher: the palette narrowed to the layouts, all of them with no query.
+  await openPalette(page);
+  await page.getByTestId('palette-input').fill('launch a layout');
+  await expect(rows(page).first()).toHaveAttribute('data-command', 'layouts.launch');
+  await expect(rows(page).first().locator('kbd')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('command-palette')).toBeVisible();
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).first()).toHaveAttribute('data-layout', 'pal-layout');
+  await page.keyboard.press('Escape');
+
+  await request.put('/api/layouts', { data: { value: '' } });
+});
+
+/**
+ * Each visible pane's box, as shares of the area they fill together, in reading order.
+ *
+ * The box of the split's cell that holds the terminal, not the terminal's own: xterm sizes
+ * its screen in whole character cells, and a pane's header or note takes rows from it.
+ */
+async function arrangement(page: import('@playwright/test').Page) {
+  const boxes = await page.locator('.xterm-screen:visible').evaluateAll((els) =>
+    els.map((el) => {
+      let cell: Element = el;
+      while (
+        cell.parentElement &&
+        !cell.parentElement.querySelector(':scope > [data-testid^="split-divider"]')
+      )
+        cell = cell.parentElement;
+      return cell.getBoundingClientRect().toJSON();
+    }),
+  );
+  const left = Math.min(...boxes.map((b) => b.left));
+  const top = Math.min(...boxes.map((b) => b.top));
+  const width = Math.max(...boxes.map((b) => b.right)) - left;
+  const height = Math.max(...boxes.map((b) => b.bottom)) - top;
+  // Rounded to a twentieth: the file keeps whole percentages, and borders cost pixels.
+  const r = (v: number) => Math.round(v * 20) / 20;
+  return boxes
+    .map((b) => [r((b.left - left) / width), r((b.top - top) / height), r(b.width / width)])
+    .sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+}
+
+/** Drag a divider to `share` of the panes' extent along `axis`. */
+async function drag(
+  page: import('@playwright/test').Page,
+  divider: string,
+  share: number,
+  axis: 'x' | 'y',
+) {
+  const handle = (await page.locator(divider).first().boundingBox())!;
+  const boxes = await page
+    .locator('.xterm-screen:visible')
+    .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
+  const from = Math.min(...boxes.map((b) => (axis === 'x' ? b.left : b.top)));
+  const to = Math.max(...boxes.map((b) => (axis === 'x' ? b.right : b.bottom)));
+  const cx = handle.x + handle.width / 2;
+  const cy = handle.y + handle.height / 2;
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  const target = from + (to - from) * share;
+  await page.mouse.move(axis === 'x' ? target : cx, axis === 'y' ? target : cy, { steps: 5 });
+  await page.mouse.up();
+}
+
+test('the arrangement saved as a layout relaunches the same', async ({ page, request }) => {
+  // One layout already there, so the Layouts menu is on screen to save from.
+  await request.put('/api/layouts', { data: { value: LAYOUT_DOC } });
+  await page.goto('/');
+  await openLocalPane(page);
+  const panes = page.locator('.xterm-screen:visible');
+
+  // Three panes: one, then cut right, then the left one cut down.
+  await openPalette(page);
+  await page.getByTestId('palette-input').fill('split horizontally');
+  await page.keyboard.press('Enter');
+  await expect(panes).toHaveCount(2, { timeout: 20_000 });
+  await panes.first().click();
+  await openPalette(page);
+  await page.getByTestId('palette-input').fill('split vertically');
+  await page.keyboard.press('Enter');
+  await expect(panes).toHaveCount(3, { timeout: 20_000 });
+  // Off the half, both ways: a share written the wrong way round reads the same at 50 %.
+  await drag(page, '[data-testid="split-divider-horizontal"]:visible', 0.3, 'x');
+  await drag(page, '[data-testid="split-divider-vertical"]:visible', 0.7, 'y');
+  const before = await arrangement(page);
+  expect(before.map((b) => b[2])).toContain(0.3);
+
+  // The palette offers it; the Layouts menu does too, and that is the way taken here.
+  await openPalette(page);
+  await page.getByTestId('palette-input').fill('save the arrangement');
+  await expect(rows(page).first()).toHaveAttribute('data-command', 'layouts.saveCurrent');
+  await page.keyboard.press('Escape');
+  await page.getByTestId('layouts-button').first().click();
+  await page.getByTestId('save-layout-from-menu').click();
+  const dialog = page.getByTestId('save-layout');
+  await expect(dialog).toBeVisible();
+  await dialog.getByTestId('save-layout-name').fill('pal-saved');
+  await dialog.getByTestId('save-layout-submit').click();
+  await expect(dialog).toHaveCount(0);
+
+  // Written into the same document, after what was there, with every cut spelled out.
+  const text = ((await (await request.get('/api/layouts')).json()) as { text: string }).text;
+  expect(text.startsWith(LAYOUT_DOC.trimEnd())).toBeTruthy();
+  expect(text).toContain('name = "pal-saved"');
+  expect(text).toContain('split = "right"');
+  expect(text).toContain('split = "down"');
+  expect(text).toContain('of = ');
+
+  // And it relaunches into the same arrangement, in a tab of its own.
+  await openPalette(page);
+  await page.getByTestId('palette-input').fill('pal-saved');
+  await expect(rows(page)).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[aria-label="Open tabs"]')).toContainText('pal-saved');
+  await expect(panes).toHaveCount(3, { timeout: 30_000 });
+  expect(await arrangement(page)).toEqual(before);
+
+  await request.put('/api/layouts', { data: { value: '' } });
+});
