@@ -22,7 +22,7 @@ sessions.
 
 ---
 
-## 🍎 macOS, with no paid service (0.3.5)
+## 🍎 macOS, at no cost (0.3.5)
 
 Both macOS archives ship with every release, and none has ever been run.
 
