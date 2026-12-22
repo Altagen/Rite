@@ -356,6 +356,13 @@ negotiate against. Cheap later, expensive to get wrong now, and nobody is readin
 - [ ] Performance optimization
 - [ ] Logging system (non-sensitive data), and encrypted error logs
 - [ ] Bandwidth monitoring
+- [ ] Compatible rendering, upstream (Priority: LOW). Since 0.3.4 a switch turns off
+      WebKitGTK's DMA-BUF renderer for a window that stops repainting on some secondary
+      screens. Cause not pinned: WebKit main fixed two buffer-release bugs in December 2026
+      (WebKit bugs 336206 and 336013). Retest with the switch off on the next WebKitGTK
+      stable; reproduce a blurred overlay with a scrolling panel in MiniBrowser and report
+      upstream if it freezes there; if the blur alone triggers it, change the dialog backdrop
+      and keep the GPU path.
 
 ## 🧱 Toolchain moves, each blocked on something outside this repository (Priority: LOW)
 
