@@ -1979,7 +1979,12 @@ export function Workspace({
   const handleDuplicateTab = async (tabId: string) => {
     const tab = tabGroups.find((t) => t.id === tabId);
     if (!tab || !tab.paneTree) return;
-    await openPlans([planFromTree(tab.paneTree, tab.name)], tab.name);
+    // A machine by the library's name for its connection, not by the pane's header: a
+    // layout may have called the pane "api", and no machine is called that. The header
+    // stays the fallback for a connection the library no longer holds.
+    const machineOf = (id: string, header: string) =>
+      (conns.connections ?? []).find((c) => c.id === id)?.name ?? header;
+    await openPlans([planFromTree(tab.paneTree, tab.name, { machineOf })], tab.name);
   };
 
   /** Close every tab but this one. The strip asks first; this does the closing. */
