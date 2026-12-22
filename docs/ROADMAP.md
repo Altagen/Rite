@@ -352,14 +352,6 @@ negotiate against. Cheap later, expensive to get wrong now, and nobody is readin
 
 ## 🐛 Stability
 
-- [ ] **The desktop window stops repainting on a second monitor** (WebKitGTK, Wayland). On
-      the screen that is not the primary one (here 144 Hz beside a 165 Hz primary, same
-      resolution and scale), scrolling a dialog leaves the window unpainted: clicks land on
-      what is no longer drawn, and a resize brings it back. Present since 0.3.0 at least;
-      the machine editor shows it first because 0.3.2 made it tall enough to scroll.
-      `WEBKIT_DISABLE_DMABUF_RENDERER=1` cures it, at the cost of the DMA-BUF renderer for
-      everyone — so measure before the shell sets it, or set it only where it is needed.
-      The desktop bench runs on Xvfb without a GPU and cannot reproduce it.
 - [ ] Memory leak prevention
 - [ ] Performance optimization
 - [ ] Logging system (non-sensitive data), and encrypted error logs

@@ -2069,7 +2069,105 @@ def scenario_editmodal(wid):
     check("Cancel closes Quick SSH", not js("!!document.querySelector('[data-bench=qcancel]')"), str(at))
 
 
+def _proc_tree_cpu(root):
+    """CPU seconds (user + system) of `root` and every process under it."""
+    tick = os.sysconf("SC_CLK_TCK")
+    kids, total = {}, 0
+    stats = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                fields = f.read().rsplit(")", 1)[1].split()
+            stats[int(pid)] = fields
+            kids.setdefault(int(fields[1]), []).append(int(pid))
+        except Exception:
+            continue
+    todo = [root]
+    while todo:
+        pid = todo.pop()
+        if pid in stats:
+            total += int(stats[pid][11]) + int(stats[pid][12])
+        todo.extend(kids.get(pid, []))
+    return total / tick
+
+
+def _web_process_env():
+    """WEBKIT_DISABLE_DMABUF_RENDERER as WebKit's web process inherited it, or None."""
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/comm") as f:
+                if not f.read().startswith("WebKitWebProces"):
+                    continue
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                for kv in f.read().split(b"\0"):
+                    if kv.startswith(b"WEBKIT_DISABLE_DMABUF_RENDERER="):
+                        return kv.split(b"=", 1)[1].decode()
+            return None
+        except Exception:
+            continue
+    return None
+
+
+def scenario_render(wid):
+    """Compatible rendering: the variable reaches WebKit, and what heavy output costs.
+
+    RITE_BENCH_COMPAT=1 (run.sh) switches the setting on before launch. Run once with and
+    once without and compare the timings; Xvfb has no GPU, so DMA-BUF may not be in use
+    either way here, and a difference that does not show is reported as such.
+    """
+    sys.stdout.reconfigure(line_buffering=True)
+    want = bool(os.environ.get("RITE_BENCH_COMPAT"))
+    print(f"\ncompatible rendering ({'on' if want else 'off'})")
+    state = js("JSON.stringify(window.__RITE_RENDERING__ ?? null)")
+    check("the page is told the state", json.loads(state) == {"active": want, "fromEnv": False},
+          state)
+    with open(LOG, errors="replace") as f:
+        logged = "compatible rendering: WEBKIT_DISABLE_DMABUF_RENDERER=1" in f.read()
+    check("the shell logs what it set", logged == want)
+    env = _web_process_env()
+    check("the web process environment matches", (env == "1") == want, f"value={env!r}")
+    check("a local terminal opens", open_terminal())
+    rite = int(x("pgrep", "-x", "rite").split()[0])
+    reps = int(os.environ.get("RITE_BENCH_REPS") or "3")
+    for label, cmd in [("yes | head -n 2000000", "yes | head -n 2000000"),
+                       ("seq 1 1000000", "seq 1 1000000")]:
+        times, cpus = [], []
+        for rep in range(reps):
+            # Typed only once the previous run has drawn its prompt, into the terminal's
+            # own textarea: keys sent while xterm is still draining a flood go missing.
+            settle = time.time()
+            while time.time() - settle < 60:
+                rows = [r for r in (screen_text() or []) if r.strip()]
+                if rows and rows[-1].rstrip().endswith(("#", "$")):
+                    break
+                time.sleep(0.3)
+            time.sleep(1)
+            js("document.querySelector('.xterm-helper-textarea')?.focus(); 1")
+            type_text("clear", delay=10)
+            press("Return")
+            cpu0, t0 = _proc_tree_cpu(rite), time.time()
+            type_text(f"{cmd}; echo RENDER-$((40+{rep}))DONE", delay=5)
+            press("Return")
+            needle = f"RENDER-{40 + rep}DONE"
+            done = False
+            seen = []
+            while time.time() - t0 < 120:
+                seen = screen_text() or []
+                if any(line.strip() == needle for line in seen):
+                    done = True
+                    break
+                time.sleep(0.1)
+            if not done:
+                print(f"  last rows: {seen[-3:]!r}", flush=True)
+            times.append(time.time() - t0)
+            cpus.append(_proc_tree_cpu(rite) - cpu0)
+            check(f"{label} #{rep + 1} finishes", done)
+        print(f"  {label}: wall {[round(t, 2) for t in times]} s,"
+              f" cpu(rite tree) {[round(c, 2) for c in cpus]} s")
+
+
 SCENARIOS = {
+    "render": scenario_render,
     "editmodal": scenario_editmodal,
     "chords": scenario_chords,
     "files": scenario_files,
