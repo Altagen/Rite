@@ -5,16 +5,21 @@ on:
     branches: [develop]
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   auto-merge:
     name: 🤖 Auto-merge Dependabot PR
     runs-on: ubuntu-26.04
-    if: github.actor == 'dependabot[bot]'
+    # The pull request's author, not `github.actor`. The actor is whoever caused this run,
+    # and Dependabot can be made the actor of a run on a pull request somebody else wrote
+    # (a rebase it was asked for), which would hand that code the auto-merge.
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
-      - uses: dependabot/fetch-metadata@v3
+      - uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
         id: metadata
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"

@@ -74,7 +74,7 @@ test('the palette lists and runs them, and the cheatsheet shows them with arrows
 
   await page.keyboard.press('Control+Shift+Space');
   await expect(page.getByTestId('command-palette')).toBeVisible();
-  await page.getByTestId('palette-input').fill('pane on the left');
+  await page.getByTestId('palette-input').fill('focus the pane on the left');
   const row = page.getByTestId('palette-row');
   await expect(row).toHaveCount(1);
   await expect(row.first()).toContainText('Ctrl+Alt+←');

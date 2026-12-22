@@ -83,16 +83,29 @@ The workflow:
    download) — that header is written by the workflow, not by git-cliff, because
    the image is not a release asset and would otherwise go unmentioned
 2. **Creates a draft release** with those notes
-3. **Builds the client** for four targets on three runners, uploading each
-   tarball to the draft. One Linux runner per architecture, because the client
-   links against GTK and WebKit and the build host's glibc is the floor of what
-   ships; one macOS runner for both, because a single Apple SDK carries both
-   architectures and asking for a second Mac only doubles the chance of being
-   refused one
+3. **Builds the client** for four targets on three runners. One Linux runner per
+   architecture, because the client links against GTK and WebKit and the build host's
+   glibc is the floor of what ships; one macOS runner for both, because a single Apple
+   SDK carries both architectures and asking for a second Mac only doubles the chance of
+   being refused one. Read-only: the tarballs go out as workflow artifacts
 4. **Builds and pushes** the multi-arch server image to GHCR
-5. **Generates the SBOM** (CycloneDX) and consolidates the per-platform checksums
-6. **Publishes** the release — the last step, so a failure anywhere above leaves
+5. **Generates the SBOM** (CycloneDX), read-only as well
+6. **Finalizes**: attaches the tarballs and the SBOM to the draft, with the consolidated
+   checksums. The jobs that build never hold a token that can write the release
+7. **Publishes** the release — the last step, so a failure anywhere above leaves
    a draft rather than a half-populated public release
+
+### Rehearsal: a prerelease tag
+
+A tag with a dash (`0.3.3-rc.1`) runs the same workflow and stops short of anything
+public: the release stays a draft (seen by the repository's writers, by nobody else, and
+not by Ora), and the image is built but not pushed. Nothing to clean up; delete the draft
+when it has served. Use it whenever `release.yml` changes, before the real tag.
+
+```bash
+git tag -a 0.3.3-rc.1 -m "Rite 0.3.3-rc.1"
+git push origin 0.3.3-rc.1
+```
 
 ## Release Artifacts
 

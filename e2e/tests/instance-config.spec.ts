@@ -39,7 +39,8 @@ async function openInstancePanel(page: Page) {
   }
   await page.locator('#password').fill(ADMIN.password);
   await page.locator('button[type="submit"]').click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  // The library's search box: the Terminal button needs `allow_instance_shell`.
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 
@@ -122,7 +123,7 @@ test('the Quick SSH switch is offered on an instance that allows Quick SSH', asy
   await page.locator('#username').fill(ADMIN.username);
   await page.locator('#password').fill(ADMIN.password);
   await page.locator('button[type="submit"]').click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 

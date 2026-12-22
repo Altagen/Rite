@@ -12,6 +12,8 @@ import { useShortcut } from '../shortcuts/useShortcut';
 import { askConfirm } from '../utils/confirmPrompt';
 import { createPortal } from 'react-dom';
 import { Backend } from '../utils/backend';
+import { RiteHttpError } from '../utils/httpError';
+import { isQuickSsh, keptLeaf, keptTree } from '../store/closedPanes';
 import { disposeAllPanes, paneKind } from '../panes/registry';
 import {
   planLayout,
@@ -81,7 +83,12 @@ import {
   onCreateVault,
   type NativeVault,
 } from '../utils/nativeShell';
-import { instanceChoosesShell, shellControls, shellToStart } from '../utils/localShellSource';
+import {
+  instanceChoosesShell,
+  localTerminalOffered,
+  shellControls,
+  shellToStart,
+} from '../utils/localShellSource';
 import { newTabCwdStart } from '../utils/newTabCwd';
 import { SHELL_CANDIDATES } from '../utils/shells';
 import { VaultRemoveDialog } from './VaultRemoveDialog';
@@ -115,6 +122,14 @@ import {
   getSessionsInPane,
   extractPane,
   reorganizePane,
+  findPaneById,
+  swapPanes,
+  getFirstLeafPane,
+  isLeaf,
+  paneSlot,
+  insertAtSlot,
+  mapLeaves,
+  type PaneSlot,
 } from '../utils/paneTree';
 import { AgentManager } from './AgentManager';
 import { offersFrom } from '../store/labelsFormat';
@@ -129,6 +144,7 @@ import {
   agentOpenFileCmd,
   agentStartArgv,
   agentStartCmd,
+  shippedAdapter,
   type DiscoveredConversation,
   type ShippedAdapter,
 } from '../utils/agentAdapters';
@@ -136,6 +152,29 @@ import riteLandscape from '../assets/rite.png';
 import { deviceStore } from '../utils/deviceStore';
 
 const SIDEBAR_WIDTH_KEY = 'rite-sidebar-width';
+
+/**
+ * A pane or a tab that was closed, kept so it can be opened again. In memory only, per
+ * window, newest last: what comes back is a new session on the same target, never the
+ * old one, so there is nothing here worth keeping past the window.
+ */
+type ClosedEntry =
+  | {
+      kind: 'pane';
+      /** The node as it was: its kind, its target, where a files pane was asked to open. */
+      leaf: LeafPaneNode;
+      tabId: string;
+      tabName: string;
+      /** Where it sat beside the pane that took its place; null when it was alone. */
+      slot: PaneSlot | null;
+    }
+  | { kind: 'tab'; name: string; tree: AnyPaneNode };
+
+/** How many closes are remembered. A reflex, not a history. */
+const CLOSED_CAP = 20;
+
+/** Can this pane come back? Not a Quick SSH one (`store/closedPanes`). */
+const reopenable = (leaf: LeafPaneNode) => !isQuickSsh(leaf);
 const SIDEBAR_DEFAULT = 290;
 const clampSidebar = (w: number) => Math.round(Math.min(640, Math.max(220, w)));
 
@@ -419,6 +458,11 @@ export function Workspace({
     instanceOffers: serverShellChoiceList,
   };
   const theirShell = instanceChoosesShell(shellOwnership);
+  /** Whether a terminal of this client's own kind can be opened here at all. */
+  const terminalOffered = localTerminalOffered({
+    ...shellOwnership,
+    instanceAllows: serverKeys.mode?.allowInstanceShell,
+  });
   /** Which shell buttons may exist — the same answer their switches use in Settings. */
   const shellButtons = shellControls(shellOwnership);
   const serverShell = effectiveServerShell(serverKeys.mode, settings.defaultShell);
@@ -539,17 +583,46 @@ export function Workspace({
   // Port forwarding: the connection whose forwards panel is open.
   const [forwardTarget, setForwardTarget] = useState<ConnectionInfo | null>(null);
 
+  // Toast notification state
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastType, setToastType] = useState<'success' | 'error'>('error');
+
   // Keyboard-interactive (2FA/PAM) challenge emitted by the backend during connect.
   const [kbdChallenge, setKbdChallenge] = useState<KbdChallenge | null>(null);
   const [kbdBusy, setKbdBusy] = useState(false);
+  // The challenge on screen, for the expiry listener, which outlives any one render.
+  const kbdShownRef = useRef<string | null>(null);
+  useEffect(() => {
+    kbdShownRef.current = kbdChallenge?.challengeId ?? null;
+  }, [kbdChallenge]);
+  // `t` is a new function on every render; the listener reads the latest through this.
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
   useEffect(() => {
     let unlisten: (() => void) | undefined;
+    let unlistenExpired: (() => void) | undefined;
     void (async () => {
       unlisten = await transport().listen<KbdChallenge>('ssh:kbd-interactive', (p) =>
         setKbdChallenge(p),
       );
+      // The server stopped waiting (two minutes): the dialog closes rather than take a
+      // code nothing waits for.
+      unlistenExpired = await transport().listen<{ challengeId: string }>(
+        'ssh:kbd-interactive-expired',
+        (p) => {
+          if (kbdShownRef.current !== p.challengeId) return; // answered or replaced
+          setKbdChallenge(null);
+          setToastType('error');
+          setToastMessage(tRef.current('kbd.expired'));
+        },
+      );
     })();
-    return () => unlisten?.();
+    return () => {
+      unlisten?.();
+      unlistenExpired?.();
+    };
   }, []);
   const handleKbdSubmit = useCallback(
     async (responses: string[]) => {
@@ -560,12 +633,17 @@ export function Workspace({
         await Backend.Ssh.kbdInteractiveRespond(ch.challengeId, responses);
       } catch (err) {
         console.error('[kbd-interactive] respond failed:', err);
+        // 410: the challenge had ended before the answer reached it.
+        if (err instanceof RiteHttpError && err.status === 410) {
+          setToastType('error');
+          setToastMessage(t('kbd.expired'));
+        }
       } finally {
         setKbdBusy(false);
         setKbdChallenge(null);
       }
     },
-    [kbdChallenge],
+    [kbdChallenge, t, setToastType, setToastMessage],
   );
   const handleKbdCancel = useCallback(async () => {
     const ch = kbdChallenge;
@@ -608,9 +686,6 @@ export function Workspace({
     };
   }, []);
 
-  // Toast notification state
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [toastType, setToastType] = useState<'success' | 'error'>('error');
   const [toastAction, setToastAction] = useState<
     { label: string; onClick: () => void } | undefined
   >(undefined);
@@ -1000,6 +1075,28 @@ export function Workspace({
    * holds it is an agent pane — which is what gives it the tool's chip and the one
    * action that belongs to an agent, its conversation id.
    */
+  /**
+   * The session a resumed conversation runs in: the adapter's resume line as the program.
+   *
+   * A null machine is THIS computer, and its session is a local PTY running the program —
+   * argv rather than a command line, because `execvp` takes it as written and a project
+   * path with a space in it is data. The SSH half names the program at the channel for the
+   * same reason; only the transport differs. Shared by a resume from the manager and by
+   * reopening a closed agent pane.
+   */
+  const resumeSession = (
+    machine: ConnectionInfo | null,
+    adapter: ShippedAdapter,
+    conversationId: string,
+    dir?: string,
+  ): Promise<string> =>
+    machine
+      ? conns.connect(machine, agentResumeCmd(adapter, conversationId, dir))
+      : // The argv form takes the directory beside it rather than in it, for the reason
+        // `agentResumeArgv` gives: a local PTY passes arguments as written, so a `cd`
+        // folded into the line would arrive as an argument to the tool.
+        Backend.Terminal.connectLocalProgram(agentResumeArgv(adapter, conversationId), dir);
+
   const handleResumeAgent = async (
     machine: ConnectionInfo | null,
     adapter: ShippedAdapter,
@@ -1015,16 +1112,7 @@ export function Workspace({
   ) => {
     const dir = cwd?.trim() || undefined;
     try {
-      // A null machine is THIS computer, and its session is a local PTY running the
-      // program — argv rather than a command line, because `execvp` takes it as written
-      // and a project path with a space in it is data. The SSH half names the program at
-      // the channel for the same reason; only the transport differs.
-      const sessionId = machine
-        ? await conns.connect(machine, agentResumeCmd(adapter, conv.id, dir))
-        : // The argv form takes the directory beside it rather than in it, for the reason
-          // `agentResumeArgv` gives: a local PTY passes arguments as written, so a `cd`
-          // folded into the line would arrive as an argument to the tool.
-          await Backend.Terminal.connectLocalProgram(agentResumeArgv(adapter, conv.id), dir);
+      const sessionId = await resumeSession(machine, adapter, conv.id, dir);
       const session: TerminalSession = {
         id: sessionId,
         connectionId: machine?.id ?? 'local',
@@ -1470,8 +1558,14 @@ export function Workspace({
     if (!hostKeyPrompt) return;
     setHostKeyBusy(true);
     try {
-      await Backend.Ssh.acceptHostKey(hostKeyPrompt.host, hostKeyPrompt.port);
       const { host, port } = hostKeyPrompt;
+      const other = await Backend.Ssh.acceptHostKey(host, port, hostKeyPrompt.fingerprint);
+      if (other) {
+        // Another key is on hold since the dialog opened: nothing was trusted, and the one
+        // on hold is shown in its place.
+        setHostKeyPrompt({ host, port, ...other, changed: false, moved: true });
+        return;
+      }
       setHostKeyPrompt(null);
       // Whatever was waiting on this key retries: a files pane listens for this (ADR 0034).
       window.dispatchEvent(new CustomEvent('rite-host-key-accepted', { detail: { host, port } }));
@@ -1619,14 +1713,19 @@ export function Workspace({
      */
     inheritCwdFrom?: string,
   ): Promise<TerminalSession> => {
-    // In a server context the shell is the instance's (`defaultShell`), so ask for
-    // nothing and let the server use it: sending one made the administrator's choice
-    // advisory, and the server would spawn whatever path it was handed.
-    const shellToUse = isServerCtx ? serverShell : settings.defaultShell;
-    const sessionId = await Backend.Terminal.connectLocalTerminal(
-      isServerCtx ? (serverShellChoiceList.length > 0 ? serverShell : undefined) : shellToUse,
-      { inheritCwdFrom },
-    );
+    // The same rule as the "+" (`handleNewLocalTerminal`): a browser on an instance names
+    // what the instance offers, anything else runs here and names this machine's shell.
+    // Keyed on the context alone, a desktop in a server context sent the instance's
+    // `defaultShell` to its own `/api/terminal/local`, which spawned that path here.
+    const sent = shellToStart({
+      runsHere: isNativeShell(),
+      serverContext: isServerCtx,
+      localDefault: settings.defaultShell,
+      instanceDefault: serverShell,
+      instanceOffers: serverShellChoiceList,
+    });
+    const shellToUse = sent ?? serverShell ?? settings.defaultShell;
+    const sessionId = await Backend.Terminal.connectLocalTerminal(sent, { inheritCwdFrom });
     const shellName = shellToUse.split('/').pop() || 'shell';
     return {
       id: sessionId,
@@ -1692,7 +1791,13 @@ export function Workspace({
         setTabGroups((prev) =>
           prev.map((tab) =>
             tab.id === activeTabId
-              ? { ...tab, paneTree: splitPane(tab.paneTree, paneId, direction, { pane }) }
+              ? {
+                  ...tab,
+                  paneTree: splitPane(tab.paneTree, paneId, direction, { pane }),
+                  // A split ends a zoom: the new pane lands in the layout, and the layout
+                  // is what has to be on screen for it to be seen.
+                  zoomedPaneId: undefined,
+                }
               : tab,
           ),
         );
@@ -1714,7 +1819,7 @@ export function Workspace({
         prev.map((tab) => {
           if (tab.id === activeTabId) {
             const newTree = splitPane(tab.paneTree, paneId, direction, newSession);
-            return { ...tab, paneTree: newTree };
+            return { ...tab, paneTree: newTree, zoomedPaneId: undefined };
           }
           return tab;
         }),
@@ -1893,6 +1998,121 @@ export function Workspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layoutsLoaded, layoutsFromFile]);
 
+  // A ref, so two presses in a row take two entries rather than the same one twice; the
+  // count is state because it decides whether the command is offered at all.
+  const closedStack = useRef<ClosedEntry[]>([]);
+  const [closedCount, setClosedCount] = useState(0);
+  const remember = (entry: ClosedEntry) => {
+    closedStack.current = [...closedStack.current, entry].slice(-CLOSED_CAP);
+    setClosedCount(closedStack.current.length);
+  };
+
+  /**
+   * A machine named the way the library names it today, found by id.
+   *
+   * A pane's `connectionName` is a label: a preset or a layout may have named it "Logs".
+   * Reopening goes by the id the session was opened with, and only falls back to the label
+   * when that machine has left the library — where the opener says so in the pane.
+   */
+  const machineOf = (session: TerminalSession) =>
+    session.connectionId === 'local'
+      ? undefined
+      : ((conns.connections ?? []).find((c) => c.id === session.connectionId)?.name ??
+        session.connectionName);
+
+  /**
+   * A new pane on what a closed one showed: a new session, not the old one.
+   *
+   * A terminal gets a fresh shell on the same machine, through the same opener as a split
+   * (its pre-connect hook, its fallbacks); a local one starts where a new shell does, since
+   * the directory went with the shell. An agent pane resumes its conversation again, and a
+   * files pane opens on the same side, where it was asked to.
+   */
+  const reopenLeaf = async (leaf: LeafPaneNode): Promise<LeafPaneNode> => {
+    if (leaf.type === 'files') return createFilesPane(leaf.side, true, leaf.startPath);
+    if (leaf.type === 'agent') {
+      const adapter = shippedAdapter(leaf.agent.toolId);
+      const machine =
+        leaf.session.connectionId === 'local'
+          ? null
+          : ((conns.connections ?? []).find((c) => c.id === leaf.session.connectionId) ?? null);
+      if (adapter && (machine || leaf.session.connectionId === 'local')) {
+        const id = await resumeSession(machine, adapter, leaf.agent.conversationId, leaf.agent.cwd);
+        return createAgentPane({ ...leaf.session, id, note: undefined }, leaf.agent, true);
+      }
+      // The tool or the machine is gone: a shell where it ran, saying nothing false.
+    }
+    const machine = machineOf(leaf.session);
+    const session = await sessionForTarget(machine ? { machine, command: '' } : undefined);
+    return createTerminalPane(session, true);
+  };
+
+  /**
+   * Open the last closed pane or tab again.
+   *
+   * A pane goes back where it was when its tab is still open: beside the pane that took
+   * its place, on the same side, at the same share. If that neighbour is gone too, it
+   * splits the tab's focused pane; if the tab is gone, it opens a tab of its own under the
+   * old name. A tab comes back as a duplicate does: the same arrangement, fresh sessions.
+   */
+  const handleReopenClosed = async () => {
+    const entry = closedStack.current[closedStack.current.length - 1];
+    if (!entry) return;
+    closedStack.current = closedStack.current.slice(0, -1);
+    setClosedCount(closedStack.current.length);
+    try {
+      if (entry.kind === 'tab') {
+        const named = mapLeaves(entry.tree, (leaf) => {
+          if (!('session' in leaf)) return leaf;
+          const machine = machineOf(leaf.session);
+          return machine
+            ? { ...leaf, session: { ...leaf.session, connectionName: machine } }
+            : leaf;
+        });
+        if (named) await openPlans([planFromTree(named, entry.name)], entry.name);
+        return;
+      }
+      const leaf = await reopenLeaf(entry.leaf);
+      setTabGroups((prev) => {
+        const home = prev.find((tab) => tab.id === entry.tabId && tab.paneTree);
+        if (!home) {
+          const tab: Tab = { id: crypto.randomUUID(), name: entry.tabName, paneTree: leaf };
+          setActiveTabId(tab.id);
+          return [...prev, tab];
+        }
+        let tree = entry.slot ? insertAtSlot(home.paneTree, entry.slot, leaf) : home.paneTree;
+        if (tree === home.paneTree) {
+          const beside = getFocusedPane(tree) ?? getFirstLeafPane(tree);
+          if (beside) tree = splitPane(tree, beside.id, 'horizontal', { pane: leaf });
+        }
+        setActiveTabId(home.id);
+        return prev.map((tab) =>
+          tab.id === home.id
+            ? { ...tab, paneTree: setFocusedPane(tree, leaf.id), zoomedPaneId: undefined }
+            : tab,
+        );
+      });
+      setMainView('terminal');
+    } catch (error) {
+      const msg = typeof error === 'string' ? error : error instanceof Error ? error.message : '';
+      setToastType('error');
+      setToastMessage(msg || t('ws.errReopen'));
+    }
+  };
+  useShortcut('pane.reopen', () => void handleReopenClosed(), closedCount > 0);
+
+  /**
+   * Release what closed panes held: each kind knows what that means for itself (a session
+   * ended, a screen dropped, an SFTP handle closed). Every close goes through here, after
+   * the panes have left the tree; a pane that only moves (detach, swap, zoom, merge) does not.
+   */
+  const releasePanes = async (panes: LeafPaneNode[]) => {
+    const { failed } = await disposeAllPanes(panes);
+    for (const { pane, error } of failed) {
+      console.error('[Workspace] Failed to dispose pane:', pane.id, error);
+    }
+  };
+
   // Handle close pane
   // async since the multi-terminal confirmation is the app's dialog now, not the browser's
   // blocking box. The caller does not await it: closing a pane has no result to report.
@@ -1917,6 +2137,18 @@ export function Workspace({
         danger: true,
       });
       if (!ok) return;
+    }
+
+    // Remembered before it goes, with where it was, so it can come back there.
+    const closing = findPaneById(activeTab.paneTree, paneId);
+    if (closing && isLeaf(closing) && reopenable(closing)) {
+      remember({
+        kind: 'pane',
+        leaf: keptLeaf(closing),
+        tabId: activeTab.id,
+        tabName: activeTab.name,
+        slot: paneSlot(activeTab.paneTree, paneId),
+      });
     }
 
     setTabGroups((prev) => {
@@ -1966,6 +2198,8 @@ export function Workspace({
 
       return newTabs;
     });
+
+    if (closing) await releasePanes(getAllPanes(closing));
   };
 
   // Handle focus pane
@@ -1975,9 +2209,33 @@ export function Workspace({
     setTabGroups((prev) =>
       prev.map((tab) => {
         if (tab.id === activeTabId) {
-          return { ...tab, paneTree: setFocusedPane(tab.paneTree, paneId) };
+          return {
+            ...tab,
+            paneTree: setFocusedPane(tab.paneTree, paneId),
+            // Focus moving to another pane ends a zoom: that pane is hidden, and keys going
+            // to a pane nobody can see is the one outcome worse than the layout coming back.
+            zoomedPaneId: tab.zoomedPaneId === paneId ? tab.zoomedPaneId : undefined,
+          };
         }
         return tab;
+      }),
+    );
+  };
+
+  /**
+   * Show one pane alone over its tab, or put the layout back.
+   *
+   * The tree is not touched: the other panes stay where they are, sessions open, and the
+   * same call with the same pane restores exactly what was there. Found by pane rather
+   * than by the active tab, so the tab's own badge can restore a tab that is not active.
+   */
+  const handleToggleZoom = (paneId: string) => {
+    setTabGroups((prev) =>
+      prev.map((tab) => {
+        const node = findPaneById(tab.paneTree, paneId);
+        if (!node || !tab.paneTree || tab.paneTree.type !== 'split') return tab;
+        if (tab.zoomedPaneId === paneId) return { ...tab, zoomedPaneId: undefined };
+        return { ...tab, paneTree: setFocusedPane(tab.paneTree, paneId), zoomedPaneId: paneId };
       }),
     );
   };
@@ -2015,13 +2273,23 @@ export function Workspace({
     const tabToClose = tabGroups.find((t) => t.id === tabId);
     if (!tabToClose) return;
 
-    // Release what every pane in this tab held. Each kind knows what that means for
-    // itself, which is why this is a list of panes and no longer a list of session
-    // ids: a tab holding an SFTP or agent pane closes correctly with no change here.
-    const panesToClose = getAllPanes(tabToClose.paneTree);
-    const { failed } = await disposeAllPanes(panesToClose);
-    for (const { pane, error } of failed) {
-      console.error('[Workspace] Failed to dispose pane:', pane.id, error);
+    // A tab of one pane comes back as that pane, so an agent pane is resumed rather than
+    // rebuilt as a shell; a tab of several comes back as its arrangement.
+    const tree = tabToClose.paneTree;
+    if (tree && isLeaf(tree)) {
+      if (reopenable(tree)) {
+        remember({
+          kind: 'pane',
+          leaf: keptLeaf(tree),
+          tabId,
+          tabName: tabToClose.name,
+          slot: null,
+        });
+      }
+    } else if (tree) {
+      // Its Quick SSH panes stay closed, as a pane alone does.
+      const kept = keptTree(tree);
+      if (kept) remember({ kind: 'tab', name: tabToClose.name, tree: kept });
     }
 
     // Remove the tab
@@ -2040,6 +2308,8 @@ export function Workspace({
 
       return newTabs;
     });
+
+    await releasePanes(getAllPanes(tabToClose.paneTree));
   };
 
   // Handle detach pane - extract a pane from current tab and create a new tab with it
@@ -2114,7 +2384,10 @@ export function Workspace({
     setTabGroups((prev) =>
       prev
         .filter((t) => t.id !== sourceTabId)
-        .map((t) => (t.id === targetTabId ? { ...t, paneTree: mergedTree } : t)),
+        // A zoom on the target would hide the panes that just arrived.
+        .map((t) =>
+          t.id === targetTabId ? { ...t, paneTree: mergedTree, zoomedPaneId: undefined } : t,
+        ),
     );
 
     // Keep active tab on the merged one
@@ -2143,6 +2416,20 @@ export function Workspace({
     // Update the active tab with the new tree
     setTabGroups((prev) =>
       prev.map((tab) => (tab.id === activeTabId ? { ...tab, paneTree: reorganizedTree } : tab)),
+    );
+  };
+
+  /**
+   * Exchange two panes of one tab. Nothing is reopened: the nodes move with their
+   * sessions, and the terminal pool hands each its screen back where it lands. A zoom
+   * ends, because a swap nobody can see is a swap nobody asked for.
+   */
+  const handleSwapPanes = (sourcePaneId: string, targetPaneId: string) => {
+    setTabGroups((prev) =>
+      prev.map((tab) => {
+        const paneTree = swapPanes(tab.paneTree, sourcePaneId, targetPaneId);
+        return paneTree === tab.paneTree ? tab : { ...tab, paneTree, zoomedPaneId: undefined };
+      }),
     );
   };
 
@@ -2428,19 +2715,22 @@ export function Workspace({
         <ContextPill />
         <span className="m-spacer" />
 
-        {/* New Terminal — server shell in a server context, the local pick otherwise */}
-        <button
-          onClick={() => handleNewLocalTerminal()}
-          className="m-btn m-btn-primary m-btn-sm"
-          title={
-            theirShell
-              ? `New server terminal (${serverShell})`
-              : `New Local Terminal (${settings.defaultShell.split('/').pop()})`
-          }
-        >
-          <IconTerminal className="h-4 w-4" />
-          <span className="hidden md:inline">{t('ws.terminal')}</span>
-        </button>
+        {/* New Terminal — server shell in a server context, the local pick otherwise;
+            absent where the instance does not allow a shell on itself. */}
+        {terminalOffered && (
+          <button
+            onClick={() => handleNewLocalTerminal()}
+            className="m-btn m-btn-primary m-btn-sm"
+            title={
+              theirShell
+                ? `New server terminal (${serverShell})`
+                : `New Local Terminal (${settings.defaultShell.split('/').pop()})`
+            }
+          >
+            <IconTerminal className="h-4 w-4" />
+            <span className="hidden md:inline">{t('ws.terminal')}</span>
+          </button>
+        )}
 
         {/* Local-shell selector — hidden in a server context (the server sets the
             shell), and hidden when this person took it out of their toolbar. */}
@@ -3047,7 +3337,9 @@ export function Workspace({
                 onCloseOtherTabs={(id) => void handleCloseOtherTabs(id)}
                 onToggleBroadcast={(id) => toggleBroadcast(id, activeSessions(id))}
                 onReorganizePane={handleReorganizePane}
-                onNewLocalTerminal={handleNewLocalTerminal}
+                onToggleZoom={handleToggleZoom}
+                onSwapPanes={handleSwapPanes}
+                onNewLocalTerminal={terminalOffered ? handleNewLocalTerminal : undefined}
                 shellMenu={toolbarPrefs.newTerminalMenu ? newTerminalShells : undefined}
                 probeShells={!theirShell}
                 onSaveQuickSSH={handleSaveQuickSSH}

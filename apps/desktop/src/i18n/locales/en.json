@@ -421,7 +421,8 @@
     "dropLeft": "Drop left",
     "dropRight": "Drop right",
     "dropTop": "Drop above",
-    "dropBottom": "Drop below"
+    "dropBottom": "Drop below",
+    "dropSwap": "Swap panes"
   },
   "pf": {
     "title": "Port forwarding",
@@ -492,6 +493,8 @@
     "noServices": "No matching units.",
     "noSystemd": "No systemd on this host.",
     "probeError": "Couldn't detect — {err}",
+    "hostKeyUntrusted": "host key not trusted yet — open a terminal on this machine to verify it",
+    "hostKeyChanged": "host key changed — refused as a possible man-in-the-middle",
     "containersHint": "docker/podman ps over SSH · agentless. Shell opens a pane running exec -it.",
     "unavailable": "Detection isn't available in this context.",
     "customize": "Customize",
@@ -568,6 +571,7 @@
     "copy": "Copy command",
     "copied": "Copied",
     "openLink": "Open link",
+    "linkRefused": "Only http:// and https:// links",
     "liveEmpty": "No data yet — refreshes from a connected machine.",
     "liveHint": "Refreshes from a connected machine.",
     "phActionLabel": "Restart"
@@ -633,6 +637,30 @@
         "focusDown": {
           "label": "Focus the pane below",
           "description": "Moves the keyboard to the pane below the focused one."
+        },
+        "zoom": {
+          "label": "Zoom pane",
+          "description": "The focused pane fills its tab; again, the layout comes back as it was."
+        },
+        "swapLeft": {
+          "label": "Swap with the pane on the left",
+          "description": "Trades places with the neighbour on the left, sessions and all."
+        },
+        "swapRight": {
+          "label": "Swap with the pane on the right",
+          "description": "Trades places with the neighbour on the right, sessions and all."
+        },
+        "swapUp": {
+          "label": "Swap with the pane above",
+          "description": "Trades places with the neighbour above, sessions and all."
+        },
+        "swapDown": {
+          "label": "Swap with the pane below",
+          "description": "Trades places with the neighbour below, sessions and all."
+        },
+        "reopen": {
+          "label": "Reopen closed pane",
+          "description": "The last closed pane or tab, back where it was, as a new session on the same target."
         }
       },
       "vault": {
@@ -958,6 +986,10 @@
       "shellDesktop": "Desktop users run their own machine's shell. Installed here:",
       "shellChoice": "Let members choose their shell",
       "shellChoiceDesc": "Off, the default above is the only shell. On, a member picks among the installed shells — by name, never a path — in Settings ▸ Terminals or from the + beside the tabs.",
+      "instanceShell": "Allow a shell on this server",
+      "instanceShellDesc": "A web UI terminal runs here, as the server's own user, for members and administrators alike. Off, the web UI offers no local terminal. The desktop client runs its own machine's shell.",
+      "instancePreconnect": "Allow pre-connect hooks on this server",
+      "instancePreconnectDesc": "A machine's pre-connect command (a proxy, a login) run here, as the server's own user, before the web UI connects. Desktop users run their hooks on their own machine.",
       "quickSsh": "Allow Quick SSH",
       "quickSshDesc": "Ad-hoc one-off SSH from the toolbar. Connections on a server belong in collections, saved and auditable. On for teams that need throwaway sessions.",
       "hostKeyMode": "Host key verification",
@@ -1067,6 +1099,7 @@
     "editConfig": "Edit Configuration",
     "errLocalTerm": "Failed to create local terminal",
     "errSplitTerm": "Failed to create terminal for split",
+    "errReopen": "The closed pane could not be reopened",
     "closeCollection": "Close collection",
     "serverInstance": "Server instance",
     "selectShell": "Select default shell",
@@ -1264,6 +1297,8 @@
     "dragPane": "Drag to reorganize pane",
     "reconnect": "Reconnect",
     "detach": "Detach to new tab",
+    "zoom": "Zoom pane ({chord})",
+    "unzoom": "Restore layout ({chord})",
     "snippets": "Snippets",
     "closeTerminal": "Close terminal",
     "dismiss": "Close",
@@ -1527,7 +1562,9 @@
     "broadcast": "Broadcast typing to this tab's panes",
     "broadcastStop": "Stop broadcasting",
     "broadcasting": "Broadcasting",
-    "broadcastingWhy": "Every keystroke reaches this tab's panes — click to stop"
+    "broadcastingWhy": "Every keystroke reaches this tab's panes — click to stop",
+    "zoomed": "Zoomed",
+    "zoomedWhy": "One pane fills this tab, the others are hidden — click to restore"
   },
   "members": {
     "addFromTeam": "Add from team:",
@@ -1617,7 +1654,8 @@
     "close": "Close",
     "cancel": "Cancel",
     "connecting": "Connecting…",
-    "trust": "Trust & connect"
+    "trust": "Trust & connect",
+    "moved": "Key changed since it was shown — fingerprint to check again"
   },
   "discover": {
     "title": "Discover",
@@ -1818,7 +1856,8 @@
     "notStoredBold": "nothing is stored by Rite",
     "cancel": "Cancel",
     "verifying": "Verifying…",
-    "verify": "Verify"
+    "verify": "Verify",
+    "expired": "Verification expired"
   },
   "status": {
     "checking": "Checking status…",

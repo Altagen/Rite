@@ -33,9 +33,7 @@ const SRC = readFileSync(new URL('../packages/rite-server/src/lib.rs', import.me
  * named at runtime; it cannot know whether what it wrote is in the mode, so it nudges
  * unconditionally and is excluded from the pairing rule for that reason.
  */
-const SILENT = new Map([
-  ['remote_servers', 'the client’s own roster, not instance policy'],
-]);
+const SILENT = new Map([['remote_servers', 'the client’s own roster, not instance policy']]);
 
 let passed = 0;
 const check = (name, fn) => {
@@ -57,7 +55,9 @@ function handlers() {
   const starts = [...SRC.matchAll(rx)].map((m) => ({ name: m[1], at: m.index }));
   for (const [i, h] of starts.entries()) {
     const end = i + 1 < starts.length ? starts[i + 1].at : SRC.length;
-    out.set(h.name, SRC.slice(h.at, end));
+    // A body stops at a test module too: a test that writes a setting is not a handler,
+    // and the last handler's body used to run on to the end of the file, tests included.
+    out.set(h.name, SRC.slice(h.at, end).split(/^#\[cfg\(test\)\]/m)[0]);
   }
   return out;
 }

@@ -100,3 +100,8 @@ podman exec "$NAME" sh -c 'cd /workspace && sh e2e/dashboard-stubs.sh'
 # CLI reports the tool absent and reads nothing — which is why the detail panel had no
 # end-to-end coverage at all. Same deal as the stubs above.
 podman exec "$NAME" sh -c 'cd /workspace && sh e2e/agent-stubs.sh'
+
+# A second sshd, on 2223, that asks a keyboard-interactive question after the key (2FA's
+# shape). proxy.spec.ts answers it from a remote context. Started on a top-up too, so a
+# container from before it existed gets one without being recreated.
+podman exec "$NAME" sh -c 'cd /workspace && sh e2e/sshd-kbd.sh'

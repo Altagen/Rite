@@ -674,3 +674,107 @@ export function reorganizePane(
   // Apply the reorganization to the remaining tree
   return replaceTargetPane(remainingTree);
 }
+
+/**
+ * The leaf a zoomed tab shows alone, or null when it shows its whole layout.
+ *
+ * Derived rather than stored as a fact: a zoom names a pane, and the tree is the only
+ * judge of whether that pane is still there and still has company. Closing it, detaching
+ * it, or closing everything else around it ends the zoom without anyone clearing it.
+ */
+export function zoomedLeaf(tree: LayoutTree, zoomedPaneId?: string | null): LeafPaneNode | null {
+  if (!tree || isLeaf(tree) || !zoomedPaneId) return null;
+  const node = findPaneById(tree, zoomedPaneId);
+  return node && isLeaf(node) ? node : null;
+}
+
+/**
+ * Exchange the places of two leaves, each keeping its own node.
+ *
+ * Nothing is recreated: the nodes move, sessions and all, and every split keeps its id,
+ * direction and ratio. Focus travels with the node that had it. The same tree when either
+ * id is not a leaf of it, or when they are the same pane.
+ */
+export function swapPanes(tree: LayoutTree, aId: string, bId: string): LayoutTree {
+  if (!tree || aId === bId) return tree;
+  const a = findPaneById(tree, aId);
+  const b = findPaneById(tree, bId);
+  if (!a || !b || !isLeaf(a) || !isLeaf(b)) return tree;
+  const walk = (node: AnyPaneNode): AnyPaneNode => {
+    if (node.id === aId) return b;
+    if (node.id === bId) return a;
+    if (isLeaf(node)) return node;
+    return { ...node, children: [walk(node.children[0]), walk(node.children[1])] };
+  };
+  return walk(tree);
+}
+
+/**
+ * Where a leaf sits, told by what will still be there once it is gone.
+ *
+ * Closing a leaf collapses its parent split: the sibling takes the parent's place, under
+ * the sibling's own id. So the sibling, the parent's direction and ratio, and which side
+ * the leaf was on are enough to put it back exactly. Null for a tab's only pane, which has
+ * no neighbour to come back beside.
+ */
+export interface PaneSlot {
+  /** The node the leaf's sibling was — a leaf or a whole split. */
+  anchorId: string;
+  /**
+   * The split that held the two, which closing removes. Putting the leaf back rebuilds it
+   * under this same id, so a pane closed before this one, whose anchor was that split,
+   * still finds it: closes undone newest first rebuild the layout they came from.
+   */
+  parentId: string;
+  direction: SplitDirection;
+  /** The leaf was the first child: left of, or above, its anchor. */
+  before: boolean;
+  /** The parent's ratio: the first child's share, as the tree stores it. */
+  ratio: number;
+}
+
+export function paneSlot(tree: LayoutTree, paneId: string): PaneSlot | null {
+  const parent = findParent(tree, paneId);
+  if (!parent) return null;
+  const before = parent.children[0].id === paneId;
+  return {
+    anchorId: parent.children[before ? 1 : 0].id,
+    parentId: parent.id,
+    direction: parent.direction,
+    before,
+    ratio: parent.ratio,
+  };
+}
+
+/**
+ * Put `leaf` back into the slot `paneSlot` read, or the same tree when the anchor is gone.
+ *
+ * Unlike `splitPane`, the anchor can be a split: a closed pane comes back beside whatever
+ * took its place, which is often a whole group.
+ */
+export function insertAtSlot(tree: LayoutTree, slot: PaneSlot, leaf: LeafPaneNode): LayoutTree {
+  if (!tree || !findPaneById(tree, slot.anchorId)) return tree;
+  // Its old id, unless something holds it already: two nodes sharing an id would make
+  // every lookup in this file answer for the wrong one.
+  const id = findPaneById(tree, slot.parentId) ? undefined : slot.parentId;
+  const walk = (node: AnyPaneNode): AnyPaneNode => {
+    if (node.id === slot.anchorId) {
+      const split = slot.before
+        ? createSplitPane(slot.direction, leaf, node, slot.ratio)
+        : createSplitPane(slot.direction, node, leaf, slot.ratio);
+      return id ? { ...split, id } : split;
+    }
+    if (isLeaf(node)) return node;
+    return { ...node, children: [walk(node.children[0]), walk(node.children[1])] };
+  };
+  return walk(tree);
+}
+
+/** The tree with every leaf replaced by what `fn` makes of it. */
+export function mapLeaves(tree: LayoutTree, fn: (leaf: LeafPaneNode) => LeafPaneNode): LayoutTree {
+  const walk = (node: AnyPaneNode): AnyPaneNode =>
+    isLeaf(node)
+      ? fn(node)
+      : { ...node, children: [walk(node.children[0]), walk(node.children[1])] };
+  return tree ? walk(tree) : null;
+}

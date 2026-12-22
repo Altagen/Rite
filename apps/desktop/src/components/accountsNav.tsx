@@ -26,7 +26,7 @@ import { IconCollection, IconShield, IconTerminal, IconUsers } from './icons';
 import { isNativeShell } from '../utils/nativeShell';
 import type { NavAction } from './OverflowNav';
 
-export function useAccountsNav({ includeWorkspace = false } = {}): NavAction[] {
+export function useAccountsNav(): NavAction[] {
   const { t } = useTranslation();
   const { user, mode } = useServerSession();
   const path = useRoutePath();
@@ -40,22 +40,19 @@ export function useAccountsNav({ includeWorkspace = false } = {}): NavAction[] {
   const orgLabel = isNativeShell() || user.role === 'manager' ? t('anav.org') : t('anav.admin');
 
   const nav: NavAction[] = [
-    // The way back, NAMED — and only where you are not already there. It replaces the ✕
-    // the overlays used to carry: a nav of four destinations says where you are going,
-    // where a Close only says "not here". In the workspace's own bar the entry would be
-    // an entry for the page you are looking at, so `includeWorkspace` is false there.
-    ...(includeWorkspace
-      ? [
-          {
-            id: 'app',
-            label: t('anav.terminals'),
-            title: t('anav.terminalsHint'),
-            icon: <IconTerminal className="h-4 w-4" />,
-            onClick: () => navigate('/'),
-            active: path === '/',
-          },
-        ]
-      : []),
+    // The way back, NAMED. It replaces the ✕ the overlays used to carry: a nav of four
+    // destinations says where you are going, where a Close only says "not here". It is in
+    // the workspace's own bar too, marked as the page you are on, like every other entry:
+    // the toolbar's Terminal button used to mark that page, and an instance whose shell is
+    // turned off has none, which left the workspace the one page the nav did not name.
+    {
+      id: 'app',
+      label: t('anav.terminals'),
+      title: t('anav.terminalsHint'),
+      icon: <IconTerminal className="h-4 w-4" />,
+      onClick: () => navigate('/'),
+      active: path === '/',
+    },
     {
       id: 'teams',
       label: t('anav.teams'),

@@ -177,6 +177,17 @@ try {
     'a key that is nobody else\'s business is still an admin\'s to write');
   ok('the generic route is no way around a validated route or the configuration lock');
 
+  // A shell ON the instance is the administrator's switch, off by default (0.3.3): refused
+  // to every account until it is turned on, and a member cannot turn it on.
+  step = 'a-shell-on-the-instance-waits-for-its-switch';
+  assert.equal((await mode(admin)).allowInstanceShell, false, 'off by default');
+  for (const who of [pleb, admin]) {
+    assert.equal((await post('/api/terminal/local', {}, who)).status, 403, 'refused while off');
+  }
+  assert.equal((await patch('/api/admin/instance-shell', { enabled: true }, pleb)).status, 403);
+  assert.equal((await patch('/api/admin/instance-shell', { enabled: true }, admin)).status, 204);
+  ok('a shell on the instance is refused until an administrator allows it');
+
   step = 'local-terminal-runs-the-instance-shell';
   await patch('/api/admin/default-shell', { shell: 'sh' }, admin);
   const local = await post('/api/terminal/local', { shell: '/usr/bin/env' }, pleb);

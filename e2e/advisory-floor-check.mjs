@@ -116,6 +116,32 @@ const FLOORS = [
       'until the lock was moved for this crate on purpose. That is the whole reason it ' +
       "has a line of its own here rather than being covered by russh's",
   ],
+  // The three below were ignored in `.cargo/audit.toml` until the lock moved past each
+  // fix. The ignores are gone; these floors keep the old versions from coming back.
+  [
+    'rsa',
+    '0.10.0',
+    'RUSTSEC-2023-0071 — the Marvin timing attack on RSA decryption. The advisory marks ' +
+      '>= 0.10.0 patched: the 0.10 line moved to crypto-bigint with constant-time ' +
+      'operations. TRANSITIVE, through russh and ssh-key, and only the final 0.10.0 ' +
+      'counts: the 0.10.0-rc builds that preceded it were reported as vulnerable',
+  ],
+  [
+    'glib',
+    '0.22.0',
+    'RUSTSEC-2024-0429 (GHSA-wrw7-89jp-8q8g) — unsound VariantStrIter, a NULL ' +
+      'dereference. Patched from 0.20; the desktop client reaches glib through ' +
+      'wry/tao, and stayed on 0.18 for as long as those bound the frozen GTK3 crates. ' +
+      'The floor sits on the line the lock holds, which is past the fix',
+  ],
+  [
+    'libsqlite3-sys',
+    '0.40.0',
+    'RUSTSEC-2026-0459 (CVE-2026-119375) — SQLite before 3.54.0 returning uninitialised ' +
+      'page-cache memory for a database opened beside a crafted `-wal`. The C is ' +
+      'compiled in, so no operating-system patch reaches it. Patched from 0.39.0, which ' +
+      'the sqlx-sqlite of the time could not reach. The floor sits on the locked line',
+  ],
 ];
 
 /**
@@ -134,61 +160,9 @@ const FLOORS = [
  * here to be read, and to be re-read when the reopen condition arrives.
  */
 const ACCEPTED = [
-  {
-    id: 'GHSA-wrw7-89jp-8q8g',
-    crate: 'glib 0.18.5',
-    what:
-      'Unsoundness in Iterator/DoubleEndedIterator for glib::VariantStrIter — undefined ' +
-      'behaviour, not a remotely reachable flaw. Rite never calls VariantStrIter.',
-    reach: 'The desktop client only, through gtk → tao/wry. rite-server does not link it.',
-    why:
-      'There is nothing to bump to. tao 0.37.1 and wry 0.57.0 ARE the latest, and on Linux ' +
-      'wry renders in webkit2gtk, which is GTK3. The fix landed in glib 0.20, which belongs ' +
-      'to the GTK4 line; gtk-rs froze its GTK3 bindings at 0.18/0.19 and moved on to gtk4. ' +
-      'So the correction is not available to us at any version — it needs wry to migrate to ' +
-      'GTK4 + webkitgtk-6 upstream.',
-    decision:
-      'Accepted. Stay on wry/GTK3. If this becomes a real problem — an exploit path, or a ' +
-      'distribution dropping webkit2gtk — move the shell to GTK4, which is large work and a ' +
-      'deliberate project rather than a bump.',
-    reopen: 'wry ships a GTK4 backend, or the advisory gains a demonstrated exploit path.',
-  },
-  {
-    id: 'RUSTSEC-2026-0459',
-    crate: 'libsqlite3-sys 0.30.1 (CVE-2026-119375, 6.8 medium)',
-    what:
-      'SQLite before 3.54.0 can return UNINITIALISED PAGE-CACHE MEMORY when a process ' +
-      'opens a database alongside a sibling `-wal` file whose page size differs from the ' +
-      "database's. The crafted pair makes ordinary queries hand back stale bytes from the " +
-      'process. The advisory states the vector itself: local, and the victim must open ' +
-      'the files — "only a process that opens a database and WAL that a less trusted ' +
-      'party could have written is exposed".',
-    reach:
-      'The whole product, and the C is COMPILED IN rather than linked: `ldd` on ' +
-      '`rite-server` shows no `libsqlite3.so`, so this is not something an operating ' +
-      'system patch reaches. Rite runs in WAL mode (`db.rs`), so the sibling file exists. ' +
-      'WHAT DOES NOT REACH IT is an untrusted file: the path is fixed and Rite chose it ' +
-      '— `dirs::data_dir()/rite/vault.db` — there is no file picker anywhere that opens a ' +
-      "database somebody else wrote, and every statement is Rite's own and parameterised. " +
-      "Planting the pair means already being able to write the user's data directory, " +
-      'where the vault itself is.',
-    why:
-      'There is nothing to bump to. The fix is `libsqlite3-sys` 0.39.0 and `sqlx-sqlite` ' +
-      '0.9.0 will not go past 0.37 — `cargo update -p libsqlite3-sys` reaches 0.37.0 and ' +
-      'stops, which answers no advisory. So the choices are to stay, or to move the whole ' +
-      'database layer onto an sqlx that does not exist yet.',
-    decision:
-      'Accepted, on the vector rather than on the inconvenience of the bump. Rite never ' +
-      'opens a database a less trusted party could have written, which is the one ' +
-      'condition the advisory names. An OPERATOR could create the exposure by mounting a ' +
-      "volume somebody else can write at `deploy/compose.yml`'s data path — that is a " +
-      'deployment decision and it is already the vault, not a bug to fix here.',
-    reopen:
-      'sqlx allows libsqlite3-sys >= 0.39 (then bump, do not argue), or Rite grows any ' +
-      'path that opens a database file the user did not create — importing one, attaching ' +
-      'a second vault, a file picker. That last one is the condition to watch, because it ' +
-      'is a feature somebody could add without ever reading this.',
-  },
+  // Empty since 0.3.3: the glib and libsqlite3-sys entries became floors above once the
+  // lock moved past their fixes. A new entry needs crate, what, reach, why, decision and
+  // reopen, as the check below demands.
 ];
 
 /** Every version recorded for a crate in Cargo.lock — a lockfile may hold several. */

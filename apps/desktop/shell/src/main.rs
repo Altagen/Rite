@@ -380,6 +380,8 @@ fn main() -> Result<()> {
         }
     }
 
+    keep_data_dir_private();
+
     // Single instance: two *processes* would fight over the one SQLite vault. Hold
     // the lock for the whole process lifetime (multi-window lives inside it).
     let _lock = match acquire_instance_lock() {
@@ -781,7 +783,33 @@ fn build_context_view(
     let webview_builder = WebViewBuilder::new()
         .with_url(&url)
         .with_initialization_script(&init)
-        .with_ipc_handler(move |request| handle_ipc(&ipc_proxy, window_id, request.into_body()))
+        .with_ipc_handler(move |request| {
+            // Only this window's own page speaks to the shell: a message from any other
+            // origin (a page the window was somehow taken to) is dropped.
+            let from = request.uri().to_string();
+            if !is_own_page(&from, port) {
+                tracing::warn!("[rite-desktop] ignoring IPC from {from}");
+                return;
+            }
+            handle_ipc(&ipc_proxy, window_id, request.into_body())
+        })
+        // The window shows its own server's pages and nothing else. A link that would lead
+        // it elsewhere is refused here; one that asks for a new window goes to the system
+        // browser if it is a web address, and nowhere otherwise.
+        .with_navigation_handler(move |url| {
+            let allowed = navigation_allowed(&url, port);
+            if !allowed {
+                tracing::warn!("[rite-desktop] refusing navigation to {url}");
+            }
+            allowed
+        })
+        .with_new_window_req_handler(|url, _| {
+            match external_link(&url) {
+                Some(link) => open_external(link),
+                None => tracing::warn!("[rite-desktop] refusing to open {url}"),
+            }
+            wry::NewWindowResponse::Deny
+        })
         // A drop from the desktop arrives here with its paths. WebKitGTK's own handling
         // gives the page neither a dependable `drop` nor the paths, and would navigate to
         // the file; taking the drop hands the paths to the page instead (ADR 0034 §6).
@@ -1400,6 +1428,41 @@ fn suggested_vault_path() -> PathBuf {
     dir.join("vault.db")
 }
 
+/// Is `url` a page of this window's own loopback server?
+///
+/// Compared with the port and the slash after it, so `:1234` does not admit `:12345`, and
+/// `http://127.0.0.1:1234@elsewhere/` is not this origin either.
+fn is_own_page(url: &str, port: u16) -> bool {
+    url.starts_with(&format!("http://127.0.0.1:{port}/"))
+}
+
+/// Where a window may navigate: its own server's pages, and the empty page a webview
+/// starts on.
+fn navigation_allowed(url: &str, port: u16) -> bool {
+    is_own_page(url, port) || url == "about:blank"
+}
+
+/// The address to hand to the system browser, if `url` is a plain web address: `http` or
+/// `https`, printable ASCII without a space, at most 2048 bytes. Anything else (`file:`,
+/// `javascript:`, a custom scheme a desktop handler would act on) opens nowhere.
+fn external_link(url: &str) -> Option<&str> {
+    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+    let web = lower.starts_with("http://") || lower.starts_with("https://");
+    let printable = url.bytes().all(|b| b.is_ascii_graphic());
+    (web && printable && url.len() <= 2048).then_some(url)
+}
+
+/// Open a checked web address in the system browser. Not waited on.
+fn open_external(url: &str) {
+    #[cfg(target_os = "macos")]
+    let opener = "open";
+    #[cfg(not(target_os = "macos"))]
+    let opener = "xdg-open";
+    if let Err(e) = std::process::Command::new(opener).arg(url).spawn() {
+        tracing::warn!("[rite-desktop] {opener} failed: {e}");
+    }
+}
+
 /// Test hook (host smoke, ADR 0014): when `RITE_TEST_IPC` holds an IPC message, the first window
 /// posts it via `window.ipc` shortly after load — driving the full IPC→executor loop headlessly
 /// (the webview has no webdriver). No-op unless the env var is set; fires exactly once.
@@ -1452,7 +1515,11 @@ fn start_server(token: String, db_path: &Path) -> Result<(u16, oneshot::Sender<(
         rt.block_on(async move {
             let result = async {
                 if let Some(parent) = db_path.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+                    if parent == data_dir() {
+                        let _ = rite_core::private_fs::create_dir(parent);
+                    } else {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
                 }
                 let state = rite_server::ServerState::new(&db_path)
                     .await
@@ -1493,9 +1560,7 @@ fn start_server(token: String, db_path: &Path) -> Result<(u16, oneshot::Sender<(
 /// instance holds it, `Err` = the lock system itself failed.
 fn acquire_instance_lock() -> Result<Option<fslock::LockFile>> {
     let path = data_dir().join("rite.lock");
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+    rite_core::private_fs::create_dir(&data_dir())?;
     let mut lock = fslock::LockFile::open(&path)?;
     if lock.try_lock_with_pid()? {
         Ok(Some(lock))
@@ -1569,6 +1634,28 @@ fn app_id(
     format!("{}.d{:x}", install::APP_ID, hasher.finish())
 }
 
+/// The data directory and the files in it, the user's alone (Unix): 0700 and 0600. One an
+/// earlier version created under the umask (0755, 0644) is narrowed at launch; a vault is
+/// narrowed when it is opened, wherever it lives.
+fn keep_data_dir_private() {
+    use rite_core::private_fs;
+    let dir = data_dir();
+    if let Err(e) = private_fs::create_dir(&dir) {
+        tracing::warn!(
+            "[rite-desktop] could not make {} private: {e}",
+            dir.display()
+        );
+    }
+    for file in [device_prefs_path(), roster_path(), dir.join("rite.lock")] {
+        if let Err(e) = private_fs::narrow(&file, private_fs::FILE) {
+            tracing::warn!(
+                "[rite-desktop] could not make {} private: {e}",
+                file.display()
+            );
+        }
+    }
+}
+
 fn data_dir() -> std::path::PathBuf {
     dirs::data_dir()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
@@ -1621,11 +1708,11 @@ fn write_device_pref(key: &str, value: serde_json::Value) {
     }
     let path = device_prefs_path();
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        let _ = rite_core::private_fs::create_dir(parent);
     }
     match serde_json::to_string_pretty(&prefs) {
         Ok(text) => {
-            if let Err(e) = std::fs::write(&path, text) {
+            if let Err(e) = rite_core::private_fs::write(&path, text) {
                 tracing::warn!("[rite-desktop] could not save device preferences: {e}");
             }
         }
@@ -1645,6 +1732,58 @@ mod tests {
 
     fn default() -> PathBuf {
         PathBuf::from("/data/vault.db")
+    }
+
+    #[test]
+    fn a_window_stays_on_its_own_server() {
+        assert!(navigation_allowed("http://127.0.0.1:4100/", 4100));
+        assert!(navigation_allowed(
+            "http://127.0.0.1:4100/api/sftp/x/fetch?ticket=1",
+            4100
+        ));
+        assert!(navigation_allowed("about:blank", 4100));
+        for elsewhere in [
+            "http://127.0.0.1:41000/",
+            "http://127.0.0.1:4101/",
+            "http://127.0.0.1:4100@evil.example/",
+            "https://127.0.0.1:4100/",
+            "http://localhost:4100/",
+            "https://evil.example/",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+        ] {
+            assert!(!navigation_allowed(elsewhere, 4100), "{elsewhere}");
+            assert!(!is_own_page(elsewhere, 4100), "{elsewhere}");
+        }
+    }
+
+    #[test]
+    fn only_a_web_address_reaches_the_system_browser() {
+        assert_eq!(
+            external_link("https://example.com/a?b=1"),
+            Some("https://example.com/a?b=1")
+        );
+        assert_eq!(
+            external_link("HTTP://example.com/"),
+            Some("HTTP://example.com/")
+        );
+        for refused in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "ssh://host",
+            "vscode://file/x",
+            "https://example.com/a b",
+            "https://example.com/\n",
+            "-https://example.com/",
+            "",
+        ] {
+            assert_eq!(external_link(refused), None, "{refused}");
+        }
+        assert_eq!(
+            external_link(&format!("https://e.example/{}", "a".repeat(2100))),
+            None
+        );
     }
 
     #[test]

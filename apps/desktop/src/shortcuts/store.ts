@@ -27,9 +27,12 @@ export function defaultBindings(): Record<string, Binding> {
     // binding that does not exist — a tooltip spelling an empty chord is how the app used
     // to promise `Ctrl+Shift+V` for a split long after the default had moved.
     // A browser tab takes the command's browser chord where it has one: the desktop's would
-    // be kept by the browser and never reach the page.
-    const text = (!isNativeShell() && command.browserBinding) || command.defaultBinding;
-    if (text === undefined) continue;
+    // be kept by the browser and never reach the page. A null one means none there at all.
+    const text =
+      !isNativeShell() && command.browserBinding !== undefined
+        ? command.browserBinding
+        : command.defaultBinding;
+    if (text === undefined || text === null) continue;
     const binding = parseBinding(text);
     if (!binding) throw new Error(`malformed default binding for ${command.id}: ${text}`);
     out[command.id] = binding;

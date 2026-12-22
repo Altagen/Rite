@@ -73,6 +73,25 @@ export function boardPreview(c: BoardCard): string {
   return (c.rows ?? []).map((r) => r.text).join(' · ') || '—';
 }
 
+/**
+ * The address a link card may open, or `null`.
+ *
+ * Only `http:` and `https:`. A board belongs to a collection, so a card is written by one
+ * member and opened by the others: a `javascript:` or `file:` address there runs or reads
+ * something in the reader's window. Checked when a card is saved and again when one is
+ * opened, since a stored board was written by whatever client its author used.
+ */
+export function safeLinkUrl(raw: string | undefined): string | null {
+  const text = (raw ?? '').trim();
+  if (!text) return null;
+  try {
+    const url = new URL(text);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 /** A short, collision-resistant id for a new card. */
 export function newCardId(): string {
   return 'b' + Math.random().toString(36).slice(2, 8);

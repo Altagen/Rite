@@ -415,6 +415,9 @@ async fn run(
         } else {
             join_any(dst, &root, &entry.rel)
         };
+        if !within(&root, &to) {
+            anyhow::bail!("{to} is outside {root}; nothing more was copied");
+        }
         if entry.dir {
             ensure_dir(dst, &to).await?;
             continue;
@@ -511,11 +514,7 @@ async fn walk(side: &Side, path: &str) -> Result<Vec<Entry>> {
             })
             .await?
         }
-        Side::Remote(c) => {
-            let mut out = Vec::new();
-            walk_remote(c, path, "", &mut out).await?;
-            Ok(out)
-        }
+        Side::Remote(c) => walk_remote(c.as_ref(), path).await,
     }
 }
 
@@ -548,60 +547,111 @@ fn walk_local(root: &FsPath, at: &FsPath, out: &mut Vec<Entry>) -> Result<()> {
     Ok(())
 }
 
-async fn walk_remote(
-    c: &SftpConnection,
-    path: &str,
-    rel: &str,
-    out: &mut Vec<Entry>,
-) -> Result<()> {
-    // The item itself: a file, or a directory to descend into.
+/// What a walk needs from a machine: the listing of a directory.
+pub(crate) trait Lister {
+    async fn list(&self, path: &str) -> Result<sftp::Listing>;
+}
+
+impl Lister for SftpConnection {
+    async fn list(&self, path: &str) -> Result<sftp::Listing> {
+        SftpConnection::list(self, path).await
+    }
+}
+
+/// The plan of a machine's item, depth first, a directory before what it holds. Each name
+/// the machine lists must be one path component: a `../x` or an `a/b` refuses the whole
+/// copy before a byte is written, since joined to the destination it would land outside it.
+async fn walk_remote(c: &impl Lister, path: &str) -> Result<Vec<Entry>> {
     let (dir, name) = sftp::split(path).ok_or_else(|| anyhow::anyhow!("not a path: {path}"))?;
-    if rel.is_empty() {
-        let parent = c.list(dir).await?;
-        let me = parent
-            .entries
-            .iter()
-            .find(|e| e.name == name)
-            .ok_or_else(|| anyhow::anyhow!("{path} is not there"))?;
-        if me.kind != EntryKind::Dir {
-            out.push(Entry {
-                rel: String::new(),
-                dir: false,
-                size: me.size,
-            });
-            return Ok(());
-        }
-        out.push(Entry {
+    let parent = c.list(dir).await?;
+    let me = parent
+        .entries
+        .iter()
+        .find(|e| e.name == name)
+        .ok_or_else(|| anyhow::anyhow!("{path} is not there"))?;
+    if me.kind != EntryKind::Dir {
+        return Ok(vec![Entry {
             rel: String::new(),
-            dir: true,
-            size: 0,
-        });
+            dir: false,
+            size: me.size,
+        }]);
     }
-    let listing = c.list(path).await?;
-    for e in listing.entries {
-        let child_rel = if rel.is_empty() {
-            e.name.clone()
-        } else {
-            format!("{rel}/{}", e.name)
-        };
-        match e.kind {
-            EntryKind::Dir => {
-                out.push(Entry {
-                    rel: child_rel.clone(),
-                    dir: true,
-                    size: 0,
-                });
-                Box::pin(walk_remote(c, &sftp::join(path, &e.name), &child_rel, out)).await?;
+    let mut out = vec![Entry {
+        rel: String::new(),
+        dir: true,
+        size: 0,
+    }];
+    // What is left to do, on a stack so `out` keeps the order a recursion would give.
+    enum Todo {
+        Out(Entry),
+        List(String, String),
+    }
+    let mut stack = vec![Todo::List(path.to_string(), String::new())];
+    while let Some(todo) = stack.pop() {
+        let (at, rel) = match todo {
+            Todo::Out(entry) => {
+                out.push(entry);
+                continue;
             }
-            EntryKind::File => out.push(Entry {
-                rel: child_rel,
-                dir: false,
-                size: e.size,
-            }),
-            _ => {}
+            Todo::List(at, rel) => (at, rel),
+        };
+        let listing = c.list(&at).await?;
+        let refuse = |bad: &str| {
+            anyhow::anyhow!("{at} lists a name that is not one entry: {bad:?}; nothing was copied")
+        };
+        if let Some(bad) = listing.refused.first() {
+            return Err(refuse(bad));
         }
+        let mut children = Vec::new();
+        for e in listing.entries {
+            sftp::check_name(&e.name).map_err(|_| refuse(&e.name))?;
+            let child_rel = if rel.is_empty() {
+                e.name.clone()
+            } else {
+                format!("{rel}/{}", e.name)
+            };
+            match e.kind {
+                EntryKind::Dir => {
+                    children.push(Todo::Out(Entry {
+                        rel: child_rel.clone(),
+                        dir: true,
+                        size: 0,
+                    }));
+                    children.push(Todo::List(sftp::join(&at, &e.name), child_rel));
+                }
+                EntryKind::File => children.push(Todo::Out(Entry {
+                    rel: child_rel,
+                    dir: false,
+                    size: e.size,
+                })),
+                _ => {}
+            }
+        }
+        stack.extend(children.into_iter().rev());
     }
-    Ok(())
+    Ok(out)
+}
+
+/// Whether `path`, read lexically (`.` and `..` resolved, no filesystem asked), is `root` or
+/// below it: the last check before anything is created or renamed where a copy lands.
+fn within(root: &str, path: &str) -> bool {
+    fn parts(p: &str) -> Option<Vec<&str>> {
+        let mut out = Vec::new();
+        for part in p.split('/') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    out.pop()?;
+                }
+                _ => out.push(part),
+            }
+        }
+        Some(out)
+    }
+    match (parts(root), parts(path)) {
+        (Some(root), Some(path)) => path.starts_with(&root),
+        _ => false,
+    }
 }
 
 /// A folder as one `.tar.gz` stream: packed where it is, unpacked where it goes, never
@@ -1053,6 +1103,187 @@ mod tests {
             .mode();
         assert_eq!(mode & 0o7000, 0, "a setuid or setgid bit survived");
         assert_eq!(mode & 0o777, 0o755, "rwx still travel");
+    }
+
+    fn entry(name: &str, kind: EntryKind) -> sftp::RemoteEntry {
+        sftp::RemoteEntry {
+            name: name.to_string(),
+            kind,
+            size: 1,
+            modified: None,
+            permissions: None,
+            target_is_dir: false,
+        }
+    }
+
+    /// Listings by path, as a machine sends them, sorted the way `SftpConnection::list`
+    /// sorts what a server sends.
+    struct Fake(HashMap<&'static str, Vec<(&'static str, EntryKind)>>);
+
+    impl Lister for Fake {
+        async fn list(&self, path: &str) -> Result<sftp::Listing> {
+            let raw = self
+                .0
+                .get(path)
+                .ok_or_else(|| anyhow::anyhow!("no {path}"))?;
+            let mut listing = sftp::Listing {
+                path: path.to_string(),
+                entries: Vec::new(),
+                refused: Vec::new(),
+            };
+            for (name, kind) in raw {
+                match sftp::listed(name) {
+                    sftp::Listed::Skip => {}
+                    sftp::Listed::Refuse => listing.refused.push(name.to_string()),
+                    sftp::Listed::Keep => listing.entries.push(entry(name, *kind)),
+                }
+            }
+            Ok(listing)
+        }
+    }
+
+    fn machine(inside: Vec<(&'static str, EntryKind)>) -> Fake {
+        let mut all = HashMap::new();
+        all.insert("/srv", vec![("pkg", EntryKind::Dir)]);
+        all.insert(
+            "/srv/pkg",
+            vec![
+                (".", EntryKind::Dir),
+                ("..", EntryKind::Dir),
+                ("sub", EntryKind::Dir),
+                ("a", EntryKind::File),
+            ],
+        );
+        all.insert("/srv/pkg/sub", inside);
+        Fake(all)
+    }
+
+    #[tokio::test]
+    async fn a_remote_walk_lists_a_folder_before_what_it_holds() {
+        let fake = machine(vec![("deep", EntryKind::File), ("leaf", EntryKind::Dir)]);
+        let mut fake = fake;
+        fake.0.insert("/srv/pkg/sub/leaf", vec![]);
+        let plan = walk_remote(&fake, "/srv/pkg").await.unwrap();
+        let rels: Vec<_> = plan.iter().map(|e| (e.rel.as_str(), e.dir)).collect();
+        assert_eq!(
+            rels,
+            [
+                ("", true),
+                ("sub", true),
+                ("sub/deep", false),
+                ("sub/leaf", true),
+                ("a", false)
+            ]
+        );
+    }
+
+    /// A machine that lists `../x` or `a/b` as an entry gets no copy at all: joined to the
+    /// destination, each would write outside it.
+    #[tokio::test]
+    async fn a_listed_name_that_climbs_out_refuses_the_whole_copy() {
+        for bad in ["../x", "../../.bashrc", "a/b", "/etc/cron.d/x"] {
+            let fake = machine(vec![("fine", EntryKind::File), (bad, EntryKind::File)]);
+            let err = walk_remote(&fake, "/srv/pkg").await.err();
+            let err = format!("{:#}", err.unwrap_or_else(|| panic!("{bad:?} was planned")));
+            assert!(err.contains(bad), "{err}");
+        }
+        // `..` listed as a directory is every listing's own, skipped and never descended.
+        let plan = walk_remote(&machine(vec![("..", EntryKind::Dir)]), "/srv/pkg")
+            .await
+            .unwrap();
+        assert_eq!(plan.len(), 3);
+    }
+
+    /// The same names from a listing that let them through: the walk checks each one.
+    #[tokio::test]
+    async fn a_walk_checks_each_name_even_from_a_listing_that_kept_it() {
+        struct Lax(&'static str);
+        impl Lister for Lax {
+            async fn list(&self, path: &str) -> Result<sftp::Listing> {
+                let entries = match path {
+                    "/srv" => vec![entry("pkg", EntryKind::Dir)],
+                    _ => vec![entry(self.0, EntryKind::File)],
+                };
+                Ok(sftp::Listing {
+                    path: path.to_string(),
+                    entries,
+                    refused: Vec::new(),
+                })
+            }
+        }
+        assert!(walk_remote(&Lax("ok"), "/srv/pkg").await.is_ok());
+        for bad in ["../x", "..", "a/b"] {
+            assert!(walk_remote(&Lax(bad), "/srv/pkg").await.is_err(), "{bad:?}");
+        }
+    }
+
+    /// The last guard, for a plan that got past the walk: nothing lands outside the root.
+    #[tokio::test]
+    async fn a_planned_entry_outside_the_root_is_not_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(src.join("pkg/x")).unwrap();
+        std::fs::write(src.join("payload"), b"x").unwrap();
+        std::fs::create_dir_all(dir.path().join("dst")).unwrap();
+        let job = Job {
+            id: "test".into(),
+            owner: None,
+            name: "pkg".into(),
+            path: String::new(),
+            moving: false,
+            archive: false,
+            total: 0,
+            files_total: 0,
+            bytes: AtomicU64::new(0),
+            files_done: AtomicU64::new(0),
+            cancel: AtomicBool::new(false),
+            outcome: Mutex::new((Phase::Running, None, None)),
+        };
+        let plan = [
+            Entry {
+                rel: String::new(),
+                dir: true,
+                size: 0,
+            },
+            Entry {
+                rel: "../../payload".into(),
+                dir: false,
+                size: 1,
+            },
+        ];
+        let at = |p: &std::path::Path| p.to_str().unwrap().to_string();
+        let result = run(
+            &job,
+            &Side::Local,
+            &at(&src.join("pkg/x")),
+            &Side::Local,
+            &at(&dir.path().join("dst")),
+            "pkg",
+            &plan,
+            false,
+        )
+        .await;
+        assert!(result.is_err());
+        assert!(
+            !dir.path().join("payload").exists(),
+            "wrote outside the root"
+        );
+    }
+
+    #[test]
+    fn a_landing_path_stays_under_its_root() {
+        let root = "/home/u/Downloads/pkg";
+        assert!(within(root, root));
+        assert!(within(root, "/home/u/Downloads/pkg/sub/f"));
+        assert!(within(
+            "/home/u/Downloads/pkg/",
+            "/home/u/Downloads/pkg/./f"
+        ));
+        assert!(!within(root, "/home/u/Downloads/pkg/../../.bashrc"));
+        assert!(!within(root, "/home/u/Downloads/pkg/sub/../../x"));
+        assert!(!within(root, "/home/u/Downloads/pkgx"));
+        assert!(!within(root, "/../../../etc"));
+        assert!(!within("/a", "/"));
     }
 
     #[test]

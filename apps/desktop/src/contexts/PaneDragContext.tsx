@@ -6,7 +6,7 @@
 
 import { createContext, useContext, useState, ReactNode } from 'react';
 
-type DropPosition = 'top' | 'bottom' | 'left' | 'right';
+type DropPosition = 'top' | 'bottom' | 'left' | 'right' | 'center';
 
 interface PaneDragContextType {
   draggedPaneId: string | null;

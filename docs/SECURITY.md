@@ -14,22 +14,50 @@ This document outlines the security architecture, threat model, and best practic
 
 ### Key Derivation
 
+#### Local vault
+
+- **Algorithm**: Argon2id v1.3 (RFC 9106)
+- **Parameters**: 64 MiB, 3 passes, 4 lanes (RFC 9106's second recommended option)
+- **Salt**: 128-bit (16 bytes), random, renewed at every re-key
+- **Output**: 512 bits, split in two halves:
+  - the first 32 bytes are the master key, which never leaves memory;
+  - the last 32 bytes are the verifier key, of which only the SHA-256 is stored, compared
+    in constant time at unlock.
+
+The two halves are independent outputs of the KDF, so what is stored says nothing about the
+key: a copy of `vault.db` has to be attacked through Argon2id, guess by guess. The stored
+value reads `rite-kdf2$m=65536,t=3,p=4$<digest>`, with the salt in its own column.
+
+**Fixed in 0.3.3.** Up to 0.3.2 the vault stored the PHC string of `Argon2::default()`
+(19 MiB, t=2, p=1) over the master password and its salt, and derived the master key from
+the same computation: the hash in the file WAS the key, so anyone holding a copy of the file
+could decrypt everything in it without the password. This document also claimed 64 MiB / t=3
+/ p=4 at the time; the code used the defaults.
+
+A vault in that format is re-keyed on its next successful unlock: every connection, every
+local collection key and every vault document is re-sealed under the new key, with the new
+verifier and salt, in one SQLite transaction, then the WAL is checkpointed so the old
+verifier leaves the files. If the re-key fails, the transaction rolls back, the unlock still
+succeeds with the old key, and the next unlock tries again. Each vault file migrates on its
+own unlock. A copy of the file taken before the re-key stays as exposed as it was: change the
+master password, and the secrets it holds, if such a copy may exist.
+
+**Downgrade.** Once re-keyed, a vault no longer opens in Rite 0.3.2 or older. The stored
+value is deliberately not a PHC string: those versions fail to parse it and report an
+unreadable hash, not a wrong password, and neither their unlock nor their password change
+writes anything to the vault. A vault written by a format newer than the running Rite is
+refused the same way.
+
+#### Server accounts
+
 **The client decides the minimum cost** (ADR 0029). `prelogin` hands back the account's
 salt and Argon2 parameters, and those parameters are an instruction coming from the party
 this design distrusts: a compromised server answering `mem: 8, iter: 1` would receive an
 auth hash it could brute-force back to the password offline. So the client refuses anything
-below the OWASP baseline it registers with, says so instead of reporting a bad password,
-and sends nothing. A server asking for MORE is honoured. The server also refuses to store
-weak parameters, which protects a client that has no floor of its own rather than the
-attack above.
-
-- **Algorithm**: Argon2id (RFC 9106)
-- **Parameters**:
-  - Memory: 64 MiB (default)
-  - Iterations: 3
-  - Parallelism: 4
-  - Salt: 128-bit (16 bytes), unique per user
-  - Output: 256-bit (32 bytes) master key
+below the OWASP baseline it registers with (19 MiB, t=2, p=1), says so instead of reporting
+a bad password, and sends nothing. A server asking for MORE is honoured. The server also
+refuses to store weak parameters, which protects a client that has no floor of its own
+rather than the attack above.
 
 **Rationale**: Argon2id is the winner of the Password Hashing Competition and provides excellent resistance against both GPU and side-channel attacks.
 
@@ -68,17 +96,42 @@ attack above.
 - Master key derived from strong password (Argon2id)
 - Sensitive data zeroized from memory when locked
 - No plaintext credentials on disk
+- On Unix the vault, its journal, its lock and its backups are 0600, and the desktop's data
+  directory is 0700 with `device.json` and `vaults.json` 0600: the vault is encrypted, but its
+  known hosts, settings and the list of vaults are not. Files an earlier version created under
+  the umask are narrowed at launch, a vault when it is opened
 
 #### Network Attacks
 **Threat**: Man-in-the-middle, network sniffing
 
 **Mitigations**:
 - SSH's built-in encryption and authentication
-- Host key verification (SSH), trust on first use, recorded in `known_hosts`
+- Host key verification (SSH), trust on first use, recorded in `known_hosts`. Every
+  saved machine is verified, wherever it is opened from: a request that names the
+  collection item it came from is verified whatever else it asks, and so is every
+  request on an instance that refuses typed hosts. Only Quick SSH — a host typed into
+  its dialog — records a key unasked, and only for a host with no key stored: a
+  different key is refused as changed, never written over the one verified. A
+  connection made by the desktop client checks the client's own `known_hosts`, a
+  connection made by a server checks that member's. A dashboard card or a discovery never raises the trust dialog:
+  an unknown key fails it with "host key not trusted yet"
+- Trust promotes the key whose fingerprint the dialog showed, or nothing. The key on hold
+  is one per host and any later attempt on that host replaces it; when it no longer
+  matches, nothing is trusted and the dialog shows the key that is on hold now. An answer
+  to a prompt this client holds is never sent on to an attached instance, a refusal no
+  more than a Trust
+- A keyboard-interactive answer (a 2FA code, a PAM password) reaches the challenge that
+  asked for it and nothing else. A challenge waits two minutes; its dialog then closes, and
+  a late answer to it is refused here, never sent on to an attached instance
 - OpenSSH host **certificates are refused**: Rite recognises a host by its key and
   holds no certificate authority to validate a signature against, so accepting one
   would silently turn "I know this host" into "I trust whoever signed for it" —
   a different promise from the one shown when the user clicked Trust
+- A machine's directory listing does not decide where a copy lands: a listed name that is
+  not one path component (`../x`, `a/b`) refuses the whole copy of that folder before
+  anything is written, and every path a copy creates is checked, lexically, to stay under
+  its destination. An archive from a machine is unpacked by a `tar` that refuses `..` and
+  absolute names
 - No credentials sent over network in plaintext
 - Sync data encrypted before transmission (E2E)
 
@@ -95,8 +148,8 @@ attack above.
 **Threat**: Attacker attempts to brute force master password
 
 **Mitigations**:
-- Argon2id with high memory cost (64 MiB+)
-- Configurable KDF parameters for stronger protection
+- Argon2id at 64 MiB, 3 passes, 4 lanes for the local vault
+- Nothing stored that lets a guess be checked faster than one Argon2id run
 - Password strength indicator and requirements
 - No password recovery (by design)
 
@@ -181,14 +234,21 @@ consequences differ. This is worth stating plainly because the UI looks identica
 
 ### The desktop client
 
-A desktop client runs its own local rite-server. `terminal_stays_local` routes
-`/api/terminal/ssh`, `/quick-ssh`, `/exec` and `/exec-quick` to **that local server**, even when
-the client is attached to a remote one (ADR 0011 §4, ADR 0012). So:
+A desktop client runs its own local rite-server. `served_locally` routes
+`/api/terminal/ssh`, `/quick-ssh`, `/exec` and `/exec-quick`, SFTP, transfers and agent
+discovery to **that local server**, even when the client is attached to a remote one (ADR 0011
+§4, ADR 0012). So:
 
 - The SSH connection is opened from the user's own machine and its own network position.
 - A remote rite-server never sees the target, the credentials, or the command output.
 - Everything else (collections, members, the vault blobs) is proxied to the remote server as
   ciphertext.
+
+**Port forwards are the exception.** `/api/forwards` is proxied: in a remote context the
+instance opens a forward, as it does for the web UI, so it is handed that forward's target and
+credentials for as long as it runs, and checks the host key against the member's known hosts
+on the instance. Its trust prompt is the instance's, and an answer this client has nothing
+pending for is sent on to it.
 
 ### The web UI
 
@@ -199,6 +259,12 @@ server sees the host and the credentials it was given. It stores nothing of them
 ciphertext, no key is persisted server-side, and zero-knowledge is unaffected — nothing that is
 *stored* becomes readable. What exists is a window during which the server handles plaintext it
 was handed in order to do the work it was asked to do.
+
+A shell on the instance itself, and a machine's pre-connect hook run there, are different: they
+run on the server's own machine, as its user. Both are refused unless the administrator turns them
+on (`allow_instance_shell`, `allow_instance_preconnect`, off by default), and once on they are open
+to every account. Whatever such a process starts inherits only a working shell's environment —
+the server's `RITE_*` configuration, the bootstrap password and `SSH_AUTH_SOCK` are stripped.
 
 A user who can open a shell on a host through the web UI can already run any command in it by
 hand. The dashboard's container and service cards therefore expose nothing new **in kind**; what
@@ -295,6 +361,10 @@ deployed instance the server is what opens the connection. `allow_quick_ssh` is 
 default; a saved target gets through by proving where it came from — the collection item
 it was decrypted from, checked against this caller's membership.
 
+The proof is membership, not provenance: a member who may create collections can make one,
+add any host to it and present that item. `allow_quick_ssh = false` is a boundary only on an
+instance where `collection_policy.allowCreate` is also false.
+
 Four routes take a host from the caller: a session, a one-shot command, an agent probe,
 and a port forward. The check lived in the first, and the other three were each written
 from the shape of one that did not have it — so an instance with the setting off still
@@ -352,7 +422,9 @@ desktop-only on that instance. The form is where that is enforced: the record is
 before it leaves, so the server cannot inspect it afterwards.
 
 - **Passphrases**: encrypted with the master key, or asked at each connection (ADR 0024 §4)
-- **Agent**: `SSH_AUTH_SOCK`, native shell only — no path, nothing stored, hardware keys
+- **Agent**: `SSH_AUTH_SOCK`, native shell only — no path, nothing stored, hardware keys.
+  A server with accounts refuses agent authentication (target and hops) for the same reason
+  it refuses a key path: its agent is the server's own, and would sign for any account.
 
 ## Sync Security (Phase 2+)
 
@@ -486,6 +558,15 @@ keeping them on disk where nothing shows them. Nothing is left to delete by hand
 
 A kept library this build does not read (damaged, or written by a later version) is left
 as it is: shown as unavailable, never written over, and nothing is merged into it.
+
+## Upgrading to 0.3.3: a saved server address is checked when it is used
+
+A desktop client accepts a server address over `https`, or over `http` on this machine's
+own loopback only. Before 0.3.2 the loopback test matched a prefix, so
+`http://localhost.example.com` passed; 0.3.2 fixed the test for new entries but kept the
+ones already saved. 0.3.3 checks an entry again when it is activated: one that no longer
+passes is refused, the window stays on the local vault, and the session token never travels
+to it. Edit the address to `https://…` (or remove the entry) to use it again.
 
 ## Future Security Enhancements
 

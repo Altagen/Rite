@@ -12,7 +12,12 @@
  * Run: node e2e/local-shell-source-check.mjs
  */
 import assert from 'node:assert/strict';
-import { instanceChoosesShell, shellControls, shellToStart } from '../apps/desktop/src/utils/localShellSource.ts';
+import {
+  instanceChoosesShell,
+  localTerminalOffered,
+  shellControls,
+  shellToStart,
+} from '../apps/desktop/src/utils/localShellSource.ts';
 
 let passed = 0;
 const check = (name, fn) => {
@@ -142,6 +147,31 @@ check('a browser gets the per-terminal menu once the instance offers a choice', 
   assert.deepEqual(
     shellControls({ runsHere: false, serverContext: true, instanceOffers: ['bash', 'zsh'] }),
     { picker: false, newTerminalMenu: true },
+  );
+});
+
+console.log('\nand whether a terminal can be offered at all:');
+
+check('the desktop always offers one, whatever the instance allows', () => {
+  for (const instanceAllows of [true, false, undefined]) {
+    assert.equal(localTerminalOffered({ runsHere: true, serverContext: true, instanceAllows }), true);
+  }
+});
+
+check('a browser without an instance offers one', () => {
+  assert.equal(localTerminalOffered({ runsHere: false, serverContext: false }), true);
+});
+
+check('a browser on an instance offers one only when the instance allows it', () => {
+  // The shell would run ON the instance, as its user: `allowInstanceShell`, off by default.
+  assert.equal(localTerminalOffered({ runsHere: false, serverContext: true }), false);
+  assert.equal(
+    localTerminalOffered({ runsHere: false, serverContext: true, instanceAllows: false }),
+    false,
+  );
+  assert.equal(
+    localTerminalOffered({ runsHere: false, serverContext: true, instanceAllows: true }),
+    true,
   );
 });
 

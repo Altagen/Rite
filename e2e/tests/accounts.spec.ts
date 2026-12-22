@@ -32,9 +32,14 @@ type Argon2id = (opts: {
 }) => Promise<string & Uint8Array>;
 const argon2id: Argon2id = requireFromApp('hash-wasm').argon2id;
 
-/** After an accounts login, everyone lands in the shared workspace (ADR 0014). */
+/**
+ * After an accounts login, everyone lands in the shared workspace (ADR 0014).
+ *
+ * Told by the library's search box and not by the Terminal button: that one exists only
+ * while the instance allows a shell (`allow_instance_shell`, off by default).
+ */
 async function expectWorkspace(page: Page): Promise<void> {
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
+  await expect(page.getByRole('textbox', { name: 'Search connections…' })).toBeVisible({
     timeout: 30_000,
   });
 }
@@ -165,6 +170,10 @@ const keyFingerprint = () =>
   execFileSync('ssh-keygen', ['-lf', `${SSH.keyPlain}.pub`], { encoding: 'utf8' }).split(' ')[1];
 const CAROL_TEMP = 'CarolPass123!';
 const CAROL_NEW = 'CarolNew123!';
+// Held only for the length of the password-change test, which puts CAROL_NEW back.
+const CAROL_SWAP = 'CarolSwap123!';
+/** Where the web client keeps its session token (utils/session.ts). */
+const SESSION_KEY = 'rite.sessionToken';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -189,6 +198,49 @@ test('first run bootstraps the admin and lands authenticated', async ({ page }) 
   // the management panels are one click away (ADR 0014 phase 3).
   await expectWorkspace(page);
   await openAdminUsers(page);
+});
+
+/**
+ * A shell ON the instance runs as the server's own user, beside every member's sealed
+ * data: off until an administrator turns it on (`allow_instance_shell`, 0.3.3). While off
+ * the web UI offers no terminal and the route refuses; on, both work. Left on, since the
+ * tests after this one open terminals on the instance.
+ */
+test('an instance shell waits for its switch: hidden and refused while off', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByText('Sign in to the server')).toBeVisible({ timeout: 15_000 });
+  await page.locator('#username').fill(ADMIN.username);
+  await page.locator('#password').fill(ADMIN.password);
+  await page.getByRole('button', { name: /^sign in$/i }).click();
+  await expectWorkspace(page);
+
+  const admin = await login(page.request, 'admin', ADMIN.password);
+  const open = () =>
+    page.request.post(`${BASE}/api/terminal/local`, { headers: auth(admin), data: {} });
+  const off = await open();
+  expect(off.status(), 'refused while off, administrator included').toBe(403);
+  expect(await off.text()).toContain('allow_instance_shell');
+  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('tab-new-terminal')).toHaveCount(0);
+
+  await openAdmin(page);
+  await page.getByRole('button', { name: 'Instance', exact: true }).click();
+  const sw = page.getByTestId('instance-allow-shell');
+  await expect(sw).toHaveAttribute('aria-checked', 'false', { timeout: 15_000 });
+  await sw.click();
+  await expect(sw).toHaveAttribute('aria-checked', 'true');
+  await closeAdmin(page);
+
+  const terminal = page.getByRole('button', { name: 'Terminal', exact: true });
+  await expect(terminal).toBeVisible({ timeout: 15_000 });
+  const [created] = await Promise.all([
+    page.waitForResponse(
+      (r) => r.url().endsWith('/api/terminal/local') && r.request().method() === 'POST',
+    ),
+    terminal.click(),
+  ]);
+  expect(created.status(), 'a terminal once the switch is on').toBe(200);
+  await expect(page.getByTestId('tab-new-terminal')).toBeVisible();
 });
 
 test('sign out then sign back in with the same credentials', async ({ page }) => {
@@ -367,9 +419,7 @@ test('web member workspace: personal connections, zero-knowledge, server-execute
   await page.getByRole('button', { name: /set password & continue/i }).click();
 
   // Now a member lands in the shared workspace (ADR 0014), not the admin panels.
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
-    timeout: 30_000,
-  });
+  await expectWorkspace(page);
 
   // Create a personal connection: no loose machines (ADR 0016), so add it into the
   // synthetic "Personal" collection (backed by the per-user vault). The browser
@@ -427,9 +477,7 @@ test("a member browses a machine's files: decrypted in the browser, opened by th
   await page.locator('#username').fill('carol');
   await page.locator('#password').fill(CAROL_NEW);
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
-    timeout: 30_000,
-  });
+  await expectWorkspace(page);
 
   // A machine on the SSH harness, sealed in carol's Personal collection.
   await page.getByRole('button', { name: 'Add to collection' }).first().click();
@@ -714,9 +762,7 @@ test('active health-check UI: Check marks an unreachable machine down (ADR 0017)
   await page.locator('#username').fill('carol');
   await page.locator('#password').fill(CAROL_NEW);
   await page.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toBeVisible({
-    timeout: 30_000,
-  });
+  await expectWorkspace(page);
 
   // Open her Personal collection into the main view — it holds my-web-box (an unreachable host
   // saved earlier). The governed Check button appears because active probing is on.
@@ -782,6 +828,8 @@ async function addMachine(
     /** Defaults to the form's 22. Set it to reach the harness sshd on 2222. */
     port?: number;
     jump?: { name: string; user: string; host: string };
+    /** A pre-connect hook, under the form's advanced options. */
+    preconnect?: string;
   },
 ): Promise<void> {
   await page.getByRole('button', { name: 'Add to collection' }).first().click();
@@ -802,6 +850,10 @@ async function addMachine(
     // labels each one "<name> — <user>@<host>".
     const { name, user, host } = opts.jump;
     await page.getByLabel(/Jump host/).selectOption({ label: `${name} — ${user}@${host}` });
+  }
+  if (opts.preconnect) {
+    await page.getByText('Advanced Options').click();
+    await page.getByPlaceholder(/wg-quick up wg0/).fill(opts.preconnect);
   }
   await page.getByRole('button', { name: 'Save Connection' }).click();
   await expect(page.getByText(opts.name)).toBeVisible({ timeout: 15_000 });
@@ -1249,9 +1301,13 @@ test('an overlay page carries the nav, which is also the way back', async ({ pag
   }
   await expectWorkspace(page);
 
-  // The workspace's own bar has no "Terminals" entry: it would name the page you are
-  // looking at. The way back exists only where there is somewhere to come back from.
-  await expect(page.getByRole('button', { name: 'Terminals', exact: true })).toHaveCount(0);
+  // The workspace's own bar names it too, marked as the page you are on. With the
+  // instance's shell off there is no Terminal button to say where you are, and an entry
+  // that vanished on its own page would leave the workspace the one page the nav skips.
+  const home = page.locator('header.m-appbar [aria-current="page"]');
+  await expect(home).toHaveCount(1);
+  await expect(home).toHaveText(/Terminals/);
+  await expect(home).toHaveClass(/nav-on/);
 
   // The overlay's own bar, not the workspace's behind it.
   const bar = page.locator('.fixed.inset-0.z-50 > header.m-appbar');
@@ -2143,9 +2199,9 @@ test('host-key trust is per member: listing, and forgetting, are private', async
   // harness as both of these people, so either may already trust it — and re-trusting
   // replaces a row rather than adding one. A count passed or failed on test order.
   //
-  // And the starting point is ESTABLISHED, not hoped for: carol has very likely trusted
-  // the harness already, through the dashboard probes. So she forgets it first, and that
-  // is asserted — a precondition nobody checks is how a test comes to prove nothing.
+  // And the starting point is ESTABLISHED, not hoped for: carol may well have trusted the
+  // harness already, through an earlier connection. So she forgets it first, and that is
+  // asserted — a precondition nobody checks is how a test comes to prove nothing.
   await forget(carol);
   expect(
     harness(await listFor(carol)),
@@ -2171,6 +2227,9 @@ test('host-key trust is per member: listing, and forgetting, are private', async
         port: SSH.port,
         username: SSH.username,
         authMethod: { type: 'password', password: SSH.password },
+        // What the Quick SSH dialog sends: a typed host, recorded without verification.
+        // Without it the request is a saved machine's, verified, and strict refuses.
+        acceptAnyHostKey: true,
       },
     });
 
@@ -2216,4 +2275,244 @@ test('host-key trust is per member: listing, and forgetting, are private', async
   // itself goes back off, and the refusal is asserted rather than assumed.
   await quickSsh(false);
   expect((await connect(admin)).status(), 'the instance refuses Quick SSH again').toBe(403);
+});
+
+/**
+ * A saved machine opened from the web UI verifies its host key (0.3.3).
+ *
+ * The browser decrypts a collection machine and hands it to `quick-ssh`, which used to
+ * force-accept like Quick SSH proper: whatever key answered was trusted, so the changed-key
+ * refusal could never fire for a member's own saved machines. Now the instance's policy
+ * applies — strict here — and the same dialog as a local vault asks, then retries.
+ *
+ * The dashboard card on that machine says the key is not trusted yet and raises nothing:
+ * it runs unasked, on a timer.
+ */
+test('a saved machine on a server asks to trust an unknown host key, and its cards do not', async ({
+  page,
+}) => {
+  await doubleClickConnects(page);
+  await signInAdmin(page);
+  // A loopback name no other test reaches, so the key is unknown to admin whatever ran.
+  await addMachine(page, {
+    name: 'hk-saved-on-server',
+    host: '127.0.0.7',
+    port: SSH.port,
+    user: SSH.username,
+    password: SSH.password,
+  });
+
+  // The dashboard first: its cards meet the unknown key and say so, with no dialog.
+  await page.getByText('hk-saved-on-server').first().click();
+  await expect(
+    page.getByText('host key not trusted yet — open a terminal on this machine to verify it'),
+  ).toHaveCount(2, { timeout: 30_000 });
+  await expect(page.getByText('Unknown host key')).toHaveCount(0);
+
+  // Opening a terminal is asking to connect: the dialog appears, names the host, and
+  // trusting it retries the connection.
+  await page.getByText('hk-saved-on-server').first().dblclick();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('Unknown host key')).toBeVisible({ timeout: 20_000 });
+  await expect(dialog.getByText('127.0.0.7:2222')).toBeVisible();
+  await dialog.getByRole('button', { name: /trust & connect/i }).click();
+  await expect(page.locator('.xterm-rows')).toContainText(`${SSH.username}@`, {
+    timeout: 25_000,
+  });
+});
+
+/**
+ * A pre-connect hook opened from the web UI runs ON the instance, as its user: off until an
+ * administrator turns it on (`allow_instance_preconnect`, 0.3.3). While off the hook fails
+ * and the connection is cancelled; on, it runs and the connection goes ahead.
+ */
+test('a pre-connect hook in the web UI waits for the instance switch', async ({ page }) => {
+  await doubleClickConnects(page);
+  await signInAdmin(page);
+  await addMachine(page, {
+    name: 'hook-on-server',
+    host: SSH.hostname,
+    port: SSH.port,
+    user: SSH.username,
+    password: SSH.password,
+    preconnect: 'true',
+  });
+  const admin = await login(page.request, 'admin', ADMIN.password);
+  const hook = (token: string) =>
+    page.request.post(`${BASE}/api/terminal/preconnect`, {
+      headers: auth(token),
+      data: { command: 'true' },
+    });
+  expect((await hook(admin)).status(), 'refused while off').toBe(403);
+
+  const run = () =>
+    Promise.all([
+      page.waitForResponse(
+        (r) => r.url().endsWith('/api/terminal/preconnect') && r.request().method() === 'POST',
+      ),
+      page.getByText('hook-on-server', { exact: true }).first().dblclick(),
+    ]).then(([r]) => r.status());
+  expect(await run()).toBe(403);
+  await expect(page.getByText('Pre-connect failed — the connection was cancelled.')).toBeVisible({
+    timeout: 15_000,
+  });
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  const on = await page.request.patch(`${BASE}/api/admin/instance-preconnect`, {
+    headers: auth(admin),
+    data: { enabled: true },
+  });
+  expect(on.status()).toBe(204);
+  try {
+    expect(await run(), 'the hook runs once the switch is on').toBe(200);
+    await expect(page.getByText('Pre-connect failed — the connection was cancelled.')).toHaveCount(
+      0,
+    );
+    // The hook passed, so the connection goes on: the harness answers in the terminal,
+    // after the host key if this account has not trusted it yet.
+    const trust = page.getByRole('dialog').getByRole('button', { name: /trust & connect/i });
+    await trust.click({ timeout: 20_000 }).catch(() => {});
+    await expect(page.locator('.xterm-rows').last()).toContainText(`${SSH.username}@`, {
+      timeout: 25_000,
+    });
+  } finally {
+    await page.request.patch(`${BASE}/api/admin/instance-preconnect`, {
+      headers: auth(admin),
+      data: { enabled: false },
+    });
+  }
+});
+
+/** The harness's live SFTP servers: one per open SFTP session, zombies left out. */
+function liveSftpServers(): number {
+  const out = execFileSync('podman', ['exec', 'rite-sshd', 'ps', '-eo', 'stat=,comm='], {
+    encoding: 'utf8',
+  });
+  return out
+    .split('\n')
+    .map((l) => l.trim().split(/\s+/))
+    .filter(([stat, comm]) => comm === 'sftp-server' && !stat.startsWith('Z')).length;
+}
+
+/**
+ * Disabling an account closes its SFTP sessions as well as its terminals (0.3.3). The
+ * owner map held them, but revocation closed only terminals, so a disabled member's
+ * connection to the machine stayed open on the instance.
+ */
+test("a disabled account's SFTP sessions are closed", async ({ request }) => {
+  const admin = await login(request, 'admin', ADMIN.password);
+  const carol = await login(request, 'carol', CAROL_NEW);
+  const target = {
+    host: SSH.hostname,
+    port: SSH.port,
+    username: SSH.username,
+    authMethod: { type: 'password', password: SSH.password },
+  };
+  const quickSsh = (enabled: boolean) =>
+    request.patch(`${BASE}/api/admin/quick-ssh`, { headers: auth(admin), data: { enabled } });
+  expect((await quickSsh(true)).ok()).toBeTruthy();
+  const users = (await (
+    await request.get(`${BASE}/api/admin/users`, { headers: auth(admin) })
+  ).json()) as { id: string; username: string }[];
+  const carolId = users.find((u) => u.username === 'carol')!.id;
+  const status = (value: string) =>
+    request.patch(`${BASE}/api/admin/users/${carolId}/status`, {
+      headers: auth(admin),
+      data: { status: value },
+    });
+  try {
+    // Quick SSH records the harness key for carol; the SFTP session is then verified.
+    const shell = await request.post(`${BASE}/api/terminal/quick-ssh`, {
+      headers: auth(carol),
+      data: { ...target, acceptAnyHostKey: true },
+    });
+    expect(shell.ok(), await shell.text()).toBeTruthy();
+    const opened = await request.post(`${BASE}/api/sftp/open-quick`, {
+      headers: auth(carol),
+      data: target,
+    });
+    expect(opened.ok(), await opened.text()).toBeTruthy();
+    await expect.poll(liveSftpServers, { timeout: 10_000 }).toBeGreaterThan(0);
+    const before = liveSftpServers();
+
+    expect((await status('disabled')).status()).toBe(204);
+    await expect
+      .poll(liveSftpServers, { message: 'her SFTP sessions closed', timeout: 15_000 })
+      .toBeLessThan(before);
+  } finally {
+    expect((await status('active')).status()).toBe(204);
+    await quickSsh(false);
+  }
+});
+
+/**
+ * A password changed from a second browser ends the first one's session, socket included
+ * (0.3.3): a session that knew the old password does not outlive it. The second browser is
+ * the API here, re-wrapping carol's own keys under the new password the way the client
+ * does, then putting the old password back for the tests after this one.
+ */
+test("a password change elsewhere closes this browser's socket", async ({ page, request }) => {
+  const closed: string[] = [];
+  page.on('websocket', (ws) => ws.on('close', () => closed.push(ws.url())));
+  await signInCarol(page);
+  const pageToken = await page.evaluate((key) => sessionStorage.getItem(key), SESSION_KEY);
+  expect(pageToken).toBeTruthy();
+
+  const second = await loginFull(request, 'carol', CAROL_NEW);
+  const rekey = async (token: string, from: Record<string, string>, password: string) => {
+    const keys = await unlockKeys(from === second.vault ? CAROL_NEW : CAROL_SWAP, from);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const masterSalt = crypto.getRandomValues(new Uint8Array(16));
+    const params = { mem: 19456, iter: 2, par: 1 };
+    const hex = (b: Uint8Array) => Buffer.from(b).toString('hex');
+    const authHash = await argon2id({
+      password,
+      salt,
+      parallelism: params.par,
+      iterations: params.iter,
+      memorySize: params.mem,
+      hashLength: 32,
+      outputType: 'hex',
+    });
+    const masterKey = await argon2id({
+      password,
+      salt: masterSalt,
+      parallelism: 1,
+      iterations: 2,
+      memorySize: 19456,
+      hashLength: 32,
+      outputType: 'binary',
+    });
+    const res = await request.post(`${BASE}/api/server/change-password`, {
+      headers: auth(token),
+      data: {
+        salt: hex(salt),
+        params,
+        authHash,
+        masterSalt: hex(masterSalt),
+        protectedUserKey: await aesGcmEncrypt(masterKey, keys.userKey),
+        publicKey: hex(keys.publicKey),
+        protectedPrivateKey: await aesGcmEncrypt(keys.userKey, keys.privateKey),
+      },
+    });
+    expect(res.status(), await res.text()).toBe(204);
+  };
+
+  await rekey(second.token, second.vault, CAROL_SWAP);
+  try {
+    await expect
+      .poll(() => closed.some((u) => new URL(u).pathname === '/ws'), {
+        message: "the first browser's socket closed",
+        timeout: 15_000,
+      })
+      .toBe(true);
+    const me = (token: string) =>
+      request.get(`${BASE}/api/server/me`, { headers: auth(token) }).then((r) => r.status());
+    expect(await me(second.token), 'the session that changed it carries on').toBe(200);
+    expect(await me(pageToken!), "the first browser's session is gone").toBe(401);
+  } finally {
+    const swapped = await loginFull(request, 'carol', CAROL_SWAP);
+    await rekey(swapped.token, swapped.vault, CAROL_NEW);
+  }
+  expect((await loginFull(request, 'carol', CAROL_NEW)).token).toBeTruthy();
 });

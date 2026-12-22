@@ -4,14 +4,12 @@
 
 import type { PaneKind } from '../registry';
 import type { TerminalPaneNode } from '../../types/pane';
-import { Backend } from '../../utils/backend';
+import { releaseTerminal } from './releaseTerminal';
 import { TerminalPaneContent } from './TerminalPaneContent';
 
 export const terminalKind: PaneKind<TerminalPaneNode> = {
   canSplit: true,
   Content: TerminalPaneContent,
   title: (node) => node.session.connectionName,
-  dispose: async (node) => {
-    await Backend.Terminal.disconnectTerminal(node.session.id);
-  },
+  dispose: (node) => releaseTerminal(node.session.id),
 };

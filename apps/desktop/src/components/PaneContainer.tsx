@@ -30,6 +30,12 @@ export interface PaneContainerProps {
     targetPaneId: string,
     position: 'top' | 'bottom' | 'left' | 'right',
   ) => void;
+  /** Exchange two panes' places: a drop on a pane's centre. */
+  onSwapPanes?: (sourcePaneId: string, targetPaneId: string) => void;
+  /** Zoom this pane, or put the layout back. Absent when the tab holds a single pane. */
+  onToggleZoom?: (paneId: string) => void;
+  /** The pane shown alone, if one is. */
+  zoomedPaneId?: string | null;
 }
 
 export function PaneContainer({
@@ -40,6 +46,9 @@ export function PaneContainer({
   onSplitPane,
   onDetachPane,
   onReorganizePane,
+  onSwapPanes,
+  onToggleZoom,
+  zoomedPaneId,
 }: PaneContainerProps) {
   const { t } = useTranslation();
   const { draggedPaneId, setDraggedPane, dropTargetPaneId, dropPosition, setDropTarget } =
@@ -137,8 +146,10 @@ export function PaneContainer({
       e.preventDefault();
       e.stopPropagation();
 
-      if (draggedPaneId && dropPosition && onReorganizePane) {
-        onReorganizePane(draggedPaneId, node.id, dropPosition);
+      // The centre swaps the two panes; an edge cuts this one and lands there.
+      if (draggedPaneId && dropPosition) {
+        if (dropPosition === 'center') onSwapPanes?.(draggedPaneId, node.id);
+        else onReorganizePane?.(draggedPaneId, node.id, dropPosition);
       }
 
       setDropTarget(null, null);
@@ -184,6 +195,8 @@ export function PaneContainer({
         ? (direction, target) => onSplitPane(node.id, direction, target)
         : undefined,
       onDetach: onDetachPane ? () => onDetachPane(node.id) : undefined,
+      onToggleZoom: onToggleZoom ? () => onToggleZoom(node.id) : undefined,
+      zoomed: zoomedPaneId === node.id,
       onDragStart: handleDragStart,
       onDragEnd: handleDragEnd,
       onDragOver: handleDragOver,
@@ -211,13 +224,15 @@ export function PaneContainer({
             {/* Visual highlight for the drop zone */}
             <div
               className={`absolute pointer-events-none bg-primary/20 border-2 border-primary transition-all ${
-                dropPosition === 'top'
-                  ? 'top-0 left-0 right-0 h-1/2'
-                  : dropPosition === 'bottom'
-                    ? 'bottom-0 left-0 right-0 h-1/2'
-                    : dropPosition === 'left'
-                      ? 'left-0 top-0 bottom-0 w-1/2'
-                      : 'right-0 top-0 bottom-0 w-1/2'
+                dropPosition === 'center'
+                  ? 'inset-[25%] rounded-lg'
+                  : dropPosition === 'top'
+                    ? 'top-0 left-0 right-0 h-1/2'
+                    : dropPosition === 'bottom'
+                      ? 'bottom-0 left-0 right-0 h-1/2'
+                      : dropPosition === 'left'
+                        ? 'left-0 top-0 bottom-0 w-1/2'
+                        : 'right-0 top-0 bottom-0 w-1/2'
               }`}
             />
             {/* Label indicator */}
@@ -237,14 +252,16 @@ export function PaneContainer({
                       d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"
                     />
                   </svg>
-                  <span className="text-sm font-medium text-primary">
-                    {dropPosition === 'top'
-                      ? t('split.dropTop')
-                      : dropPosition === 'bottom'
-                        ? t('split.dropBottom')
-                        : dropPosition === 'left'
-                          ? t('split.dropLeft')
-                          : t('split.dropRight')}
+                  <span className="text-sm font-medium text-primary" data-testid="pane-drop-label">
+                    {dropPosition === 'center'
+                      ? t('split.dropSwap')
+                      : dropPosition === 'top'
+                        ? t('split.dropTop')
+                        : dropPosition === 'bottom'
+                          ? t('split.dropBottom')
+                          : dropPosition === 'left'
+                            ? t('split.dropLeft')
+                            : t('split.dropRight')}
                   </span>
                 </div>
               </div>
@@ -270,6 +287,9 @@ export function PaneContainer({
           onSplitPane={onSplitPane}
           onDetachPane={onDetachPane}
           onReorganizePane={onReorganizePane}
+          onSwapPanes={onSwapPanes}
+          onToggleZoom={onToggleZoom}
+          zoomedPaneId={zoomedPaneId}
         />
       }
       right={
@@ -281,6 +301,9 @@ export function PaneContainer({
           onSplitPane={onSplitPane}
           onDetachPane={onDetachPane}
           onReorganizePane={onReorganizePane}
+          onSwapPanes={onSwapPanes}
+          onToggleZoom={onToggleZoom}
+          zoomedPaneId={zoomedPaneId}
         />
       }
     />

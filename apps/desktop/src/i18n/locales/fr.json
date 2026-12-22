@@ -421,7 +421,8 @@
     "dropLeft": "Déposer à gauche",
     "dropRight": "Déposer à droite",
     "dropTop": "Déposer au-dessus",
-    "dropBottom": "Déposer en dessous"
+    "dropBottom": "Déposer en dessous",
+    "dropSwap": "Échanger les panneaux"
   },
   "pf": {
     "title": "Redirection de ports",
@@ -492,6 +493,8 @@
     "noServices": "Aucune unité correspondante.",
     "noSystemd": "Pas de systemd sur cet hôte.",
     "probeError": "Détection impossible — {err}",
+    "hostKeyUntrusted": "clé d’hôte pas encore approuvée — ouvrir un terminal sur cette machine pour la vérifier",
+    "hostKeyChanged": "clé d’hôte modifiée — refusée, possible interception",
     "containersHint": "docker/podman ps via SSH · sans agent. Shell ouvre un pane qui lance exec -it.",
     "unavailable": "La détection n’est pas disponible dans ce contexte.",
     "customize": "Personnaliser",
@@ -568,6 +571,7 @@
     "copy": "Copier la commande",
     "copied": "Copié",
     "openLink": "Ouvrir le lien",
+    "linkRefused": "Liens http:// et https:// uniquement",
     "liveEmpty": "Aucune donnée — rafraîchi depuis une machine connectée.",
     "liveHint": "Rafraîchi depuis une machine connectée.",
     "phActionLabel": "Redémarrer"
@@ -633,6 +637,30 @@
         "focusDown": {
           "label": "Panneau du dessous",
           "description": "Donne le clavier au panneau sous le panneau actif."
+        },
+        "zoom": {
+          "label": "Agrandir le panneau",
+          "description": "Le panneau actif occupe tout l’onglet ; une seconde fois, la disposition revient telle quelle."
+        },
+        "swapLeft": {
+          "label": "Échanger avec le panneau de gauche",
+          "description": "Échange sa place avec le voisin de gauche, sessions comprises."
+        },
+        "swapRight": {
+          "label": "Échanger avec le panneau de droite",
+          "description": "Échange sa place avec le voisin de droite, sessions comprises."
+        },
+        "swapUp": {
+          "label": "Échanger avec le panneau du dessus",
+          "description": "Échange sa place avec le voisin du dessus, sessions comprises."
+        },
+        "swapDown": {
+          "label": "Échanger avec le panneau du dessous",
+          "description": "Échange sa place avec le voisin du dessous, sessions comprises."
+        },
+        "reopen": {
+          "label": "Rouvrir le panneau fermé",
+          "description": "Le dernier panneau ou onglet fermé, à sa place, en nouvelle session sur la même cible."
         }
       },
       "vault": {
@@ -958,6 +986,10 @@
       "shellDesktop": "Les utilisateurs desktop lancent le shell de leur propre machine. Installés ici :",
       "shellChoice": "Laisser les membres choisir leur shell",
       "shellChoiceDesc": "Désactivé, le shell par défaut ci-dessus est le seul. Activé, un membre choisit parmi les shells installés — par nom, jamais par chemin — dans Réglages ▸ Terminaux ou depuis le + à côté des onglets.",
+      "instanceShell": "Autoriser un shell sur ce serveur",
+      "instanceShellDesc": "Un terminal de l’interface web s’exécute ici, sous l’utilisateur du serveur, pour membres et administrateurs. Désactivé, l’interface web ne propose aucun terminal local. Le client de bureau lance le shell de sa propre machine.",
+      "instancePreconnect": "Autoriser les commandes de pré-connexion sur ce serveur",
+      "instancePreconnectDesc": "La commande de pré-connexion d’une machine (un proxy, une authentification) exécutée ici, sous l’utilisateur du serveur, avant la connexion depuis l’interface web. Les utilisateurs du client de bureau l’exécutent sur leur propre machine.",
       "quickSsh": "Autoriser Quick SSH",
       "quickSshDesc": "SSH ponctuel depuis la barre d’outils. Sur un serveur, les connexions appartiennent aux collections, enregistrées et auditables. À activer pour les équipes qui ont besoin de sessions jetables.",
       "hostKeyMode": "Vérification de la clé d’hôte",
@@ -1067,6 +1099,7 @@
     "editConfig": "Modifier la configuration",
     "errLocalTerm": "La création du terminal local a échoué",
     "errSplitTerm": "La création du terminal de la division a échoué",
+    "errReopen": "Le panneau fermé n’a pas pu être rouvert",
     "closeCollection": "Fermer la collection",
     "serverInstance": "Instance du serveur",
     "selectShell": "Choisir le shell par défaut",
@@ -1264,6 +1297,8 @@
     "dragPane": "Glisser pour réorganiser le panneau",
     "reconnect": "Reconnecter",
     "detach": "Détacher dans un nouvel onglet",
+    "zoom": "Agrandir le panneau ({chord})",
+    "unzoom": "Rétablir la disposition ({chord})",
     "snippets": "Snippets",
     "closeTerminal": "Fermer le terminal",
     "dismiss": "Fermer",
@@ -1527,7 +1562,9 @@
     "broadcast": "Diffuser la frappe aux panes de cet onglet",
     "broadcastStop": "Arrêter la diffusion",
     "broadcasting": "Diffusion",
-    "broadcastingWhy": "Chaque frappe atteint les panes de cet onglet — cliquer pour arrêter"
+    "broadcastingWhy": "Chaque frappe atteint les panes de cet onglet — cliquer pour arrêter",
+    "zoomed": "Agrandi",
+    "zoomedWhy": "Un panneau occupe cet onglet, les autres sont masqués — cliquer pour rétablir"
   },
   "members": {
     "addFromTeam": "Ajouter depuis une équipe :",
@@ -1617,7 +1654,8 @@
     "close": "Fermer",
     "cancel": "Annuler",
     "connecting": "Connexion…",
-    "trust": "Approuver et connecter"
+    "trust": "Approuver et connecter",
+    "moved": "Clé modifiée depuis son affichage — empreinte à vérifier de nouveau"
   },
   "discover": {
     "title": "Découvrir",
@@ -1818,7 +1856,8 @@
     "notStoredBold": "Rite n’enregistre rien",
     "cancel": "Annuler",
     "verifying": "Vérification…",
-    "verify": "Vérifier"
+    "verify": "Vérifier",
+    "expired": "Vérification expirée"
   },
   "status": {
     "checking": "Vérification du statut…",
