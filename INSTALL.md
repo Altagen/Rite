@@ -103,6 +103,14 @@ sudo pacman -S webkit2gtk-4.1 gtk3
 Missing them, the binary fails to start with a loader error naming
 `libwebkit2gtk-4.1.so.0` — a packaging problem, not a RITE one.
 
+### A window that stops repainting
+
+On some multi-monitor Wayland setups, a window on the secondary screen stops repainting
+after a dialog scrolls: clicks land on what is no longer drawn, and a resize brings it
+back. **Settings → System → Compatible rendering** starts the next launch without
+WebKitGTK's DMA-BUF renderer (`WEBKIT_DISABLE_DMABUF_RENDERER=1`). Off by default, Linux
+only. The variable set in the environment wins over the switch, either way.
+
 ### macOS
 
 The same tarball, unpacked the same way. The binary is unsigned and unnotarised, so a

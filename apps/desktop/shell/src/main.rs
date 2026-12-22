@@ -26,6 +26,7 @@ use tokio::sync::oneshot;
 
 mod context_registry;
 mod install;
+mod rendering;
 mod vault_roster;
 use context_registry::{ContextKey, ContextRegistry, OpenOutcome};
 
@@ -379,6 +380,8 @@ fn main() -> Result<()> {
             std::process::exit(2);
         }
     }
+
+    apply_rendering();
 
     keep_data_dir_private();
 
@@ -774,8 +777,9 @@ fn build_context_view(
     let init = format!(
         "window.__RITE_TOKEN__ = '{token}'; window.__RITE_CONTEXT__ = {inject}; \
          window.__RITE_VAULTS__ = {vaults_json}; window.__RITE_SUGGESTED_VAULT_PATH__ = {suggested}; \
-         window.__RITE_DEVICE__ = {device_prefs};{test_hook}",
+         window.__RITE_DEVICE__ = {device_prefs}; window.__RITE_RENDERING__ = {rendering};{test_hook}",
         inject = req.inject,
+        rendering = rendering::inject(RENDERING.get().copied().flatten()),
         test_hook = test_ipc_hook(),
     );
     let ipc_proxy = proxy.clone();
@@ -1654,6 +1658,36 @@ fn keep_data_dir_private() {
             );
         }
     }
+}
+
+/// The rendering decision taken at start, for the page (`window.__RITE_RENDERING__`).
+static RENDERING: std::sync::OnceLock<Option<rendering::Plan>> = std::sync::OnceLock::new();
+
+/// Decide compatible rendering ([`rendering`]) and, when it is on, put the variable in
+/// this process's environment.
+///
+/// `set_var` rather than a re-exec: WebKitGTK reads the variable when the first webview
+/// is built, and this runs before that — before GTK, the event loop, the servers and the
+/// dialog threads, with no thread but this one alive (the tracing subscriber writes
+/// inline). That is the condition under which `set_var` is sound. A re-exec would cost a
+/// second start, carry argv and the instance lock across it, and buy nothing here.
+fn apply_rendering() {
+    let linux = cfg!(target_os = "linux");
+    let explicit = std::env::var_os(rendering::ENV_VAR)
+        .map(|v| v.to_str().map(str::to_owned).unwrap_or_default());
+    let on = rendering::pref_on(&read_device_prefs());
+    let plan = rendering::plan(linux, explicit.as_deref(), on);
+    if let Some(p) = plan
+        && p.set_var
+    {
+        // SAFETY: single-threaded at this point; see above.
+        unsafe { std::env::set_var(rendering::ENV_VAR, "1") };
+        tracing::info!(
+            "[rite-desktop] compatible rendering: {}=1",
+            rendering::ENV_VAR
+        );
+    }
+    let _ = RENDERING.set(plan);
 }
 
 fn data_dir() -> std::path::PathBuf {
