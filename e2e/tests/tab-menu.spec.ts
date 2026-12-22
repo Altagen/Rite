@@ -124,6 +124,11 @@ test("a duplicate finds a renamed pane's machine by its connection, not its head
   });
   try {
     await page.goto('/');
+    // The library loads after the page: a layout opened before it names a machine the
+    // client does not know yet.
+    await expect(page.getByText(machine, { exact: true }).first()).toBeVisible({
+      timeout: 20_000,
+    });
     await page.getByTestId('layouts-button').click();
     await page
       .getByRole('menu', { name: /Layouts/ })
