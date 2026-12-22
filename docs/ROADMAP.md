@@ -16,10 +16,28 @@ modern terminal with native SSH and SFTP, not just an SSH client. It wraps the t
 people already use rather than replacing them. Safe by default, loosenable, never
 enforced: the user decides.
 
-**Next:** 0.4.0, sessions that outlive the window (ADR 0035); then 0.4.x, terminal states,
-supervision and automations, which build on held sessions.
+**Next:** 0.3.5, macOS without paid signing; then 0.4.0, sessions that outlive the window
+(ADR 0035); then 0.4.x, terminal states, supervision and automations, which build on held
+sessions.
 
 ---
+
+## 🍎 macOS, without anything that costs money (0.3.5)
+
+Both macOS archives ship with every release, and none has ever been run.
+
+- [ ] **A smoke run in `release.yml`**: `rite --version` on an Intel and on an Apple Silicon
+      runner, before anything is published. It also proves the arm64 binary carries the
+      ad-hoc signature the kernel requires.
+- [ ] **`--install` succeeds on macOS** with nothing to write, instead of exiting 2. Ora runs
+      it after every install, and shows "Post-install exited 2" over an install that worked.
+- [ ] **`INSTALL.md` by hand on macOS**: the macOS archive and `shasum -a 256 -c`, not
+      `sha256sum` and the Linux one.
+- [ ] **A `.app` bundle**, so Rite opens from Applications and the Dock and not only from a
+      terminal (outside ADR 0030's four paths).
+- Not now: a Developer ID signature and notarisation, which need a paid Apple account. The
+  binary stays unsigned; the quarantine note in `INSTALL.md` stays.
+
 
 ## 🔁 Sessions that outlive the window (0.4.0, ADR 0035)
 
