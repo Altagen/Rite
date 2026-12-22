@@ -29,6 +29,7 @@ import {
   parseLayoutFile,
   formatLayoutFile,
   replacePresetBlocks,
+  appendLayout,
   setLayoutStartup,
   setTerminalValue,
   type Layout,
@@ -247,6 +248,13 @@ interface LayoutsState {
   save: (text: string) => Promise<LayoutError | null>;
   /** Rewrite just the `[[preset]]` blocks, leaving the rest of the file as typed. */
   savePresets: (presets: Preset[]) => Promise<void>;
+  /**
+   * Add one layout at the end of the document, on whichever support is active — the same
+   * `save` the editor uses. Re-reads first: on the account, another machine may have written
+   * since, and appending to a stale copy would drop what it wrote. Refuses a document that
+   * does not parse rather than piling a layout onto a file nobody can read.
+   */
+  addLayout: (layout: Layout) => Promise<LayoutError | null>;
   /** Turn one layout's `startup` on or off, by its position in the file. */
   setStartup: (index: number, startup: boolean) => Promise<void>;
   /** Write `[terminal] newTabCwd`, or remove it with `null`. The document is the one
@@ -417,6 +425,18 @@ export const useLayouts = create<LayoutsState>((set, get) => ({
 
   savePresets: async (presets: Preset[]) => {
     await get().save(replacePresetBlocks(get().text, presets));
+  },
+
+  addLayout: async (layout: Layout) => {
+    await get().load();
+    if (!get().available) throw new Error('layouts: no document to write to');
+    const text = get().text;
+    const parse = parseLayoutFile(text);
+    if (parse.error) return parse.error;
+    // A document with nothing in it is showing the shipped presets; a layout alone would
+    // declare "no presets" and take them out of the split menu.
+    const keep = parse.presets.length || parse.layouts.length ? [] : DEFAULT_PRESETS;
+    return get().save(appendLayout(text, layout, keep));
   },
 
   // By position, because that is what the file has: `Layout.id` is assigned by the

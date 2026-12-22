@@ -12,7 +12,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '../i18n/i18n';
-import { FULL, useSnippets, type Snippet } from '../store/snippets';
+import { FULL, sendSnippet as sendTo, useSnippets, type Snippet } from '../store/snippets';
 import { useServerSession } from '../store/serverSessionStore';
 import {
   CATEGORY_MAX,
@@ -24,7 +24,6 @@ import {
   groupedSnippets,
   snippetMatches,
 } from '../store/snippetsFormat';
-import { Backend } from '../utils/backend';
 import { saveTextFile } from '../utils/nativeShell';
 import { terminalPool } from '../utils/terminalPool';
 
@@ -41,16 +40,6 @@ const linesOf = (command: string) =>
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
-
-/**
- * Send a snippet to a session: its lines are typed in order, so the shell runs them one
- * after another (like pasting) — no `&&` chaining needed.
- */
-async function sendTo(sessionId: string, command: string) {
-  const script = `${command.replace(/\n+$/, '')}\n`;
-  const bytes = Array.from(new TextEncoder().encode(script));
-  await Backend.Terminal.sendTerminalInput(sessionId, bytes).catch(() => {});
-}
 
 /** The category filter's two values that are not a category. */
 const ALL = '@all';
