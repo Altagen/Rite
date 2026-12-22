@@ -10,7 +10,7 @@
  * asks the user to sign in again rather than showing an empty shell.
  */
 
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { useServerSession } from '../store/serverSessionStore';
 import { useAccountsConnectionsSource } from '../store/accountsConnectionsSource';
 import { useRoutePath, navigate } from '../store/route';
@@ -38,6 +38,9 @@ import { useSettingsModal } from '../store/settingsModal';
 import { useAccountsNav } from './accountsNav';
 import { useTranslation } from '../i18n/i18n';
 
+/** The routes drawn as pages under the workspace's bar. */
+const PAGES = ['/teams', '/collections', '/notifications', '/admin'];
+
 /** Reload without the password left no keys in RAM — re-auth to decrypt. */
 function ReauthNotice({ onSignOut }: { onSignOut: () => void }) {
   const { t } = useTranslation();
@@ -63,9 +66,22 @@ export function AccountsShell() {
   const path = useRoutePath();
   const settingsOpen = useSettingsModal((s) => s.open);
   const setSettingsOpen = useSettingsModal((s) => s.setOpen);
-  // The one nav list, shared with every overlay page's bar (accountsNav.tsx). Called
-  // here with the other hooks, above the early returns below.
+  // The one nav list (accountsNav.tsx). Called here with the other hooks, above the early
+  // returns below.
   const nav = useAccountsNav();
+  // Esc on a page goes back to the workspace: a page is a mode opened over the work, and a
+  // mode closes that way. Not while Settings is open over it (Esc there is the modal's), and
+  // not on an admin-only deployment, where nothing sits behind the console.
+  const onPage = PAGES.includes(path);
+  const escapes = onPage && !settingsOpen && mode?.serveWebui !== false;
+  useEffect(() => {
+    if (!escapes) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') navigate('/');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [escapes]);
   if (!user) return null;
 
   // A user without the unwrapped vault key (token-only resume) must re-auth.
@@ -83,9 +99,9 @@ export function AccountsShell() {
   // filters its sections by role (managers: users + teams only) and by shell.
   const canManage = (user.role === 'admin' || user.role === 'manager') && serveAdmin;
 
-  // The Settings modal is global (store-driven) so every accounts surface — the workspace and
-  // each overlay page's identity pastille — opens the same one. Rendered here so it sits above
-  // the overlays and is present even when there's no Workspace (admin-only server below).
+  // The Settings modal is global (store-driven) so the workspace bar's pastille and the
+  // standalone console's open the same one. Rendered here so it sits above the pages and is
+  // present even when there's no Workspace (admin-only server below).
   const settingsModal = settingsOpen ? <Settings onClose={() => setSettingsOpen(false)} /> : null;
 
   // Admin-only server (client workspace off): no Workspace at all — an admin/manager gets the
@@ -95,7 +111,7 @@ export function AccountsShell() {
       <>
         {canManage ? (
           <Suspense fallback={null}>
-            <AdminDashboard hideBack />
+            <AdminDashboard standalone />
           </Suspense>
         ) : (
           <AdminOnlyNotice onSignOut={() => logout()} />
@@ -105,10 +121,23 @@ export function AccountsShell() {
     );
   }
 
-  // `/admin` and `/collections` are real routes rendered as overlays over the
-  // (kept-mounted) workspace, so live terminals survive a trip to admin. Someone without org
-  // access (or an admin on a server with the console gated off) is bounced back to the app.
+  // `/teams`, `/collections`, `/notifications` and `/admin` are real routes drawn as pages
+  // under the workspace's one bar, over its (kept-mounted) work area, so live terminals
+  // survive the trip. Someone without org access (or an admin on a server with the console
+  // gated off) is bounced back to the app.
   if (path === '/admin' && !canManage) navigate('/');
+  const page =
+    path === '/teams' ? (
+      <TeamsDashboard />
+    ) : path === '/collections' ? (
+      <CollectionsDashboard />
+    ) : path === '/notifications' ? (
+      <NotificationsDashboard />
+    ) : path === '/admin' && canManage ? (
+      <Suspense fallback={null}>
+        <AdminDashboard />
+      </Suspense>
+    ) : undefined;
 
   return (
     <>
@@ -126,15 +155,8 @@ export function AccountsShell() {
         identity={{ username: user.username, role: user.role }}
         navActions={nav}
         headerExtra={<AccessRequestsBell />}
+        page={page}
       />
-      {path === '/teams' && <TeamsDashboard />}
-      {path === '/collections' && <CollectionsDashboard />}
-      {path === '/notifications' && <NotificationsDashboard />}
-      {path === '/admin' && canManage && (
-        <Suspense fallback={null}>
-          <AdminDashboard />
-        </Suspense>
-      )}
       {settingsModal}
     </>
   );

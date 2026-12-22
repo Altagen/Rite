@@ -9,6 +9,7 @@
 
 import { useEffect, useMemo, useState, useRef, useCallback, type ReactNode } from 'react';
 import { useShortcut } from '../shortcuts/useShortcut';
+import { navigate } from '../store/route';
 import { askConfirm } from '../utils/confirmPrompt';
 import { createPortal } from 'react-dom';
 import { Backend } from '../utils/backend';
@@ -202,6 +203,7 @@ export function Workspace({
   instanceName,
   identity,
   navActions,
+  page,
 }: {
   auth: WorkspaceAuth;
   conns: ConnectionsSource;
@@ -218,8 +220,17 @@ export function Workspace({
   // Accounts context only: the collapsible header nav (Teams / Collections / Admin). Rendered
   // through OverflowNav so it folds into a "⋯" menu before the row wraps. Local shells omit it.
   navActions?: NavAction[];
+  // Accounts context only: the page the route names (Teams, Collections, the console, the
+  // notifications), drawn over the work area and UNDER this bar. The bar is one bar: its
+  // buttons follow rights and switches, never the page. A button that acts on the workspace
+  // (Terminal, Files, Quick SSH, Agents, focus) goes back to it first, then does what it says.
+  page?: ReactNode;
 }) {
   const { isLocked, lock } = auth;
+  // Leave the page for the workspace; a no-op on the workspace itself and in local mode.
+  const leavePage = () => {
+    if (page) navigate('/');
+  };
   // First run = no master password on this window's vault yet ⇒ "unlock" is really "create".
   const isFirstRun = auth.isFirstRun ?? false;
   const { t } = useTranslation();
@@ -320,9 +331,9 @@ export function Workspace({
   const focusAutoCollapse = useFocusMode((s) => s.autoCollapse);
   const [focusReveal, setFocusReveal] = useState(false);
   const sidebarBeforeFocusRef = useRef(true);
-  // Settings modal is global (store) so the accounts overlay pages can open it too; here we own
+  // Settings modal is global (store) so the standalone admin console can open it too; here we own
   // the toggle. The modal element is rendered by this component in local mode, and by AccountsShell
-  // in a server session (so it stays reachable above the Teams/Collections/… overlays).
+  // in a server session (so it is there without a Workspace, on an admin-only deployment).
   const showSettings = useSettingsModal((s) => s.open);
   const setShowSettings = useSettingsModal((s) => s.setOpen);
   // The palette, and one action reachable only through it. Registering `settings.open`
@@ -1026,7 +1037,14 @@ export function Workspace({
   };
 
   // The palette's way to the files view (ADR 0034); no chord unless one is set.
-  useShortcut('files.open', () => handleOpenFiles(), true);
+  useShortcut(
+    'files.open',
+    () => {
+      leavePage();
+      handleOpenFiles();
+    },
+    true,
+  );
 
   // The snippets library, from anywhere: aimed at the active tab's focused pane when it
   // holds a session, and with no Run target otherwise.
@@ -2719,7 +2737,10 @@ export function Workspace({
             absent where the instance does not allow a shell on itself. */}
         {terminalOffered && (
           <button
-            onClick={() => handleNewLocalTerminal()}
+            onClick={() => {
+              leavePage();
+              handleNewLocalTerminal();
+            }}
             className="m-btn m-btn-primary m-btn-sm"
             title={
               theirShell
@@ -2756,7 +2777,10 @@ export function Workspace({
             F11 keeps working with the button hidden — that is the point of hiding. */}
         {native && toolbarPrefs.focusMode && (
           <button
-            onClick={toggleFocus}
+            onClick={() => {
+              leavePage();
+              toggleFocus();
+            }}
             className={`m-btn m-btn-sm${focusActive ? ' text-primary' : ''}`}
             title={t('ws.focusMode')}
             aria-pressed={focusActive}
@@ -2779,7 +2803,10 @@ export function Workspace({
 
         {/* The files view: two panes, each picking this computer or a machine (ADR 0034). */}
         <button
-          onClick={() => handleOpenFiles()}
+          onClick={() => {
+            leavePage();
+            handleOpenFiles();
+          }}
           className="m-btn m-btn-sm"
           title={t('files.openTitle')}
           data-testid="toolbar-files"
@@ -2793,7 +2820,10 @@ export function Workspace({
             a rule, the second is a view, and only the rule decides what is allowed. */}
         {allowQuickSsh && toolbarPrefs.quickSsh && (
           <button
-            onClick={() => setShowQuickSSH(true)}
+            onClick={() => {
+              leavePage();
+              setShowQuickSSH(true);
+            }}
             className="m-btn m-btn-sm"
             title={t('ws.quickSshConnect')}
           >
@@ -2808,6 +2838,7 @@ export function Workspace({
         {toolbarPrefs.agents && (
           <button
             onClick={() => {
+              leavePage();
               setAgentsOpen(true);
               setMainView('agents');
             }}
@@ -3348,6 +3379,16 @@ export function Workspace({
             </ErrorBoundary>
           </div>
         </div>
+        {/* The route's page, over the work area and under the bar. The workspace stays
+            mounted beneath it, so live terminals survive a trip to Collections. */}
+        {page && (
+          <div
+            className="absolute inset-0 z-40 flex flex-col bg-background text-foreground"
+            data-testid="app-page"
+          >
+            {page}
+          </div>
+        )}
       </main>
 
       {/* Connection Form Modal */}
@@ -3669,7 +3710,7 @@ export function Workspace({
       )}
 
       {/* Settings Modal — local mode only. In a server session AccountsShell renders it (once,
-          above the overlay pages) since it drives the same global store. */}
+          above the pages) since it drives the same global store. */}
       {paletteOpen && (
         <CommandPalette
           onClose={() => setPaletteOpen(false)}

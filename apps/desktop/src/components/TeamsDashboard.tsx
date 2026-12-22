@@ -6,14 +6,12 @@
  * view.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from '../i18n/i18n';
 import { Backend, type UserTeam, type TeamMember, type OfferedCollection } from '../utils/backend';
 import { useServerSession } from '../store/serverSessionStore';
 import { navigate } from '../store/route';
 import { IconLock, IconUsers, IconCollection } from './icons';
-import { OverlayHeaderControls } from './OverlayHeaderControls';
-import riteLogo from '../assets/rite.png';
 import { AVATAR_SWATCHES } from '../theme/swatches';
 
 function avatarColor(name: string) {
@@ -37,7 +35,7 @@ const roleKey = (r: TeamMember['role']) =>
 
 export function TeamsDashboard() {
   const { t } = useTranslation();
-  const { user: me, mode } = useServerSession();
+  const { user: me } = useServerSession();
   const [teams, setTeams] = useState<UserTeam[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [members, setMembers] = useState<TeamMember[]>([]);
@@ -119,24 +117,8 @@ export function TeamsDashboard() {
   // A member (not the last manager) can leave; the last manager is locked.
   const iAmLastManager = iManage && managerCount <= 1;
 
-  // The header, for OverflowNav's fit measurement (see OverlayHeaderControls).
-  const appbarRef = useRef<HTMLElement>(null);
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-background text-foreground">
-      <header ref={appbarRef} className="m-appbar m-appbar-fit">
-        <div className="m-brand flex items-center gap-2.5">
-          <img src={riteLogo} alt="Rite" className="h-[26px] rounded-[7px]" />
-        </div>
-        {mode?.instanceName && (
-          <span className="m-chip" title={t('teams.serverInstance')}>
-            <span className="m-dot" />
-            {mode.instanceName}
-          </span>
-        )}
-        <span className="m-spacer" />
-        <OverlayHeaderControls appbarRef={appbarRef} />
-      </header>
-
+    <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1">
         {/* Rail: my teams */}
         <aside className="flex w-[280px] flex-none flex-col overflow-y-auto border-r border-border bg-input">

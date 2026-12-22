@@ -1,8 +1,7 @@
 /**
  * Global toggle for the Settings modal. The modal itself is rendered once by an always-mounted
- * host (Workspace in local mode; AccountsShell in a server session, so it's reachable from the
- * overlay pages too — Teams / Collections / Notifications / Administration — via the identity
- * pastille). Any surface opens it with `setOpen(true)`.
+ * host (Workspace in local mode; AccountsShell in a server session, so it's there on an
+ * admin-only deployment too, whose console has no Workspace behind it). Any surface opens it with `setOpen(true)`.
  */
 import { create } from 'zustand';
 
