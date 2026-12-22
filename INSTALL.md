@@ -55,7 +55,7 @@ with a secret, so it will not ask anyone to run a script they have not seen.
 ### By hand
 
 ```bash
-VERSION=0.3.3
+VERSION=0.3.4
 BASE=https://github.com/Altagen/Rite/releases/download/$VERSION
 
 curl -fLO $BASE/rite-$VERSION-linux-x86_64.tar.gz
@@ -103,6 +103,14 @@ sudo pacman -S webkit2gtk-4.1 gtk3
 Missing them, the binary fails to start with a loader error naming
 `libwebkit2gtk-4.1.so.0` — a packaging problem, not a RITE one.
 
+### A window that stops repainting
+
+On some multi-monitor Wayland setups, a window on the secondary screen stops repainting
+after a dialog scrolls: clicks land on what is no longer drawn, and a resize brings it
+back. **Settings → System → Compatible rendering** starts the next launch without
+WebKitGTK's DMA-BUF renderer (`WEBKIT_DISABLE_DMABUF_RENDERER=1`). Off by default, Linux
+only. The variable set in the environment wins over the switch, either way.
+
 ### macOS
 
 The same tarball, unpacked the same way. The binary is unsigned and unnotarised, so a
@@ -119,7 +127,7 @@ A download with `curl` is not quarantined and needs nothing.
 One image, the configuration outside it:
 
 ```bash
-podman pull ghcr.io/altagen/rite-server:0.3.3
+podman pull ghcr.io/altagen/rite-server:0.3.4
 ```
 
 [docs/SERVER.md](docs/SERVER.md) covers what it needs to be useful: a volume for the

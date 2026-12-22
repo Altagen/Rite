@@ -253,6 +253,9 @@
     "systemShellDesc": "Where this interface runs.",
     "systemShellDesktop": "desktop window",
     "systemShellBrowser": "browser",
+    "compatibleRendering": "Compatible rendering",
+    "compatibleRenderingDesc": "Draws without the DMA-BUF renderer, for a window that stops repainting on some screens. Applies at the next launch.",
+    "compatibleRenderingFromEnv": "Set by WEBKIT_DISABLE_DMABUF_RENDERER in the environment.",
     "systemApi": "API",
     "systemApiDesc": "Protocol version, and the oldest client accepted.",
     "pwNoMatch": "The new passwords don't match.",
@@ -714,6 +717,16 @@
           "label": "Snippets",
           "description": "The snippets library, aimed at the focused pane."
         }
+      },
+      "layouts": {
+        "launch": {
+          "label": "Launch a layout",
+          "description": "The palette, listing the layouts."
+        },
+        "saveCurrent": {
+          "label": "Save the arrangement as a layout",
+          "description": "The current tab, or every tab, as one more layout."
+        }
       }
     },
     "fixed": {
@@ -764,7 +777,15 @@
     "lastWritten": "Last saved {when}.",
     "lastWriteWins": "One copy per account. Two computers saving means the second one wins, with no merge.",
     "open": "Open layouts…",
-    "saveAccount": "Save"
+    "saveAccount": "Save",
+    "saveAs": "Save the arrangement as a layout…",
+    "saveTitle": "Save as a layout",
+    "saveEveryTab": "Every tab ({count})",
+    "saveQuick": "Quick SSH panes: saved as plain shells (not in the library).",
+    "saveToFile": "Written to {path}.",
+    "saveToAccount": "Written to the account's copy.",
+    "savedAs": "Layout saved: {name}",
+    "saveFailed": "Layout not saved: {error}"
   },
   "auth": {
     "expired": "Session expired.",
@@ -1250,7 +1271,6 @@
     "personalSpace": "Private space — one account only. Cannot be shared or deleted; it always exists.",
     "labelPersonal": "Label for the personal space.",
     "discover": "Discover",
-    "instance": "Server instance",
     "new": "New",
     "personal": "Personal",
     "rename": "Rename",
@@ -1527,7 +1547,6 @@
     "requestAccess": "Request access",
     "discoveryNote": "Names here are for discovery, not secrets.",
     "leave": "Leave",
-    "serverInstance": "Server instance",
     "errAction": "Action failed",
     "leaveWhy": "Leaves the roster and stops showing the collections offered here. Collections already joined are unaffected.",
     "lastManager": "Last manager — promote someone before leaving.",
@@ -1542,6 +1561,8 @@
   },
   "tm": {
     "noSessions": "No active terminal sessions",
+    "noTerminalHere": "No terminal available",
+    "serverShellOff": "Shell on this server: off",
     "doubleClickHint": "Double-click on a connection to open a terminal",
     "notInstalled": "Not installed",
     "dropToMerge": "Drop to merge into this tab",
@@ -1739,7 +1760,6 @@
     "request": "access request",
     "dismiss": "Dismiss",
     "grant": "Grant",
-    "instance": "Server instance",
     "nothing": "Nothing pending",
     "pending": "{count} pending",
     "caughtUp": "Nothing pending",
@@ -1897,7 +1917,10 @@
   },
   "palette": {
     "placeholder": "Command or machine",
-    "empty": "Nothing matches."
+    "empty": "Nothing matches.",
+    "layout": "Layout: {name}",
+    "snippet": "Snippet: {name}",
+    "layoutsPlaceholder": "Layout"
   },
   "cheatsheet": {
     "title": "Keyboard shortcuts",

@@ -341,6 +341,10 @@ check('the table carries one, so the optional field is exercised', () => {
       'settings.open',
       'terminal.broadcast',
       'files.open',
+      // Both found in the palette and the Layouts menu; Mod+Shift+P, the launcher's obvious
+      // chord, is one some keyboards drop Shift on.
+      'layouts.launch',
+      'layouts.saveCurrent',
     ],
   );
 });

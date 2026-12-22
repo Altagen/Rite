@@ -56,6 +56,17 @@ function read(text: string): Snippet[] {
   }
 }
 
+/**
+ * Send a snippet to a session: its lines are typed in order, so the shell runs them one
+ * after another (like pasting) — no `&&` chaining needed. The library's Run and the
+ * palette's snippet rows both come here, so the two cannot drift.
+ */
+export async function sendSnippet(sessionId: string, command: string): Promise<void> {
+  const script = `${command.replace(/\n+$/, '')}\n`;
+  const bytes = Array.from(new TextEncoder().encode(script));
+  await Backend.Terminal.sendTerminalInput(sessionId, bytes).catch(() => {});
+}
+
 /** Thrown by `add` on a full library, so the screen can say so. */
 export const FULL = 'snippets-full';
 

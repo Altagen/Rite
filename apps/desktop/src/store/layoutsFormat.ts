@@ -895,3 +895,100 @@ export function formatLayoutFile(layouts: Layout[], presets: Preset[] = []): str
 function quote(value: string): string {
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
+
+/**
+ * A layout that rebuilds these plans: the plan → file half of "save the arrangement as a
+ * layout" (`planFromTree` is the tree → plan half).
+ *
+ * Every cut is written out — `split`, and `size` as the NEW pane's share — so the file
+ * follows the arrangement rather than falling back to a grid. A pane is cut out of the
+ * previous one unless the plan says otherwise, and only then does the file need `of`, which
+ * needs the anchor to have a name: its own, else its machine, else `shell` or `files`,
+ * numbered when two would collide ("web-01 2"). That name is also its header once
+ * relaunched, which is why no other pane gets one it did not already carry.
+ *
+ * Shares are written as whole percentages, clamped to what the parser accepts (10–90 %),
+ * so a relaunch matches to the percent. Tabs are named only when there are several: one
+ * tab opens under the layout's name, as every one-tab layout does. Two tabs sharing a name
+ * would be merged by the parser, so names are made distinct here.
+ *
+ * Nothing is added that the plan did not hold: no command beyond the plan's own, and no
+ * `pick` (a duplicate's "waiting for a source" is not a file key — the pane opens at home).
+ */
+export function layoutFromPlans(name: string, plans: TabPlan[]): Layout {
+  const names = new Set<string>();
+  const distinct = (base: string, taken: Set<string>): string => {
+    let candidate = base;
+    for (let n = 2; taken.has(candidate); n++) candidate = `${base} ${n}`;
+    taken.add(candidate);
+    return candidate;
+  };
+  const tabNames = new Set<string>();
+  const panes: LayoutPane[] = [];
+
+  plans.forEach((plan, t) => {
+    // The order the panes are written in is the order they are cut, so a step's own pane
+    // follows its anchor wherever the plan listed it.
+    const order = [0, ...plan.steps.map((s) => s.pane)];
+    const stepOf = new Map(plan.steps.map((s) => [s.pane, s]));
+    const anchors = new Set<number>();
+    order.forEach((index, at) => {
+      const step = stepOf.get(index);
+      if (step && at > 0 && step.anchor !== order[at - 1]) anchors.add(step.anchor);
+    });
+
+    const nameOf = new Map<number, string>();
+    for (const index of order) {
+      const p = plan.panes[index];
+      const own = p.name?.trim();
+      if (own || anchors.has(index)) {
+        const base = own || p.machine?.trim() || (p.kind === 'files' ? 'files' : 'shell');
+        nameOf.set(index, distinct(base, names));
+      }
+    }
+
+    order.forEach((index, at) => {
+      const p = plan.panes[index];
+      const out: LayoutPane = { command: p.kind === 'files' ? '' : p.command };
+      if (p.kind === 'files') out.kind = 'files';
+      if (p.machine?.trim()) out.machine = p.machine.trim();
+      if (p.kind === 'files' && p.path) out.path = p.path;
+      const own = nameOf.get(index);
+      if (own) out.name = own;
+      if (at === 0 && plans.length > 1) {
+        out.tab = distinct(plan.tab?.trim() || `Tab ${t + 1}`, tabNames);
+      }
+      const step = stepOf.get(index);
+      if (at > 0 && step) {
+        out.split =
+          step.direction === 'horizontal'
+            ? step.before
+              ? 'left'
+              : 'right'
+            : step.before
+              ? 'up'
+              : 'down';
+        if (step.anchor !== order[at - 1]) out.of = nameOf.get(step.anchor);
+        const share = step.before ? step.ratio : 1 - step.ratio;
+        out.size = Math.min(90, Math.max(10, Math.round(share * 100))) / 100;
+      }
+      panes.push(out);
+    });
+  });
+
+  return { id: 'saved', name: name.trim(), startup: false, panes };
+}
+
+/**
+ * The document with one more layout at its end, everything above it left as typed.
+ *
+ * A document that declares nothing yet is offered the shipped presets (`DEFAULT_PRESETS`
+ * in layouts.ts), and a file with a layout and no preset declares none: so the caller
+ * passes those presets in to keep them, the way the editor's first edit writes them.
+ */
+export function appendLayout(text: string, layout: Layout, keepPresets: Preset[] = []): string {
+  let base = text ?? '';
+  if (keepPresets.length) base = replacePresetBlocks(base, keepPresets);
+  const head = base.replace(/\s+$/, '');
+  return `${head ? `${head}\n\n` : ''}${formatLayoutFile([layout])}`;
+}

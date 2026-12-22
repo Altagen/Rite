@@ -20,6 +20,15 @@
  * Saved machines are found here too, and connecting is what a picked one does. They come
  * only with a query, after the commands: a palette that opened on two hundred machines
  * would bury the commands it is for, and a name typed is a name being looked for.
+ *
+ * Layouts and snippets follow the same rule, for the same reason: a library of snippets
+ * runs to hundreds, and either list on an empty query would push the commands off the
+ * screen. Their rows read `Layout: …` and `Snippet: …`, so typing the word lists them all.
+ * A picked layout opens as the Layouts menu opens it; a picked snippet is typed into the
+ * focused pane exactly as the library's Run does (`sendSnippet`), and with no pane focused
+ * the snippets are absent, as Run is from the library. `layouts.launch` opens this palette
+ * narrowed to the layouts (`scope`), which lists them all without a query: that is the
+ * launcher, and it can take a chord in Settings.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from '../i18n/i18n';
@@ -29,9 +38,15 @@ import { useCommandRegistry, runCommand } from '../shortcuts/registry';
 import { useShortcuts, IS_MAC } from '../shortcuts/store';
 import { displayBinding } from '../shortcuts/binding';
 import type { ConnectionInfo } from '../store/connectionsStore';
+import type { Layout } from '../store/layoutsFormat';
+import { sendSnippet, useSnippets } from '../store/snippets';
 
 /** A machine row's id: no command id carries a colon, so the two cannot collide. */
 const MACHINE = 'machine:';
+/** A layout row's id, by its id in the parse. */
+const LAYOUT = 'layout:';
+/** A snippet row's id, by the snippet's own id. */
+const SNIPPET = 'snippet:';
 
 /**
  * Mounted only while open (see `Workspace`), which is why there is no state to reset here:
@@ -43,12 +58,29 @@ export function CommandPalette({
   onClose,
   machines = [],
   onConnect,
+  layouts = [],
+  onLaunchLayout,
+  snippetSession = null,
+  scope,
 }: {
   onClose: () => void;
   machines?: ConnectionInfo[];
   onConnect?: (machine: ConnectionInfo) => void;
+  /** The layouts that can open right now; none when the document is unavailable. */
+  layouts?: Layout[];
+  onLaunchLayout?: (layout: Layout) => void;
+  /** The focused pane's session, which a snippet row types into. None: no snippet rows. */
+  snippetSession?: string | null;
+  /** Only the layouts, listed without a query: what `layouts.launch` opens. */
+  scope?: 'layouts';
 }) {
   const { t } = useTranslation();
+  const snippets = useSnippets((s) => s.snippets);
+  const loadSnippets = useSnippets((s) => s.load);
+  // Read on every open, as the library does: it may have changed in another window.
+  useEffect(() => {
+    if (snippetSession && !scope) void loadSnippets();
+  }, [snippetSession, scope, loadSnippets]);
   const handlers = useCommandRegistry((s) => s.handlers);
   const bindings = useShortcuts((s) => s.bindings);
   const [query, setQuery] = useState('');
@@ -88,13 +120,39 @@ export function CommandPalette({
         : [],
     [machines, onConnect],
   );
-  const hits = useMemo(
+  const layoutEntries: PaletteEntry[] = useMemo(
     () =>
-      query.trim()
-        ? filterPalette([...entries, ...machineEntries], query)
-        : filterPalette(entries, query),
-    [entries, machineEntries, query],
+      onLaunchLayout
+        ? layouts.map((l) => ({
+            id: LAYOUT + l.id,
+            label: t('palette.layout', { name: l.name }),
+            description: [
+              t('split.panesCount', { count: l.panes.length }),
+              ...l.panes.map((p) => p.machine ?? p.name ?? p.command ?? ''),
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          }))
+        : [],
+    [layouts, onLaunchLayout, t],
   );
+  const snippetEntries: PaletteEntry[] = useMemo(
+    () =>
+      snippetSession
+        ? snippets.map((s) => ({
+            id: SNIPPET + s.id,
+            label: t('palette.snippet', { name: s.name }),
+            description: [s.category, s.command.split('\n')[0]].filter(Boolean).join(' · '),
+          }))
+        : [],
+    [snippets, snippetSession, t],
+  );
+  const hits = useMemo(() => {
+    if (scope === 'layouts') return filterPalette(layoutEntries, query);
+    return query.trim()
+      ? filterPalette([...entries, ...layoutEntries, ...snippetEntries, ...machineEntries], query)
+      : filterPalette(entries, query);
+  }, [scope, entries, layoutEntries, snippetEntries, machineEntries, query]);
 
   // The input is the whole interface, so it takes the focus rather than the container.
   useEffect(() => {
@@ -106,6 +164,16 @@ export function CommandPalette({
     if (id.startsWith(MACHINE)) {
       const machine = machines.find((m) => MACHINE + m.id === id);
       if (machine) onConnect?.(machine);
+      return;
+    }
+    if (id.startsWith(LAYOUT)) {
+      const layout = layouts.find((l) => LAYOUT + l.id === id);
+      if (layout) onLaunchLayout?.(layout);
+      return;
+    }
+    if (id.startsWith(SNIPPET)) {
+      const snippet = snippets.find((s) => SNIPPET + s.id === id);
+      if (snippet && snippetSession) void sendSnippet(snippetSession, snippet.command);
       return;
     }
     // Closed first: a command that opens a modal of its own would otherwise open it
@@ -150,7 +218,9 @@ export function CommandPalette({
             setPicked(0);
           }}
           onKeyDown={onKeyDown}
-          placeholder={t('palette.placeholder')}
+          placeholder={t(
+            scope === 'layouts' ? 'palette.layoutsPlaceholder' : 'palette.placeholder',
+          )}
           className="w-full border-b border-border bg-transparent px-4 py-3.5 text-base text-foreground placeholder:text-muted-foreground focus:outline-none"
           data-testid="palette-input"
         />
@@ -170,8 +240,18 @@ export function CommandPalette({
                   i === at ? 'bg-muted ring-1 ring-inset ring-border' : 'hover:bg-muted'
                 }`}
                 data-testid="palette-row"
-                data-command={entry.id.startsWith(MACHINE) ? undefined : entry.id}
+                data-command={entry.id.includes(':') ? undefined : entry.id}
                 data-machine={entry.id.startsWith(MACHINE) ? entry.label : undefined}
+                data-layout={
+                  entry.id.startsWith(LAYOUT)
+                    ? layouts.find((l) => LAYOUT + l.id === entry.id)?.name
+                    : undefined
+                }
+                data-snippet={
+                  entry.id.startsWith(SNIPPET)
+                    ? snippets.find((x) => SNIPPET + x.id === entry.id)?.name
+                    : undefined
+                }
                 data-picked={i === at ? 'true' : undefined}
               >
                 <span className="min-w-0">

@@ -9,9 +9,10 @@
  * opener that layouts have been exercising all along, instead of a second tree-walker that
  * would drift from it.
  *
- * It is also most of a second roadmap item — "save the current arrangement as a layout",
- * which has the same missing step. That one needs plan → file as well, and this is the
- * half that was hard.
+ * Saving the current arrangement as a layout goes through here too: tree → plan here, then
+ * plan → file in `layoutFromPlans` (layoutsFormat.ts). For that one the caller passes
+ * `PlanOptions`, because a file outlives the sessions: a machine is named as the library
+ * names it, and a pane's header travels with it.
  *
  * ORDER IS THE WHOLE PROBLEM. `splitPane` cuts an EXISTING pane, so a step can only run
  * once its anchor is on screen. A depth-first walk that emitted each subtree completely
@@ -37,6 +38,33 @@ import type { LayoutPane, SplitStep, TabPlan } from './layoutsFormat';
 /** The connection id a local shell carries, as `Workspace.localSession` mints it. */
 const LOCAL = 'local';
 
+/** A Quick SSH session's connection id, as `Workspace` mints it: `quick-<session>`. */
+const QUICK = 'quick-';
+
+/**
+ * How a plan that will be WRITTEN differs from one that is opened straight away.
+ *
+ * A duplicate opens at once and passes none of this. A saved layout is read later, maybe on
+ * another computer, so two things it says have to hold up on their own.
+ */
+export interface PlanOptions {
+  /**
+   * The machine a pane names, from its connection: the library's name for it, or
+   * `undefined` for a pane no layout can name. A session's `connectionName` is its pane
+   * header, which a layout may have set to something else ("api" on `web-01`), and a Quick
+   * SSH session is not in the library at all.
+   */
+  machineOf?: (connectionId: string, connectionName: string) => string | undefined;
+  /**
+   * Carry a terminal's header as the pane's `name`, when it is not the one the pane would
+   * get anyway: the machine's own name, or the shell's `Local Terminal (…)`.
+   */
+  headers?: boolean;
+}
+
+/** The header a local shell gets when nothing names it (`Workspace.localSession`). */
+const DEFAULT_LOCAL_HEADER = /^Local Terminal \(.*\)$/;
+
 /**
  * What one live pane asks for, as a plan pane.
  *
@@ -49,14 +77,18 @@ const LOCAL = 'local';
  * being duplicated; replaying it would re-run a deploy, a `rm`, or whatever the preset
  * was, which is not what copying an arrangement means.
  */
-function paneFor(leaf: LeafPaneNode): LayoutPane {
+function paneFor(leaf: LeafPaneNode, options: PlanOptions = {}): LayoutPane {
+  const machineOf = (id: string, name: string): string | undefined =>
+    (options.machineOf ? options.machineOf(id, name) : name)?.trim() || undefined;
   // A files pane is planned as one: the same side, where it was asked to open.
   if (leaf.type === 'files') {
     const side = leaf.side;
+    const machine =
+      side.kind === 'remote' ? machineOf(side.connectionId, side.connectionName) : undefined;
     return {
       kind: 'files',
       command: '',
-      ...(side.kind === 'remote' ? { machine: side.connectionName.trim() } : {}),
+      ...(machine ? { machine } : {}),
       ...(side.kind === 'pick' ? { pick: true } : {}),
       ...(leaf.startPath ? { path: leaf.startPath } : {}),
     };
@@ -65,8 +97,27 @@ function paneFor(leaf: LeafPaneNode): LayoutPane {
     'session' in leaf
       ? { id: leaf.session.connectionId, name: leaf.session.connectionName }
       : { id: LOCAL, name: '' };
-  const machine = connection.id === LOCAL ? undefined : connection.name.trim();
-  return machine ? { machine, command: '' } : { command: '' };
+  const machine = connection.id === LOCAL ? undefined : machineOf(connection.id, connection.name);
+  const header = connection.name.trim();
+  const named =
+    options.headers &&
+    header &&
+    !connection.id.startsWith(QUICK) &&
+    header !== machine &&
+    !(connection.id === LOCAL && DEFAULT_LOCAL_HEADER.test(header));
+  return {
+    ...(machine ? { machine } : {}),
+    command: '',
+    ...(named ? { name: header } : {}),
+  };
+}
+
+/**
+ * Is this a Quick SSH session? Its host is not in the library, so a written layout cannot
+ * name it: a caller's `machineOf` answers `undefined`, and the pane is a plain shell.
+ */
+export function isQuickConnection(connectionId: string): boolean {
+  return connectionId.startsWith(QUICK);
 }
 
 /**
@@ -90,8 +141,12 @@ function firstLeaf(node: AnyPaneNode): LeafPaneNode {
  * Pure: no DOM, no sessions opened, no ids minted. Hand the result to the same opener a
  * layout uses.
  */
-export function planFromTree(tree: AnyPaneNode, tabName: string | null): TabPlan {
-  const panes: LayoutPane[] = [paneFor(firstLeaf(tree))];
+export function planFromTree(
+  tree: AnyPaneNode,
+  tabName: string | null,
+  options?: PlanOptions,
+): TabPlan {
+  const panes: LayoutPane[] = [paneFor(firstLeaf(tree), options)];
   const steps: SplitStep[] = [];
 
   /** `node`'s area is currently held by `panes[anchor]`. */
@@ -102,7 +157,7 @@ export function planFromTree(tree: AnyPaneNode, tabName: string | null): TabPlan
     // which — the two are symmetric — so this picks one consistently and the geometry
     // comes out the same either way.
     const added = panes.length;
-    panes.push(paneFor(firstLeaf(node.children[1])));
+    panes.push(paneFor(firstLeaf(node.children[1]), options));
     steps.push({
       pane: added,
       anchor,

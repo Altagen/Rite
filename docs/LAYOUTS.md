@@ -30,6 +30,10 @@ presets**. Layouts are on the **Layouts** button beside the tabs — which also 
 in the middle of an empty workspace, since a layout opens its own tabs — in **Settings
 ▸ Layouts**, or they open themselves at startup.
 
+The palette (`Ctrl+Shift+Space`) opens them too: type `layout` or a layout's name. **Launch
+a layout** narrows the palette to the layouts; it ships without a chord, and **Settings ▸
+Keyboard** can give it one.
+
 **Settings ▸ Layouts** leads with a card per layout: what it opens, in which tab, on
 which machine, resolved against the library you actually have. Editing the file is the
 button underneath.
@@ -170,6 +174,27 @@ no local side, it opens waiting for a source. Duplicating a tab keeps its files 
 A `machine` is resolved against the library of the vault or server you are in. It
 needs that vault **open**: your machines are encrypted, and a locked vault has no
 names to match against.
+
+## Saving what is on screen
+
+**Save the arrangement as a layout** — in the palette and at the foot of the Layouts menu —
+writes the current tab, or every tab, into the document as one more layout, after
+everything already there. It goes where the editor saves: the file on this computer, or
+the account's sealed copy, whichever this computer reads.
+
+What is written:
+
+- every cut, as `split` and `size` (whole percentages), and `of` where a pane is cut out
+  of one other than the previous. A pane `of` points at gets a `name`: its header, else
+  its machine, else `shell` or `files`, numbered if two would collide. Relaunched, that
+  name is its header;
+- each machine by its library name, and a header a layout had given it as `name`;
+- with several tabs, a `tab` per tab; one tab opens under the layout's name.
+
+Not written: what a pane typed or ran, its scrollback, or its directory. A **Quick SSH**
+pane is not in the library, so it is saved as a plain shell on this computer, and the
+dialog says so. A files pane still waiting for its source opens at home. A document that
+does not parse is not written to: fix it first.
 
 ## Arranging the panes
 
@@ -407,6 +432,9 @@ including a `split` that is not one of the four words, a `size` outside 10–90 
 Every pane's header carries its actions. The palette (`Ctrl+Shift+Space`) runs them by
 name, `Ctrl+Shift+?` lists every chord, and **Settings ▸ Keyboard** changes any of them.
 On a Mac, `Ctrl` reads `Cmd`.
+
+The palette also types a snippet into the focused pane, as the library's **Run** does: type
+`snippet` or its name. With no pane focused, snippets are not listed.
 
 | Action | Chord | What it does |
 | --- | --- | --- |

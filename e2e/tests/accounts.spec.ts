@@ -60,16 +60,11 @@ async function openAdmin(page: Page): Promise<void> {
 /**
  * Leave the console the way a user does.
  *
- * It used to carry a ✕, and five tests clicked it. The console now takes the same bar as
- * every other overlay page, so the way back is the nav's named first entry — scoped to the
- * overlay's own header, because the workspace's bar is still mounted behind it and every
- * header locator would match twice.
+ * It used to carry a ✕, and five tests clicked it. The console is a page under the app bar
+ * now, like every other, so the way back is the nav's named first entry.
  */
 async function closeAdmin(page: Page): Promise<void> {
-  await page
-    .locator('.fixed.inset-0.z-50 > header.m-appbar')
-    .getByRole('button', { name: 'Terminals', exact: true })
-    .click();
+  await page.getByTestId('app-bar').getByRole('button', { name: 'Terminals', exact: true }).click();
 }
 
 /** Open the admin console and switch to the Users panel (left-nav). */
@@ -222,6 +217,9 @@ test('an instance shell waits for its switch: hidden and refused while off', asy
   expect(await off.text()).toContain('allow_instance_shell');
   await expect(page.getByRole('button', { name: 'Terminal', exact: true })).toHaveCount(0);
   await expect(page.getByTestId('tab-new-terminal')).toHaveCount(0);
+  // The empty work area says so, instead of the screen that invites opening one.
+  await expect(page.getByTestId('server-shell-off')).toBeVisible();
+  await expect(page.getByTestId('terminals-unavailable')).toBeVisible();
 
   await openAdmin(page);
   await page.getByRole('button', { name: 'Instance', exact: true }).click();
@@ -233,6 +231,8 @@ test('an instance shell waits for its switch: hidden and refused while off', asy
 
   const terminal = page.getByRole('button', { name: 'Terminal', exact: true });
   await expect(terminal).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('server-shell-off')).toHaveCount(0);
+  await expect(page.getByTestId('terminals-empty')).toBeVisible();
   const [created] = await Promise.all([
     page.waitForResponse(
       (r) => r.url().endsWith('/api/terminal/local') && r.request().method() === 'POST',
@@ -1264,21 +1264,19 @@ test('the probing cards refresh on their own, never faster than the client floor
 });
 
 /**
- * An overlay page carries the nav, and the nav is also the way back.
+ * One app bar, by rights, not by page — and the nav in it is the way back.
  *
- * Teams, Collections and the console are pages you travel between, and an overlay's bar
- * used to hold a ✕ and the identity pastille and nothing else: every hop was Close, then
- * find the button you had just left. The bar is the emptiest one in the app, so the nav
- * rides along — and its first entry, "Terminals", replaced the ✕ rather than joining it.
- * A nav of four destinations says where you are going; a Close only says "not here".
+ * Teams, Collections, the console and the notifications are pages drawn UNDER the
+ * workspace's bar. Each used to cover it with a bar of its own holding the nav, the bell and
+ * the pastille, so Files, Quick SSH and Agents vanished on every hop and the bar changed
+ * under the cursor. The bar's buttons follow the person's rights and the server's switches,
+ * never the page: same buttons, same order, everywhere.
  *
- * The nav is written once (`components/accountsNav.tsx`) and rides every overlay bar, so
- * this is the only place it can be asked what it offers. The prototype's own copy of the
- * list (`design/mock/full-data.js`) was held to these rules too, until the drawing stopped
- * agreeing with the product: it kept the console out of the nav, which is not what the
- * shell shipped — `closeAdmin` above leaves the console BY the nav's first entry.
+ * The nav's first entry, "Terminals", replaced the ✕ the pages used to carry. A nav of four
+ * destinations says where you are going; a Close only says "not here". The nav is written
+ * once (`components/accountsNav.tsx`), so this is the place it is asked what it offers.
  */
-test('an overlay page carries the nav, which is also the way back', async ({ page }) => {
+test('one app bar, the same on every page, and the nav is the way back', async ({ page }) => {
   // Wide enough that OverflowNav keeps the entries inline: this test is about what the
   // bar offers, not about when it folds into "⋯".
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -1301,49 +1299,63 @@ test('an overlay page carries the nav, which is also the way back', async ({ pag
   }
   await expectWorkspace(page);
 
-  // The workspace's own bar names it too, marked as the page you are on. With the
+  const bar = page.getByTestId('app-bar');
+  const pageLayer = page.getByTestId('app-page');
+  // What the bar offers, in order: each visible button by its title or its text.
+  const buttons = () =>
+    bar
+      .locator('button:visible')
+      .evaluateAll((els) =>
+        els.map((el) => (el.getAttribute('title') || el.textContent || '').trim()),
+      );
+
+  // The workspace's bar names its page too, marked as the page you are on. With the
   // instance's shell off there is no Terminal button to say where you are, and an entry
   // that vanished on its own page would leave the workspace the one page the nav skips.
-  const home = page.locator('header.m-appbar [aria-current="page"]');
-  await expect(home).toHaveCount(1);
-  await expect(home).toHaveText(/Terminals/);
-  await expect(home).toHaveClass(/nav-on/);
-
-  // The overlay's own bar, not the workspace's behind it.
-  const bar = page.locator('.fixed.inset-0.z-50 > header.m-appbar');
-  await page.getByRole('button', { name: 'Collections', exact: true }).click();
-  await expect(bar).toHaveCount(1);
-
-  // The page you are on is marked, and goes nowhere. Dropping the entry instead would
-  // shift the other two under the cursor on every hop.
   const here = bar.locator('[aria-current="page"]');
   await expect(here).toHaveCount(1);
-  await expect(here).toHaveText(/Collections/);
+  await expect(here).toHaveText(/Terminals/);
   await expect(here).toHaveClass(/nav-on/);
-  // Marked, and it looks it: `navigate()` already no-ops on the path you are on, so the
-  // cursor is the part a reader can see.
-  await expect(here).toHaveCSS('cursor', 'default');
+  const onWorkspace = await buttons();
+  expect(onWorkspace).toContain(await bar.getByTestId('toolbar-files').getAttribute('title'));
 
-  // One hop, no Close in between — the whole point.
-  await bar.getByRole('button', { name: 'Teams', exact: true }).click();
-  await expect(
-    page.locator('.fixed.inset-0.z-50 > header.m-appbar [aria-current="page"]'),
-  ).toHaveText(/Teams/);
-  // …and the admin console is reachable from here too, by the name this shell gives it.
-  await expect(bar.getByRole('button', { name: /^(Admin|Organization)$/ })).toHaveCount(1);
+  // One bar on every page: the same buttons in the same order, only the mark moves.
+  for (const [entry, mark] of [
+    ['Collections', /Collections/],
+    ['Teams', /Teams/],
+    ['Admin', /Admin/],
+  ] as const) {
+    await bar.getByRole('button', { name: entry, exact: true }).click();
+    await expect(pageLayer).toHaveCount(1);
+    await expect(page.getByTestId('app-bar')).toHaveCount(1);
+    await expect(here).toHaveText(mark);
+    await expect(here).toHaveClass(/nav-on/);
+    // Marked, and it looks it: `navigate()` already no-ops on the path you are on, so the
+    // cursor is the part a reader can see.
+    await expect(here).toHaveCSS('cursor', 'default');
+    expect(await buttons(), `the bar on ${entry} is the workspace's bar`).toEqual(onWorkspace);
+  }
 
-  // No ✕ any more: the nav's first entry IS the way back, and it is named. A Close beside
-  // it would be a second answer to a question already answered.
+  // No ✕: the nav's first entry IS the way back, and it is named.
   await expect(bar.getByRole('button', { name: /^close$/i })).toHaveCount(0);
   await bar.getByRole('button', { name: 'Terminals', exact: true }).click();
-  await expect(page.locator('.fixed.inset-0.z-50 > header.m-appbar')).toHaveCount(0);
+  await expect(pageLayer).toHaveCount(0);
   await expectWorkspace(page);
 
   // Esc still closes, because a mode you open over the app should close that way.
-  await page.getByRole('button', { name: 'Collections', exact: true }).click();
-  await expect(page.locator('.fixed.inset-0.z-50 > header.m-appbar')).toHaveCount(1);
+  await bar.getByRole('button', { name: 'Collections', exact: true }).click();
+  await expect(pageLayer).toHaveCount(1);
   await page.keyboard.press('Escape');
-  await expect(page.locator('.fixed.inset-0.z-50 > header.m-appbar')).toHaveCount(0);
+  await expect(pageLayer).toHaveCount(0);
+
+  // A workspace button pressed from a page goes back to the workspace and does what it says:
+  // Files from Collections lands on the files view, not under the page.
+  await bar.getByRole('button', { name: 'Collections', exact: true }).click();
+  await expect(pageLayer).toHaveCount(1);
+  await bar.getByTestId('toolbar-files').click();
+  await expect(pageLayer).toHaveCount(0);
+  await expect(here).toHaveText(/Terminals/);
+  await expect(page.getByTestId('files-pane').first()).toBeVisible();
 });
 /**
  * A COLLECTION'S OWN WORDS, DECLARED ON A SERVER — which had no write path at all.
@@ -1411,7 +1423,7 @@ test('a collection declares its own words on a server, and the server cannot rea
 /**
  * THE CONSOLE ENTRY IS A ROLE GATE, not decoration.
  *
- * The nav is written once (`components/accountsNav.tsx`) and rides every overlay bar, so
+ * The nav is written once (`components/accountsNav.tsx`) and rides the one app bar, so
  * the entry that leads to instance-wide settings is offered by the same list as Teams and
  * Collections — one `canManage` away from being offered to everybody. The server refuses a
  * plain user's admin calls either way (`e2e/rbac-hierarchy-check.mjs`), which is what makes
@@ -1423,8 +1435,8 @@ test('a plain user is offered the pages and not the console', async ({ page }) =
   await signInCarol(page);
   await page.getByRole('button', { name: 'Collections', exact: true }).click();
 
-  const bar = page.locator('.fixed.inset-0.z-50 > header.m-appbar');
-  await expect(bar).toHaveCount(1);
+  const bar = page.getByTestId('app-bar');
+  await expect(page.getByTestId('app-page')).toHaveCount(1);
   // The pages she can travel between are there, so this is not a nav that failed to render.
   await expect(bar.getByRole('button', { name: 'Collections', exact: true })).toHaveCount(1);
   await expect(bar.getByRole('button', { name: 'Terminals', exact: true })).toHaveCount(1);
@@ -1602,9 +1614,7 @@ test('an instance can hand the shell choice to its members, and take it back', a
   await expect(page.getByTestId('instance-shell-choice')).toHaveAttribute('aria-checked', 'true');
 
   // The member picks — the same person here, but it is the member's surface that changes.
-  // Out of the console first: it is an overlay over the workspace, so until it closes
-  // both headers are on the page and every header locator matches twice. The console
-  // carries the shared nav now, so the way back is its named entry, not a ✕.
+  // Out of the console first, by the app bar's named way back, not a ✕.
   await closeAdmin(page);
   await page.reload();
   await expectWorkspace(page);

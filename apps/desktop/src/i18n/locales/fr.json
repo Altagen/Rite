@@ -253,6 +253,9 @@
     "systemShellDesc": "Où tourne cette interface.",
     "systemShellDesktop": "fenêtre desktop",
     "systemShellBrowser": "navigateur",
+    "compatibleRendering": "Rendu compatible",
+    "compatibleRenderingDesc": "Dessine sans le rendu DMA-BUF, pour une fenêtre qui cesse de se redessiner sur certains écrans. Appliqué au prochain lancement.",
+    "compatibleRenderingFromEnv": "Fixé par WEBKIT_DISABLE_DMABUF_RENDERER dans l’environnement.",
     "systemApi": "API",
     "systemApiDesc": "Version du protocole, et le plus ancien client accepté.",
     "pwNoMatch": "Les nouveaux mots de passe ne correspondent pas.",
@@ -714,6 +717,16 @@
           "label": "Snippets",
           "description": "La bibliothèque de snippets, pour le panneau actif."
         }
+      },
+      "layouts": {
+        "launch": {
+          "label": "Ouvrir une disposition",
+          "description": "La palette, réduite aux dispositions."
+        },
+        "saveCurrent": {
+          "label": "Enregistrer l’agencement comme disposition",
+          "description": "L’onglet actif, ou tous les onglets, comme une disposition de plus."
+        }
       }
     },
     "fixed": {
@@ -764,7 +777,15 @@
     "lastWritten": "Dernier enregistrement {when}.",
     "lastWriteWins": "Une seule copie par compte. Si deux postes enregistrent, le second gagne, sans fusion.",
     "open": "Ouvrir les dispositions…",
-    "saveAccount": "Enregistrer"
+    "saveAccount": "Enregistrer",
+    "saveAs": "Enregistrer l’agencement comme disposition…",
+    "saveTitle": "Enregistrer comme disposition",
+    "saveEveryTab": "Tous les onglets ({count})",
+    "saveQuick": "Panneaux Quick SSH : enregistrés comme shells simples (absents de la bibliothèque).",
+    "saveToFile": "Écrit dans {path}.",
+    "saveToAccount": "Écrit dans la copie du compte.",
+    "savedAs": "Disposition enregistrée : {name}",
+    "saveFailed": "Disposition non enregistrée : {error}"
   },
   "auth": {
     "expired": "Session expirée.",
@@ -1250,7 +1271,6 @@
     "personalSpace": "Espace privé — un seul compte. Ni partageable ni supprimable ; il existe toujours.",
     "labelPersonal": "Libellé de l’espace personnel.",
     "discover": "Découvrir",
-    "instance": "Instance du serveur",
     "new": "Nouvelle",
     "personal": "Personnel",
     "rename": "Renommer",
@@ -1527,7 +1547,6 @@
     "requestAccess": "Demander l’accès",
     "discoveryNote": "Les noms ici servent à la découverte, pas au secret.",
     "leave": "Quitter",
-    "serverInstance": "Instance du serveur",
     "errAction": "L’action a échoué",
     "leaveWhy": "Retire de la liste et cesse d’afficher les collections proposées ici. Les collections déjà rejointes ne changent pas.",
     "lastManager": "Dernier responsable — promouvoir quelqu’un avant de partir.",
@@ -1542,6 +1561,8 @@
   },
   "tm": {
     "noSessions": "Aucune session de terminal active",
+    "noTerminalHere": "Aucun terminal disponible",
+    "serverShellOff": "Shell sur ce serveur : désactivé",
     "doubleClickHint": "Double-clic sur une connexion pour ouvrir un terminal",
     "notInstalled": "Non installé",
     "dropToMerge": "Déposer pour fusionner dans cet onglet",
@@ -1739,7 +1760,6 @@
     "request": "demande d’accès",
     "dismiss": "Ignorer",
     "grant": "Accorder",
-    "instance": "Instance du serveur",
     "nothing": "Rien en attente",
     "pending": "{count} en attente",
     "caughtUp": "Rien en attente",
@@ -1897,7 +1917,10 @@
   },
   "palette": {
     "placeholder": "Commande ou machine",
-    "empty": "Aucun résultat."
+    "empty": "Aucun résultat.",
+    "layout": "Disposition : {name}",
+    "snippet": "Snippet : {name}",
+    "layoutsPlaceholder": "Disposition"
   },
   "cheatsheet": {
     "title": "Raccourcis clavier",

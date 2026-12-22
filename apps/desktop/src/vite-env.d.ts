@@ -27,6 +27,14 @@ interface RiteNativeVault {
   icon?: string;
 }
 
+/** Compatible rendering as the Linux desktop shell started (`utils/rendering`). */
+interface RiteRendering {
+  /** The DMA-BUF renderer is off for this run. */
+  active: boolean;
+  /** The environment set WEBKIT_DISABLE_DMABUF_RENDERER, so the setting is not read. */
+  fromEnv: boolean;
+}
+
 interface Window {
   /**
    * Bearer token injected by the desktop shell (wry) so the frontend can
@@ -51,6 +59,8 @@ interface Window {
    * Read and written through `utils/deviceStore`, never directly.
    */
   __RITE_DEVICE__?: Record<string, unknown>;
+  /** Present only in the Linux desktop shell, where compatible rendering is offered. */
+  __RITE_RENDERING__?: RiteRendering;
 }
 
 declare module '*.png' {

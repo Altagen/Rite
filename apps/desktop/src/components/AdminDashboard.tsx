@@ -6,7 +6,7 @@
  * Overview and Collections are new. Admin-role gating is the caller's.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { askConfirm } from '../utils/confirmPrompt';
 import { useTranslation } from '../i18n/i18n';
 import { useServerSession } from '../store/serverSessionStore';
@@ -113,11 +113,14 @@ function IconTicket() {
   );
 }
 
-export function AdminDashboard({ hideBack = false }: { hideBack?: boolean } = {}) {
+/**
+ * `standalone` is the admin-only deployment (`serveWebui: false`): no workspace, so no app
+ * bar to sit under, and the console draws a bar of its own (`OverlayHeaderControls`).
+ * Otherwise it is a page under the workspace's one bar, like Teams and Collections.
+ */
+export function AdminDashboard({ standalone = false }: { standalone?: boolean } = {}) {
   const { t } = useTranslation();
   const { mode, user } = useServerSession();
-  // The header, for OverflowNav's fit measurement (see OverlayHeaderControls).
-  const appbarRef = useRef<HTMLElement>(null);
   const role = (user?.role ?? 'user') as Role;
   const native = isNativeShell();
   // Instance master switch (admin → Instance): with invitations off, hide the tab entirely —
@@ -145,33 +148,43 @@ export function AdminDashboard({ hideBack = false }: { hideBack?: boolean } = {}
   // turns invitations off while it's open via a live policy push) we fall back without an effect.
   const activeSec = nav.some((n) => n.id === sec) ? sec : (nav[0]?.id ?? 'teams');
 
-  // Esc and the way back are the shared bar's now (OverlayHeaderControls), so the console
-  // behaves like every other overlay page. `hideBack` is the admin-only deployment: nothing
-  // sits behind the console, so Esc must not navigate into it.
+  // Esc and the way back are the app bar's (AccountsShell), so the console behaves like
+  // every other page. Standalone, nothing sits behind it, so Esc does nothing.
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-background text-foreground">
-      {/* Top bar — a distinct admin surface */}
-      <header ref={appbarRef} className="m-appbar m-appbar-fit">
-        <div className="m-brand flex items-center gap-2.5">
-          <img src={riteLogo} alt="Rite" className="h-[26px] rounded-[7px]" />
-          <span className="rounded-md border border-primary/40 px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-primary">
-            {label}
-          </span>
-        </div>
-        {mode?.instanceName && (
-          <span className="m-chip" title={t('admin.instanceTitle')}>
-            <span className="m-dot" />
-            {mode.instanceName}
-          </span>
-        )}
-        <span className="m-spacer" />
-        <OverlayHeaderControls appbarRef={appbarRef} escapes={!hideBack} />
-      </header>
+    <div
+      className={
+        standalone
+          ? 'fixed inset-0 z-50 flex flex-col bg-background text-foreground'
+          : 'flex min-h-0 flex-1 flex-col'
+      }
+    >
+      {standalone && (
+        <header className="m-appbar m-appbar-fit">
+          <div className="m-brand flex items-center gap-2.5">
+            <img src={riteLogo} alt="Rite" className="h-[26px] rounded-[7px]" />
+          </div>
+          {mode?.instanceName && (
+            <span className="m-chip" title={t('admin.instanceTitle')}>
+              <span className="m-dot" />
+              {mode.instanceName}
+            </span>
+          )}
+          <span className="m-spacer" />
+          <OverlayHeaderControls />
+        </header>
+      )}
 
       <div className="flex min-h-0 flex-1">
-        {/* Left nav */}
+        {/* Left nav, headed by the console's badge: the app bar is the workspace's, so the
+            mark that says "this is the organisation's side" lives with the console's rail. */}
         <nav className="flex w-[220px] flex-shrink-0 flex-col gap-0.5 border-r border-border bg-input p-2.5">
+          <span
+            className="mb-1.5 self-start rounded-md border border-primary/40 px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-primary"
+            data-testid="admin-badge"
+          >
+            {label}
+          </span>
           {nav.map((n) => (
             <button
               key={n.id}

@@ -324,3 +324,56 @@ test('with no support, the device library stays readable, read-only, and is not 
   // Not moved, so a later client with a vault still finds it.
   expect(await page.evaluate(() => localStorage.getItem('rite-snippets'))).toContain('kept');
 });
+
+test('a snippet is a palette row, typed into the focused pane like Run', async ({
+  page,
+  request,
+}) => {
+  await request.put('/api/snippets', {
+    data: {
+      value: JSON.stringify({
+        version: 1,
+        snippets: [
+          { id: 'pal1', name: 'two-lines', command: 'echo RITE_SNIP_ONE\necho RITE_SNIP_TWO' },
+        ],
+      }),
+    },
+  });
+  await page.goto('/');
+  await expect(page.getByTestId('sidebar')).toBeVisible({ timeout: 15_000 });
+
+  await page.getByRole('button', { name: 'Terminal', exact: true }).click();
+  await expect(page.locator('.xterm-screen').first()).toBeVisible({ timeout: 15_000 });
+  await page.locator('.xterm-screen').first().click();
+
+  // Only with a query, as machines: an empty palette is the command menu.
+  await page.keyboard.press('Control+Shift+Space');
+  await expect(page.locator('[data-snippet]')).toHaveCount(0);
+  await page.getByTestId('palette-input').fill('snippet two');
+  await expect(page.getByTestId('palette-row')).toHaveCount(1);
+  await expect(page.getByTestId('palette-row').first()).toHaveAttribute(
+    'data-snippet',
+    'two-lines',
+  );
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('command-palette')).toHaveCount(0);
+
+  // Both lines ran, one after the other, in the focused pane.
+  for (const marker of ['RITE_SNIP_ONE', 'RITE_SNIP_TWO']) {
+    await expect(page.locator('.xterm-rows').filter({ hasText: marker })).toHaveCount(1, {
+      timeout: 15_000,
+    });
+  }
+
+  // No pane left: nothing to type into, so no snippet row — absent, as Run is from the
+  // library. After a run, so the library is known to be loaded.
+  await page.locator('.xterm-screen').first().click();
+  await page.keyboard.press('Control+Shift+W');
+  await expect(page.locator('.xterm-screen')).toHaveCount(0, { timeout: 15_000 });
+  await page.keyboard.press('Control+Shift+Space');
+  await page.getByTestId('palette-input').fill('snippet');
+  await expect(page.getByTestId('palette-input')).toHaveValue('snippet');
+  await expect(page.locator('[data-snippet]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await reset(request);
+});

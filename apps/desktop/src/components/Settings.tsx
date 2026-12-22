@@ -52,6 +52,11 @@ import { useServerSession, quickSshAllowed, serverShellChoices } from '../store/
 import { useFocusMode } from '../store/focusMode';
 import { useAutoReconnect } from '../store/autoReconnect';
 import { isNativeShell } from '../utils/nativeShell';
+import {
+  compatibleRenderingSaved,
+  renderingState,
+  saveCompatibleRendering,
+} from '../utils/rendering';
 import { instanceChoosesShell, shellControls } from '../utils/localShellSource';
 import { newTabCwdApplies } from '../utils/newTabCwd';
 import { probeVerdict } from '../utils/dashboardProbes';
@@ -189,6 +194,9 @@ export function Settings({ onClose, connections, libraryReadable }: SettingsProp
   const { t, locale, setLocale } = useTranslation();
   const { settings, fetchSettings, updateSettings } = useSettingsStore();
   const native = isNativeShell();
+  // Injected by the Linux desktop shell only: elsewhere the switch is not shown.
+  const rendering = renderingState();
+  const [compatRendering, setCompatRendering] = useState(compatibleRenderingSaved);
   const focusAutoCollapse = useFocusMode((s) => s.autoCollapse);
   const setFocusAutoCollapse = useFocusMode((s) => s.setAutoCollapse);
   const autoReconnect = useAutoReconnect((s) => s.enabled);
@@ -1256,6 +1264,26 @@ export function Settings({ onClose, connections, libraryReadable }: SettingsProp
                   {native ? t('settings.systemShellDesktop') : t('settings.systemShellBrowser')}
                 </code>
               </SettingsRow>
+              {/* Read by the shell at start, before any window: the description says a
+                  change waits for the next launch. A variable set in the environment
+                  wins, and the switch then shows that and stays put. */}
+              {rendering && (
+                <SettingsToggle
+                  title={t('settings.compatibleRendering')}
+                  hint={
+                    rendering.fromEnv
+                      ? t('settings.compatibleRenderingFromEnv')
+                      : t('settings.compatibleRenderingDesc')
+                  }
+                  checked={rendering.fromEnv ? rendering.active : compatRendering}
+                  disabled={rendering.fromEnv}
+                  onChange={(next) => {
+                    saveCompatibleRendering(next);
+                    setCompatRendering(next);
+                  }}
+                  testId="compatible-rendering"
+                />
+              )}
               <SettingsRow title={t('settings.systemApi')} hint={t('settings.systemApiDesc')}>
                 <code className="font-mono text-sm text-muted-foreground" data-testid="system-api">
                   {build ? `v${build.apiVersion} · min ${build.minClient}` : '…'}

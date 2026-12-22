@@ -15,6 +15,13 @@
  */
 import assert from 'node:assert/strict';
 import { planFromTree } from '../apps/desktop/src/store/tabPlan.ts';
+import {
+  appendLayout,
+  formatLayoutFile,
+  layoutFromPlans,
+  parseLayoutFile,
+  planLayout,
+} from '../apps/desktop/src/store/layoutsFormat.ts';
 
 let failed = 0;
 const check = (name, fn) => {
@@ -223,6 +230,203 @@ check('a pane still waiting for its source is copied waiting', () => {
   assert.deepEqual(planFromTree(files({ kind: 'pick' }), null).panes, [
     { kind: 'files', command: '', pick: true },
   ]);
+});
+
+console.log('\nsaved as a layout (PlanOptions, layoutFromPlans):');
+
+/** What a save passes: the library's names by id, nothing for a Quick SSH session. */
+const library = { c1: 'web-01', c2: 'db-01' };
+const saving = {
+  machineOf: (id, header) => (id.startsWith('quick-') ? undefined : (library[id] ?? header)),
+  headers: true,
+};
+const on = (id, header) => ({
+  id: `p${++next}`,
+  type: 'terminal',
+  session: { id: `s${next}`, connectionId: id, connectionName: header },
+});
+
+check('a machine is named as the library names it, not by its header', () => {
+  // A layout pane `name = "api"` on web-01 has the header "api": saving it as machine
+  // "api" would relaunch as "not in the library".
+  assert.deepEqual(planFromTree(on('c1', 'api'), null, saving).panes, [
+    { machine: 'web-01', command: '', name: 'api' },
+  ]);
+});
+
+check('a header that is the default is not carried', () => {
+  assert.deepEqual(planFromTree(on('c1', 'web-01'), null, saving).panes, [
+    { machine: 'web-01', command: '' },
+  ]);
+  assert.deepEqual(planFromTree(on('local', 'Local Terminal (zsh)'), null, saving).panes, [
+    { command: '' },
+  ]);
+  assert.deepEqual(planFromTree(on('local', 'logs'), null, saving).panes, [
+    { command: '', name: 'logs' },
+  ]);
+});
+
+check('a Quick SSH pane is written as a plain shell, its header dropped', () => {
+  assert.deepEqual(planFromTree(on('quick-s9', '⚡ Quick SSH'), null, saving).panes, [
+    { command: '' },
+  ]);
+});
+
+check('the typed command is never written', () => {
+  const node = on('c2', 'db-01');
+  node.session.initialCommand = 'psql -c "drop table x"';
+  const layout = layoutFromPlans('x', [planFromTree(node, null, saving)]);
+  assert.equal(formatLayoutFile([layout]).includes('psql'), false);
+});
+
+/** Tree → plan → layout → text → parse → plan: what a relaunch would open. */
+const relaunch = (trees, name = 'saved') => {
+  const plans = trees.map(([tab, tree]) => planFromTree(tree, tab, saving));
+  const text = formatLayoutFile([layoutFromPlans(name, plans)]);
+  const parsed = parseLayoutFile(text);
+  assert.equal(parsed.error, null, `${parsed.error?.message}\n${text}`);
+  assert.equal(parsed.layouts.length, 1);
+  return { plans, again: planLayout(parsed.layouts[0]), text };
+};
+
+/** The same cuts, the same targets: names and ids aside, the plan that would open. */
+const shape = (plan) => ({
+  panes: plan.panes.map((p) => [p.kind ?? 'terminal', p.machine ?? null]),
+  steps: plan.steps.map((s) => [s.pane, s.anchor, s.direction, s.before, s.ratio.toFixed(2)]),
+});
+
+check('a nested arrangement relaunches to the same cuts', () => {
+  // (a / b) | c — the second cut anchors to pane 0, not to the previous pane: only `of`
+  // can say that, so the anchor is named.
+  const tree = split(
+    'horizontal',
+    0.3,
+    split('vertical', 0.4, on('c1', 'web-01'), on('local', 'Local Terminal (zsh)')),
+    on('c2', 'db-01'),
+  );
+  const { plans, again, text } = relaunch([['work', tree]]);
+  assert.equal(again.length, 1);
+  assert.deepEqual(shape(again[0]), shape(plans[0]));
+  assert.match(text, /of = "web-01"/);
+  assert.match(text, /size = "70%"/);
+});
+
+check('the four-level tree keeps every cut', () => {
+  const tree = split(
+    'horizontal',
+    0.5,
+    split(
+      'vertical',
+      0.3,
+      on('local', 'Local Terminal (zsh)'),
+      split('horizontal', 0.7, on('local', 'Local Terminal (zsh)'), on('c1', 'web-01')),
+    ),
+    split('vertical', 0.5, on('local', 'Local Terminal (zsh)'), on('c1', 'web-01')),
+  );
+  const { plans, again } = relaunch([[null, tree]]);
+  assert.deepEqual(shape(again[0]), shape(plans[0]));
+});
+
+check('a share is a whole percentage inside 10–90', () => {
+  const { text } = relaunch([[null, split('vertical', 0.951, on('c1', 'a'), on('c2', 'b'))]]);
+  assert.match(text, /size = "10%"/);
+});
+
+check('a left or upper cut is written as one', () => {
+  const plan = {
+    tab: null,
+    panes: [{ command: '' }, { command: '' }, { command: '' }],
+    steps: [
+      { pane: 1, anchor: 0, direction: 'horizontal', before: true, ratio: 0.25 },
+      { pane: 2, anchor: 1, direction: 'vertical', before: true, ratio: 0.6 },
+    ],
+  };
+  const layout = layoutFromPlans('x', [plan]);
+  assert.deepEqual(
+    layout.panes.map((p) => [p.split, p.size]),
+    [
+      [undefined, undefined],
+      ['left', 0.25],
+      ['up', 0.6],
+    ],
+  );
+});
+
+check('every tab is its own tab, named apart', () => {
+  const { again, text } = relaunch([
+    ['work', split('horizontal', 0.5, on('c1', 'web-01'), on('c2', 'db-01'))],
+    ['work', on('local', 'Local Terminal (zsh)')],
+    [null, on('c2', 'db-01')],
+  ]);
+  assert.deepEqual(
+    again.map((p) => [p.tab, p.panes.length]),
+    [
+      ['work', 2],
+      ['work 2', 1],
+      ['Tab 3', 1],
+    ],
+  );
+  assert.equal((text.match(/tab = /g) ?? []).length, 3);
+});
+
+check('one tab is not named: it opens under the layout name', () => {
+  const { again, text } = relaunch([['work', on('c1', 'web-01')]]);
+  assert.equal(again[0].tab, null);
+  assert.equal(text.includes('tab ='), false);
+});
+
+check('two anchors on the same machine get distinct names', () => {
+  // web-01 | web-01, each then cut: both anchors would be "web-01".
+  const tree = split(
+    'horizontal',
+    0.5,
+    split('vertical', 0.5, on('c1', 'web-01'), on('local', 'Local Terminal (zsh)')),
+    split('vertical', 0.5, on('c1', 'web-01'), on('local', 'Local Terminal (zsh)')),
+  );
+  const { plans, again, text } = relaunch([[null, tree]]);
+  assert.deepEqual(shape(again[0]), shape(plans[0]));
+  assert.match(text, /name = "web-01"/);
+  assert.match(text, /name = "web-01 2"/);
+});
+
+check('appending leaves the document above it as typed', () => {
+  const doc = '# mine\n[[preset]]\nname = "Logs"\ncommand = "journalctl -f"\n\n';
+  const out = appendLayout(
+    doc,
+    layoutFromPlans('new', [planFromTree(on('c1', 'web-01'), null, saving)]),
+  );
+  assert.ok(
+    out.startsWith('# mine\n[[preset]]\nname = "Logs"\ncommand = "journalctl -f"\n\n[[layout]]'),
+  );
+  const parsed = parseLayoutFile(out);
+  assert.equal(parsed.error, null);
+  assert.deepEqual(
+    parsed.presets.map((p) => p.name),
+    ['Logs'],
+  );
+  assert.deepEqual(
+    parsed.layouts.map((l) => l.name),
+    ['new'],
+  );
+});
+
+check('an empty document keeps the presets it was showing', () => {
+  const keep = [{ id: 'sp-load', name: 'Load', command: 'top' }];
+  const out = appendLayout(
+    '',
+    layoutFromPlans('new', [planFromTree(on('c1', 'web-01'), null, saving)]),
+    keep,
+  );
+  const parsed = parseLayoutFile(out);
+  assert.equal(parsed.error, null);
+  assert.deepEqual(
+    parsed.presets.map((p) => p.name),
+    ['Load'],
+  );
+  assert.deepEqual(
+    parsed.layouts.map((l) => l.name),
+    ['new'],
+  );
 });
 
 console.log();

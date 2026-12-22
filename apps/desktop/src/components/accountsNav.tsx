@@ -1,22 +1,19 @@
 /**
- * The accounts nav: Teams / Collections / Organization, written once.
+ * The accounts nav: Terminals / Teams / Collections / Organization, written once.
  *
- * These are pages you travel between, and every surface carries the list — the
- * workspace's own bar and each overlay page's bar (`OverlayHeaderControls`). An
- * overlay used to hold Close and the identity pastille and nothing else, so going from
- * Collections to Teams meant Close, then finding the button you had just left. The bar
- * is the emptiest one in the app, so the nav costs nothing to carry, and Close stays
- * exactly where it was for the trip back to the terminals.
-
+ * These are pages you travel between, and they all sit under ONE bar, the workspace's:
+ * the pages are drawn under it (AccountsShell → Workspace's `page`), so the bar never
+ * changes under the cursor. Its buttons follow rights and the server's switches, never the
+ * page. Pages used to cover the workspace with a bar of their own, first holding Close and
+ * the identity pastille, later this nav too, and every hop lost Files, Quick SSH and Agents.
  *
- * Two surfaces are deliberately not here:
+ * The admin console's left rail also says Teams and Collections — the organisation's, not
+ * yours. Leaving the console by picking where to go was worth more than that ambiguity, so
+ * the console sits under this nav like the other pages.
  *
- * - the **admin console**, whose own left rail already says Teams and Collections —
- *   the organisation's, not yours. The same two words twice on one screen, meaning two
- *   different things, is worse than a Close.
- * - an **admin-only deployment** (`serveWebui: false`), where the console is the whole
- *   surface: there is no workspace and no /teams page to reach, so the nav would offer
- *   routes that render nothing.
+ * One surface is deliberately without it: an **admin-only deployment** (`serveWebui:
+ * false`), where the console is the whole surface: there is no workspace and no /teams page
+ * to reach, so the nav would offer routes that render nothing.
  */
 
 import { useRoutePath, navigate } from '../store/route';
@@ -40,9 +37,9 @@ export function useAccountsNav(): NavAction[] {
   const orgLabel = isNativeShell() || user.role === 'manager' ? t('anav.org') : t('anav.admin');
 
   const nav: NavAction[] = [
-    // The way back, NAMED. It replaces the ✕ the overlays used to carry: a nav of four
-    // destinations says where you are going, where a Close only says "not here". It is in
-    // the workspace's own bar too, marked as the page you are on, like every other entry:
+    // The way back, NAMED. It replaces the ✕ the pages used to carry: a nav of four
+    // destinations says where you are going, where a Close only says "not here". It is
+    // marked as the page you are on when the workspace shows, like every other entry:
     // the toolbar's Terminal button used to mark that page, and an instance whose shell is
     // turned off has none, which left the workspace the one page the nav did not name.
     {

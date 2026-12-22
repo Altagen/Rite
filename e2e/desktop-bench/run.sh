@@ -3,6 +3,7 @@
 #
 #   sh e2e/desktop-bench/run.sh probe            what the page offers
 #   sh e2e/desktop-bench/run.sh size accents     the scenarios
+#   RITE_BENCH_COMPAT=1 sh e2e/desktop-bench/run.sh render   with compatible rendering on
 #
 # WHY THIS EXISTS. Playwright drives Chromium, and the desktop client is WebKitGTK. The two
 # engines disagree about input: a dead-key accent arrives in Chromium as one `insertText`
@@ -63,6 +64,11 @@ mkdir -p "$BENCH/.home" "$BENCH/out"
   && cp -r "$RITE_BENCH_SEED_DATA/rite" "$BENCH/.home/.local/share/rite" \
   && rm -f "$BENCH/.home/.local/share/rite/rite.lock"
 
+# Compatible rendering switched on in this machine's preferences, as the Settings switch
+# writes it: the shell reads it at start (`render` compares the two).
+[ -n "${RITE_BENCH_COMPAT:-}" ] && mkdir -p "$BENCH/.home/.local/share/rite" \
+  && printf '{"rite.compatible-rendering":"true"}' > "$BENCH/.home/.local/share/rite/device.json"
+
 # The agent evaluates the driver's expressions, which the window's CSP refuses unless
 # RITE_E2E_ALLOW_EVAL=1 adds 'unsafe-eval' to it; the rest of the policy stands.
 # RITE_BENCH_NET=host shares the host's network, so the window reaches the SSH harness
@@ -85,5 +91,7 @@ exec podman run --rm ${RITE_BENCH_NET:+--network="$RITE_BENCH_NET"} \
   -e GTK_IM_MODULE=gtk-im-context-simple \
   -e SHELL="${RITE_BENCH_SHELL:-/usr/bin/bash}" \
   -e RITE_BENCH_PICK_SHELL="${RITE_BENCH_PICK_SHELL:-}" \
+  -e RITE_BENCH_COMPAT="${RITE_BENCH_COMPAT:-}" \
+  -e RITE_BENCH_REPS="${RITE_BENCH_REPS:-}" \
   "$IMAGE" \
   bash -lc 'export PATH="$HOME/bin:$PATH"; mkdir -p $XDG_DATA_HOME $XDG_CONFIG_HOME && python3 -I /bench.py '"$*"

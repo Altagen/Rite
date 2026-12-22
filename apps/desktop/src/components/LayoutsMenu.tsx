@@ -6,16 +6,18 @@
  * first shipped. That menu still offers them, because someone who learned the chevron
  * should not have to unlearn it; this is the obvious place, not the only one.
  *
- * The button hides itself when the file declares nothing: an empty dropdown beside
- * the tabs is a permanent invitation to find out it is empty. A file that does not
- * parse is the opposite — that is exactly when you want the button, so it stays and
- * says so.
+ * The button hides itself when it has nothing to offer: no layout declared and no tab
+ * that could be saved as one. An empty dropdown beside the tabs is a permanent invitation
+ * to find out it is empty. A tab on screen is something to offer, so the first layout
+ * can be saved from here and not only from the palette. A file that does not parse is
+ * exactly when the button is wanted, so it stays and says so.
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from '../i18n/i18n';
 import { useLayouts } from '../store/layouts';
+import { runCommand, useCommandRegistry } from '../shortcuts/registry';
 import { placeMenu } from '../utils/placeMenu';
 import { LayoutsModal } from './LayoutsModal';
 import type { Layout } from '../store/layoutsFormat';
@@ -33,6 +35,9 @@ interface Props {
 export function LayoutsMenu({ onApplyLayout, connections, libraryReadable }: Props) {
   const { t } = useTranslation();
   const { layouts, error, loaded, load } = useLayouts();
+  // Offered when the command can run — a tab on screen and a document that parses — and
+  // run through the registry, so the menu and the palette open the same dialog.
+  const canSave = useCommandRegistry((s) => 'layouts.saveCurrent' in s.handlers);
   const [open, setOpen] = useState(false);
   const [configuring, setConfiguring] = useState(false);
   const [at, setAt] = useState({ top: 0, left: 0, maxHeight: 0 });
@@ -81,8 +86,8 @@ export function LayoutsMenu({ onApplyLayout, connections, libraryReadable }: Pro
     return () => document.removeEventListener('keydown', onKey);
   }, [open]);
 
-  // Nothing declared and nothing wrong → no button. See the note at the top.
-  if (layouts.length === 0 && !error && !configuring) return null;
+  // Nothing declared, nothing wrong, nothing to save → no button. See the note at the top.
+  if (layouts.length === 0 && !error && !configuring && !canSave) return null;
 
   return (
     <>
@@ -164,6 +169,18 @@ export function LayoutsMenu({ onApplyLayout, connections, libraryReadable }: Pro
                 </button>
               ))}
               <div className="my-1 border-t border-border" />
+              {canSave && (
+                <button
+                  onClick={() => {
+                    setOpen(false);
+                    runCommand('layouts.saveCurrent');
+                  }}
+                  className="w-full rounded px-3 py-2 text-left text-sm font-medium text-foreground transition-colors hover:bg-muted"
+                  data-testid="save-layout-from-menu"
+                >
+                  {t('layouts.saveAs')}
+                </button>
+              )}
               <button
                 onClick={() => {
                   setOpen(false);
