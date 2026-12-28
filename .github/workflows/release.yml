@@ -78,7 +78,7 @@ jobs:
 
       - name: Create draft release
         id: create_release
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ github.ref_name }}
           name: RITE ${{ steps.version.outputs.version }}
@@ -470,7 +470,7 @@ jobs:
       # no checksums, and the publish job skipped behind the failure. The release stays
       # a draft until the publish job says otherwise.
       - name: Upload the tarballs, SBOM and checksums
-        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           tag_name: ${{ github.ref_name }}
           files: |
